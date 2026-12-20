@@ -22,11 +22,11 @@ Five more are specific to this app:
 - **Fidelity is visible.** The app decodes at full resolution and always shows the format and the signal path.
 - **Chronology is real.** Albums sort by original release date, so a 2011 remaster of a 1973 album sits in 1973.
 
-The shell is Kotlin over a Rust core, as in podist. The theme and components should become one library shared by both apps.
+The shell is Kotlin over a Rust core, as in podist. The audio crates are shared with podist through their own repository; the theme and components start as a copy of podist’s and are groovist’s own from then on.
 
 ## Theme
 
-The theme is podist’s, unchanged: the same `Palette`, `Accent`, `Type` and `Space` objects, Selawik 1.01, true black, the six Metro accents and the same motion specs. This app adds only the tokens below, all for artwork and artists.
+The theme starts as a copy of podist’s: the same `Palette`, `Accent`, `Type` and `Space` objects, Selawik 1.01, true black, the six Metro accents and the same motion specs. This app adds only the tokens below, all for artwork and artists.
 
 ### Accent uses
 
@@ -301,6 +301,8 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Library only from folders the user picks | Predictable scope, no surprise podcasts or voice notes, no media index quirks |
 | No assumed folder layout; albums group by tags | Users organise music many ways; the user gives folders and the app does the traversal |
 | Search is a button, not a pull-down gesture | The user’s choice |
+| Theme copied from podist, then groovist’s own | The app will differ enough that a shared library would only constrain both |
+| Shared audio crates in their own repository, as a git dependency | One engine for both apps; crates.io publishing can come later |
 | Tracks keyed by relative path plus a content hash | Folder permissions are not restored from a backup, so URIs can’t be keys |
 | Sort by original release date | A remaster otherwise lands in the wrong decade |
 | Queue of blocks; tapping an album replaces only the current block | The user’s rule: the rest of the queue is kept |

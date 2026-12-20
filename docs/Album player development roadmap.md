@@ -11,26 +11,37 @@ The app is built in eight milestones, each ending in an installable APK used dai
 - **APK after every visible change.** Judge on the phone, not in previews.
 - **Requirement IDs.** Each milestone lists the requirement IDs it closes; a milestone is done when its exit criteria pass.
 
-*Diagram: A complete offline player first, then online features, then 1.0 (milestone sequence · 8 milestones, 1 release gate)*
+```mermaid
+flowchart LR
+    subgraph offline["Offline player: no network code"]
+        M0["M0 Foundations"] --> M1["M1 Library"] --> M2["M2 Playback"] --> M3["M3 Queue and now playing"] --> M4["M4 Playlists and backup"] --> M5["M5 Android Auto"]
+    end
+    subgraph online["Network arrives, opt-in and behind the privacy rules"]
+        M6["M6 Metadata tools"] --> M7["M7 Artist info"]
+    end
+    M5 --> M6
+    M7 --> R{"1.0: every Must passes, 4 weeks of daily use"}
+    R --> L["After 1.0: bit-perfect USB, DSD, MQA, more formats, AcoustID"]
+```
 
 M0 to M5 produce a complete offline player with Android Auto; M6 and M7 add the opt-in online features; 1.0 ships when every Must passes after four weeks of daily use.
 
 ## M0 Foundations
 
-M0 sets up the project, the shared theme and the library database, so every later milestone builds on settled decisions.
+M0 sets up the project, the theme and the library database, so every later milestone builds on settled decisions.
 
 - Move podist’s MIT audio crates (`audio-engine`, `audio-aaudio`, `audio-cpal`) into their own repository, switch podist to depend on it, and use it here.
 - Project skeleton: Kotlin shell, Rust core with UniFFI bindings, CI building the APK, the no-INTERNET build flavour, minimum Android 12 (API 31).
 - Policy checks in CI from the first commit: `cargo deny` licence and source rules (MIT by default, GPL-3.0 only where a copyleft dependency requires it), no Google Play services, and no analytics, crash-reporting, advertising or attribution SDKs.
 - Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file.
-- Extract podist’s theme and components (palette, type, spacing, motion, pivot, action, tilt, list picker) into the shared module, or copy them.
+- Start groovist’s own theme and components from a copy of podist’s (palette, type, spacing, motion, pivot, action, tilt, list picker), relicensed MIT. They diverge from here; nothing is shared.
 - Database schema: folders, tracks with relative-path and content-hash keys, albums, artists, overlay edits, playlists, queue, settings.
 - Backup rules: what is backed up, what is excluded, checkpointing before backup.
 - A test library: FLAC and WAV at 16/24/32 bits and 44.1 to 384 kHz, every other 1.0 format, multi-disc, compilations, reissues, untagged and badly tagged albums, laid out in several folder organisations (artist/album, flat, mixed). The user provides it.
 
 **Exit criteria**
 
-- [ ] The APK installs and shows the pivot shell in the shared theme.
+- [ ] The APK installs and shows the pivot shell in groovist’s theme.
 - [ ] The schema round-trips through a backup and restore with `bmgr`.
 - [ ] A network capture of the no-INTERNET flavour shows nothing.
 - [ ] CI fails on a disallowed licence, a Play services dependency or a tracking SDK.
@@ -199,4 +210,4 @@ The biggest risks are in the playback engine and in rematching after restore; bo
 | Community-edited links point to resellers | M7 | Domain shown on every link, reseller blocklist, hand checks before release |
 | Android Auto behaviour differs from the Desktop Head Unit | M5 | Real drives before the milestone closes |
 
-**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. **Still open:** the wordmark and icon (by 1.0), and whether podist’s theme is shared or copied.
+**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. The theme starts as a copy of podist’s and is groovist’s own from then on. **Still open:** the wordmark and icon (by 1.0).

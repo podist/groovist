@@ -216,6 +216,6 @@ These are planned for after 1.0 or still need a decision; the roadmap places the
 
 - **Name.** groovist. Package ID `io.github.groovist.app`, never to change. A wordmark is still needed.
 - **Licence.** MIT where possible; GPL-3.0-or-later only for the parts that depend on copyleft code.
-- **Minimum Android version.** Android 12 (API 31). Predictive back is absent on Android 12.
+- **Minimum Android version.** Android 12 (API 31), for the newer backup rules format (and AAudio 32-bit integer output). Predictive back needs Android 13 and is simply absent on 12.
 - **Distribution.** F-Droid only, as podist.
-- **Shared code with podist.** The reusable audio crates move out of podist into their own repository, used by both apps.
+- **Shared code with podist.** The reusable audio crates move out of podist into their own repository, used by both apps as a git dependency. The theme and components start as a copy of podist’s and diverge.

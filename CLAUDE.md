@@ -23,7 +23,7 @@ ask before building it.
 - All Rust↔Kotlin calls go through UniFFI. No other JNI except a single init shim, as in podist.
 - Audio callback thread: no allocation, no locks, no logging, no I/O, no panics.
 - Decoding is in-app (PLY-3): no platform codecs (MediaCodec) on the playback path.
-- Shared audio crates live in their own repository (moved out of podist, MIT) and are used by
+- Shared audio crates live in their own repository (moved out of podist, MIT, a git dependency) and are used by
   both apps. Change them there, never fork them here.
 - **Licence:** MIT by default. GPL-3.0-or-later only for the crates/modules that depend on
   copyleft code; keep that boundary explicit and enforced by `cargo deny`. Every source file
