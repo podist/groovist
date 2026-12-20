@@ -1,0 +1,213 @@
+# Album player development roadmap
+
+Dec 20, 2026 · @Zach
+
+## Approach
+
+The app is built in eight milestones, each ending in an installable APK used daily on a real phone, with 1.0 after M7. The milestones are in dependency order and deliberately undated; add dates once M0 shows the pace.
+
+- **Offline first.** M0 to M5 make a complete offline player, Android Auto included. The network code arrives only in M6, behind the privacy rules, so the offline build is real from day one.
+- **Short design rounds.** Each milestone with visible changes gets several short review rounds on the phone, in daylight and in the car, as podist’s did. Record each decision with its reason in the design notes.
+- **APK after every visible change.** Judge on the phone, not in previews.
+- **Requirement IDs.** Each milestone lists the requirement IDs it closes; a milestone is done when its exit criteria pass.
+
+```mermaid
+flowchart LR
+    subgraph offline["Offline player: no network code"]
+        M0["M0 Foundations"] --> M1["M1 Library"] --> M2["M2 Playback"] --> M3["M3 Queue and now playing"] --> M4["M4 Playlists and backup"] --> M5["M5 Android Auto"]
+    end
+    subgraph online["Network arrives, opt-in and behind the privacy rules"]
+        M6["M6 Metadata tools"] --> M7["M7 Artist info"]
+    end
+    M5 --> M6
+    M7 --> R{"1.0: every Must passes, 4 weeks of daily use"}
+    R --> L["After 1.0: bit-perfect USB, DSD, MQA, more formats, AcoustID"]
+```
+
+M0 to M5 produce a complete offline player with Android Auto; M6 and M7 add the opt-in online features; 1.0 ships when every Must passes after four weeks of daily use.
+
+## M0 Foundations
+
+M0 sets up the project, the theme and the library database, so every later milestone builds on settled decisions.
+
+- Move podist’s MIT audio crates (`audio-engine`, `audio-aaudio`, `audio-cpal`) into their own repository, switch podist to depend on it, and use it here.
+- Project skeleton: Kotlin shell, Rust core with UniFFI bindings, CI building the APK, the no-INTERNET build flavour, minimum Android 12 (API 31).
+- Policy checks in CI from the first commit: `cargo deny` licence and source rules (MIT by default, GPL-3.0 only where a copyleft dependency requires it), no Google Play services, and no analytics, crash-reporting, advertising or attribution SDKs.
+- Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file.
+- Start groovist’s own theme and components from a copy of podist’s (palette, type, spacing, motion, pivot, action, tilt, list picker), relicensed MIT. They diverge from here; nothing is shared.
+- Database schema: folders, tracks with relative-path and content-hash keys, albums, artists, overlay edits, playlists, queue, settings.
+- Backup rules: what is backed up, what is excluded, checkpointing before backup.
+- A test library: FLAC and WAV at 16/24/32 bits and 44.1 to 384 kHz, every other 1.0 format, multi-disc, compilations, reissues, untagged and badly tagged albums, laid out in several folder organisations (artist/album, flat, mixed). The user provides it.
+
+**Exit criteria**
+
+- [ ] The APK installs and shows the pivot shell in groovist’s theme.
+- [ ] The schema round-trips through a backup and restore with `bmgr`.
+- [ ] A network capture of the no-INTERNET flavour shows nothing.
+- [ ] CI fails on a disallowed licence, a Play services dependency or a tracking SDK.
+
+Closes: PRV-1, PRV-8, PRV-9, OSS-2, PLT-1. Checked again for 1.0.
+
+## M1 Library and browsing
+
+M1 turns the user’s folders into a browsable album-first library, with no playback yet.
+
+- Folder picking, scanning with lofty, incremental rescans, grouping (albums, multi-disc, compilations, artists), chronological sort keys, release types, artwork and artist images from local files.
+- The `albums` staggered grid with reflections and edge light, year headers and the decade jump list.
+- The `artists` list with images and “N albums”, the letter jump list, and the artist page with release-type sections.
+- The album page, the list head with the order toggle, and the `search` button.
+- Accessibility from the first screen: TalkBack labels, 48 dp targets, sp text at the largest font size, and “remove animations”. Every later milestone’s screens must meet them too.
+- Design rounds on the grid offset, reflection and edge light values, and where the `search` button sits.
+
+Closes: LIB-1 to LIB-14, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
+
+**Exit criteria**
+
+- [ ] The full test library and the user’s own library group correctly in every folder layout, with every known edge case checked.
+- [ ] The scan and scroll targets are met, or the targets are revised with a reason.
+- [ ] The grid look is signed off on a real phone in daylight.
+
+## M2 Playback engine
+
+M2 builds the Rust playback engine and proves full-fidelity, gapless playback on FLAC and WAV first, then the other formats.
+
+- Decoders in the Rust core: FLAC and WAV first, then AIFF, ALAC, MP3, AAC, Vorbis and Opus. Choose per codec between Rust decoders and FFmpeg (LGPL) and record why.
+- Output to Android in float or 32-bit integer at the file’s rate; detect what the device accepts.
+- Gapless playback with encoder delay and padding trimmed, and sample-rate changes prepared before the boundary.
+- ReplayGain modes and preamp; audio focus; the media session with notification and lock screen.
+- The format line and the details view’s file and signal path groups.
+
+Closes: PLY-1 to PLY-8, PLY-10, DET-1, DET-4 to DET-6, SYS-1, PRF-4, PRF-5.
+
+**Exit criteria**
+
+- [ ] Every file in the test set plays, and a bit-exact check of the decoded output matches a reference decoder.
+- [ ] Gapless playback is clean across a live album and across tracks with different sample rates, as far as the device allows.
+- [ ] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c).
+
+## M3 Queue, shuffles and now playing
+
+M3 connects browsing to playback through the block queue, which makes the app usable as a daily player.
+
+- The block queue model in the Rust core, with persistence across restarts.
+- Tap-to-play rules, `play next`, `add to queue`, `next album`, and album selection actions.
+- `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4).
+- Now playing sheet, mini player and the queue screen.
+
+Closes: BRW-9, BRW-10, QUE-1 to QUE-3, QUE-5 to QUE-9 (library and artist views), PLY-9, PLY-11.
+
+**Exit criteria**
+
+- [ ] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block.
+- [ ] A week of daily listening on the developer’s phone with no queue surprises.
+
+## M4 Playlists, backup and restore
+
+M4 adds playlists and makes sure everything the user creates survives a reinstall or a new phone.
+
+- Playlists with album and track entries: create, rename, delete, add, reorder, remove, missing-file handling.
+- `play`, `shuffle songs` and `shuffle albums` on playlists.
+- Backup and device-to-device transfer of user data; the restore screen that asks for folders again; rematching by path, then content hash; the match report.
+- Export and import of library data to a file.
+
+Closes: PLS-1 to PLS-4, QUE-4, QUE-5 and QUE-6 (playlists), BAK-1 to BAK-7.
+
+**Exit criteria**
+
+- [ ] Backup, uninstall, reinstall and restore with `bmgr` bring back every playlist and edit, with a correct match report.
+- [ ] The same passes after moving the music folder to a different location.
+- [ ] Export from one install and import into a fresh one reproduce the library data.
+
+## M5 Android Auto
+
+M5 brings the full library and the block queue to the car, which completes the offline player.
+
+- The browse tree with `albums`, `artists`, `playlists` and `queue` tabs, album grids, subtitles and artwork.
+- Playable and browsable albums and playlists under the same queue rules.
+- Custom commands, search that always answers, and rebuilding items from media IDs.
+- Setup help for builds not installed from the Play Store.
+
+Closes: AUT-1 to AUT-9, SYS-2.
+
+**Exit criteria**
+
+- [ ] Every browse level, command and search case passes in the Desktop Head Unit (screenshots only there).
+- [ ] A week of drives in a real car with no titles missing from the notification and no queue disagreement between car and phone.
+
+## M6 Metadata tools
+
+M6 lets the user fix their library on the phone, and brings in the network layer under the privacy rules for the first time.
+
+- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert.
+- The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure.
+- The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries.
+- Library health with its issue groups and fixes.
+- Settings → about with the licence of every dependency, generated from the build.
+- The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting.
+- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums.
+
+Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL-4, OSS-1.
+
+**Exit criteria**
+
+- [ ] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original.
+- [ ] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log.
+- [ ] `fix this album` matches at least 9 of 10 albums from a sample of the user’s own library (target).
+
+## M7 Artist info
+
+M7 fills the artist `about` page with opt-in online info: bio, image, related artists and official links.
+
+- Bio from Wikipedia via MusicBrainz and Wikidata, with CC BY-SA attribution.
+- Artist images from the Wikidata image on Commons, with credit, after any local `artist.jpg`.
+- `related` from MusicBrainz relationships and `similar` from ListenBrainz, hidden when the endpoint fails.
+- Official links from MusicBrainz URL relationships and Wikidata, each showing its domain, filtered through the reseller blocklist, opening in the browser.
+- `tour dates` as a link to the ticketing page or official homepage.
+
+Closes: ONL-5 to ONL-10, OSS-3.
+
+**Exit criteria**
+
+- [ ] For 20 artists from the user’s library, every shown link goes to the artist’s own site or official store, checked by hand.
+- [ ] With artist info off, the `about` page shows only library facts and makes no request.
+
+## 1.0 release criteria
+
+1.0 ships when every Must requirement passes and the app has carried a month of daily use without a regression.
+
+- [ ] Every Must requirement passes; any Should that slipped is listed in the release notes for 1.1.
+- [ ] A full test pass on at least two phones from different makers, plus the Desktop Head Unit and a real car.
+- [ ] A network capture with online features off shows no traffic; the no-INTERNET build is published beside the standard one.
+- [ ] Backup and restore pass on a fresh phone with the user’s real library.
+- [ ] Licences for every dependency are listed in settings → about.
+- [ ] The name, icon and wordmark are final, and judged on a real home screen beside other apps.
+- [ ] Four weeks of daily use by the developer with no open playback, queue or data-loss bugs.
+
+## After 1.0
+
+The post-1.0 work centres on audiophile output, then broader format and metadata coverage, roughly in this order.
+
+1. **Bit-perfect USB output (LTR-1).** Android 14’s preferred mixer attributes, as a setting that turns off app volume, ReplayGain and the equalizer while on. Build a list of tested phones and DACs, because support is optional for phone makers.
+2. **DSD (LTR-2).** DSF and DFF: pass-through over bit-perfect USB where the DAC accepts it, PCM conversion otherwise.
+3. **MQA pass-through (LTR-3).** Pass-through to MQA DACs only, since the decoder is closed source.
+4. **More formats (LTR-4).** WavPack, APE and Musepack through FFmpeg.
+5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
+6. **AcoustID fallback (LTR-5)** for albums `fix this album` can’t match, per album and opt-in.
+7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
+
+## Risks and open items
+
+The biggest risks are in the playback engine and in rematching after restore; both are tested early and on real hardware.
+
+| Risk | Where | Mitigation |
+| --- | --- | --- |
+| Rust decoder coverage or quality falls short for a codec | M2 | Decide per codec with bit-exact tests; FFmpeg (LGPL) is the fallback |
+| Gaps at sample-rate changes vary by phone | M2 | Prepare the new stream early; document device behaviour rather than promise zero gap |
+| Android reports too little about Bluetooth codecs or resampling | M2 | Show “unknown” rather than guess (DET-5) |
+| Rematch after restore misses moved or retagged files | M4 | Two keys (path, content hash) and a match report listing misses |
+| A tag write corrupts a file | M6 | Off by default, saved tag block, re-read check, automatic restore, tests on copies |
+| MusicBrainz or ListenBrainz endpoints change or throttle | M6, M7 | Cache, honour the rate limit, hide features that fail rather than break pages |
+| Community-edited links point to resellers | M7 | Domain shown on every link, reseller blocklist, hand checks before release |
+| Android Auto behaviour differs from the Desktop Head Unit | M5 | Real drives before the milestone closes |
+
+**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. The theme starts as a copy of podist’s and is groovist’s own from then on. **Still open:** the wordmark and icon (by 1.0).
