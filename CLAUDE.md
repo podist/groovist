@@ -23,8 +23,10 @@ ask before building it.
 - All Rust↔Kotlin calls go through UniFFI. No other JNI except a single init shim, as in podist.
 - Audio callback thread: no allocation, no locks, no logging, no I/O, no panics.
 - Decoding is in-app (PLY-3): no platform codecs (MediaCodec) on the playback path.
-- Shared audio crates live in their own repository (moved out of podist, MIT, a git dependency) and are used by
-  both apps. Change them there, never fork them here.
+- The audio engine is **tonearm** (`~/dev/tonearm`, https://github.com/podist/tonearm; MIT,
+  moved out of podist): crates `tonearm`, `tonearm-aaudio`, `tonearm-cpal`, a git dependency
+  pinned by `Cargo.lock`. Change it there, on a tonearm branch, never fork it here. Its
+  `docs/design.md` lists what groovist still needs from it ("Known gaps for groovist").
 - **Licence:** MIT by default. GPL-3.0-or-later only for the crates/modules that depend on
   copyleft code; keep that boundary explicit and enforced by `cargo deny`. Every source file
   has an SPDX header.
