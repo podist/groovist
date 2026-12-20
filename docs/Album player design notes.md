@@ -1,0 +1,326 @@
+# Album player design notes
+
+Dec 20, 2026 · @Zach
+
+## Overview and principles
+
+The album player is a local, album-first music player for Android in podist’s Zune HD / Metro style: the album is what you browse, queue and play. These notes record its look, screens, data model and playback design, with the reason for each decision. Requirements and the roadmap are separate docs.
+
+It keeps podist’s five principles unchanged:
+
+- **Type is the structure.** No boxes, cards or dividers.
+- **Black, white, one accent.** True black, white and one grey for text, one user-picked accent.
+- **Lowercase chrome, sentence-case content.** Headers, pivot labels and actions are lowercase; album, artist and track names keep their own case.
+- **Motion is navigation.** Nothing moves for decoration.
+- **Built from primitives.** Compose `foundation`, no Material 3 components except where accessibility needs them.
+
+Five more are specific to this app:
+
+- **The album is the unit.** Browsing, the queue, shuffle and Android Auto all deal in whole albums. Songs are reachable but never the main path.
+- **Files are the truth.** Tags in the user’s files come first. The app’s database stores corrections and app data on top, and writes to files only when the user turns that on.
+- **Offline by default.** Nothing leaves the phone unless the user turns on an online feature and then acts. There is no analytics, crash reporting or account.
+- **Fidelity is visible.** The app decodes at full resolution and always shows the format and the signal path.
+- **Chronology is real.** Albums sort by original release date, so a 2011 remaster of a 1973 album sits in 1973.
+
+The shell is Kotlin over a Rust core, as in podist. The theme and components should become one library shared by both apps.
+
+## Theme
+
+The theme is podist’s, unchanged: the same `Palette`, `Accent`, `Type` and `Space` objects, Selawik 1.01, true black, the six Metro accents and the same motion specs. This app adds only the tokens below, all for artwork and artists.
+
+### Accent uses
+
+The accent is allowed for five things: progress, selection, focus, the playing track’s title, and the current block in the queue. Album and track counts stay grey, because here they are totals, not news to act on (in podist the accent counts mean something new).
+
+### New tokens
+
+| Token | Value | Use |
+| --- | --- | --- |
+| Grid margins | 20 dp left, 12 dp right, 12 dp gutter | The album grid. The narrower right edge keeps the Metro lean to the left. |
+| Tile size | Half the remaining width, square | Album tiles |
+| Column offset | Right column starts 0.4 × tile height lower | The staggered grid |
+| Tile spacing | 24 dp between a caption and the next tile | Both columns |
+| Tile reflection | 2 dp gap, 20% opacity, fading out within 15% of the tile’s height | Depth under every tile |
+| Edge light | 1 dp highlight on the tile’s top and left edges, white at 6% | Keeps near-black covers from melting into the background |
+| Tile caption | Title 15 sp Regular white, one line; artist · year 12 sp grey | Under the reflection |
+| Artist row image | 56 dp square, no rounded corners, on podist’s row reflection | Artist list |
+| Artist header | Full width, 4:3, darkened toward the bottom | Artist page |
+| Album art | Full width minus margins, on a 30% reflection | Album page and now playing |
+| List head | One line at 19 sp, 48 dp tall | Sort and shuffle line at the top of a list |
+
+The reflection and edge light values are starting points. Judge them on a real phone in daylight, as podist’s reflections were.
+
+## Components
+
+The app reuses podist’s components as they are: pivot screen and header, tilt pressable, action, mini player, progress line, line field, list picker, setting row, ghost title and running dots. The new ones below are the same kind of thing: text, artwork and spacing on black.
+
+| Component | What it is | Notes |
+| --- | --- | --- |
+| Album tile | Square artwork on its reflection, then a two-line caption | Tap opens the album. A long press selects it. |
+| Staggered grid | Two columns of album tiles, the right column offset by 0.4 of a tile | Scrolls as one list. Year headers span both columns when the list is chronological. |
+| Artist row | 56 dp image on its reflection, the name at 24 sp, “N albums” at 12 sp grey | Name sorts by the artist sort tag (“Beatles, The”) but shows as tagged |
+| Album row | 56 dp art, title at 24 sp, then “year · N tracks · length” in grey | Artist pages, playlists and the queue |
+| Track row | Number, title at 19 sp, length right-aligned in grey | The track artist shows in grey under the title only when it differs from the album artist |
+| Disc header | “disc 2” at 12 sp grey, lowercase | Only on multi-disc albums |
+| List head | One 19 sp line at the top of a list: the sort toggle on the left, `shuffle albums · shuffle songs` on the right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
+| Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. |
+| Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
+| Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
+| Queue block row | Album row with a block label: “album”, “playlist” or “shuffle” | The current block is expanded and its title is in the accent |
+| Link row | The link’s name at 19 sp with its domain under it in grey | Every outbound link shows its domain before the tap |
+| Health row | An issue (“12 albums with no year”) and a `review` action | Library health screen |
+
+Selection works as in podist: a long press selects, taps add or remove, actions appear at the bottom, and selected titles turn the accent with no check boxes.
+
+## Screens and flows
+
+The library is home and everything else is one level deep, with predictive back. A tap on an album opens it; a tap on its art or a track plays it.
+
+### Library pivot: `albums · artists · playlists`
+
+- **albums.** The staggered grid of every album, oldest first by default, with year headers that open a decade jump list. The list head flips the order (`oldest first` ↔ `newest first`) and holds both shuffles. The chosen order is remembered.
+- **artists.** Album artists in alphabetical order by sort name, with letter headers that open a letter jump list. Artists who only appear on tracks are left out here; they are reachable from a track’s artist line.
+- **playlists.** Each playlist as a row: a 2×2 mosaic of its first four covers, its name, and “N items · length”. `new playlist` sits 40 dp below the list.
+
+The page last open is kept while an album, artist or now playing is over it.
+
+A `search` button opens a search line field; results come as you type, grouped as albums, artists, then tracks. Where the button sits is settled in M1’s design rounds: a long album grid puts podist’s bottom actions out of reach.
+
+### Artist
+
+The artist’s name as a ghost title, then the artist image, over an `albums · about` pivot.
+
+- **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s covers.
+- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle and both shuffles, which apply to this artist only.
+- **about.** Offline, it shows what the library knows: album count, years active in the library, total length. With online artist info on, it adds the bio, related artists and official links (see Online features).
+
+### Album
+
+The art as large as fits, on its reflection; the title at 28 sp Light; the artist (opens the artist); then “year · type · N tracks · length” and the format line.
+
+- A tap on the art plays the album from the start. A tap on a track plays the album from that track.
+- The track list follows, with disc headers on multi-disc albums. The playing track’s title is in the accent.
+- Actions 40 dp below the list: `play next`, `add to queue`, `add to playlist`, `details`, `fix this album`.
+- A remastered or reissued album shows both years: “1973 · this release 2011”.
+
+### Now playing
+
+A sheet that slides up from the mini player, as in podist: the artist as a ghost title; the art on its reflection over the same art blurred and darkened; the track title (opens details) and the album (opens it); the seek bar and times; “track 3 of 11” and the format line; then back · play/pause · forward in thin rings. A `queue` action at the foot opens the queue.
+
+### Queue
+
+The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent; the others are collapsed album rows. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom.
+
+### Playlists
+
+A playlist holds entries of two kinds: whole albums and single tracks, in the order the user set. An album entry follows the album, so later tag fixes or added tracks show up in the playlist.
+
+- Opening a playlist shows its entries, a list head with both shuffles, and `play`. Editing uses the long-press selection, with `move up`, `move down` and `remove`.
+- `shuffle albums` on a playlist shuffles its entries: album entries play whole and in order, track entries play alone.
+
+### Details
+
+Full-screen name-over-value rows in four groups: **file** (container, codec, lossless or lossy, bit depth, sample rate, channels, average bitrate, size, path), **tags** (every field, with where each value comes from: file or library), **musicbrainz** (IDs, when known), and **replaygain** (album and track gain and peak). While something plays, a **signal path** group sits on top.
+
+An album’s details summarise its tracks (“FLAC 24-bit / 96 kHz, all 11 tracks”) and list the exceptions. Tag rows are editable with a line field (see Library and metadata).
+
+### Fix this album
+
+A flow for one album at a time. With album lookups off, it explains what the lookup sends and offers to turn it on.
+
+1. The app searches MusicBrainz by album artist and title.
+2. Candidates show title, date, country, label, format, track count, and how many track lengths match (“11 of 11 within 2 s”).
+3. The user picks one and sees a preview of every field that would change, old over new.
+4. `apply` stores the changes in the library, and also writes them to the files if that setting is on.
+
+### Library health
+
+A list of issue groups with counts: albums with no year, albums split by inconsistent album artists, discs split across folders, duplicate editions, missing art, tracks with no track number. Each opens the affected albums with a fix: edit, merge, or `fix this album`.
+
+### Settings
+
+Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent), **android auto** (setup help), **about** (licenses and the request log).
+
+### First run and restore
+
+First run asks for one or more music folders and nothing else. After a restore from backup, the same screen opens with “your library was restored; pick your music folders again to reconnect it”, then the app rescans and rematches.
+
+## Library and metadata
+
+The library is built from the folders the user picked, read tag by tag in the Rust core, with the app’s own database layered on top. Nothing comes from Android’s media index.
+
+### Scanning
+
+- **Source.** Only folders picked through the system folder picker, held as persisted read (and, with file writing on, write) permissions. The scanner walks them, reads tags with lofty, and probes each file’s format.
+- **Rescans.** A rescan compares size and modified time and reads only what changed. It runs on app open (at most every 5 minutes, as in podist) and from settings.
+- **Cache.** Parsed tags and artwork thumbnails live in the no-backup and cache directories. They can always be rebuilt by a rescan.
+
+### Identity
+
+A track’s key is its folder plus its path relative to that folder, never its `content://` URI, because folder permissions are not restored with a backup. A second key, a hash of core tags, duration and the first audio frames, rematches files that were moved or renamed. Every library record (an edit, a playlist entry, the queue) points at these keys.
+
+### Grouping
+
+- **Albums.** A MusicBrainz release ID in the tags decides the album when present. Otherwise the album key is album title plus album artist (falling back to artist). Tracks with the same key stay separate editions when their years differ, or when they sit in different folders and their disc and track numbers collide; library health lists them as duplicate editions.
+- **Folders don’t decide.** The scanner walks every subfolder and assumes no layout: artist/album, flat, label/year/album or a mix all work, and the user is never asked how the library is organised. Folders matter only to tell apart albums whose tags look the same.
+- **Multi-disc and split albums.** Tracks with the same album key merge into one album wherever they sit (disc subfolders such as “CD1” and “Disc 2”, or one flat folder), as long as their disc and track numbers don’t collide. They are ordered by disc then track number.
+- **Compilations.** An album artist of “Various Artists” or the compilation flag makes a compilation. It lists under `compilations` and on each track artist’s page under `appears on`.
+- **Artists.** The album artist is the unit of the artist list. Multi-value artist tags are kept as separate artists; “feat.” in a single string is left as written.
+
+### Chronological order
+
+The sort key is, in order: ORIGINALDATE (or ORIGINALYEAR, or ID3’s TDOR), then the release group’s first-release date from a MusicBrainz match stored in the library, then DATE (or TDRC, or YEAR). Ties sort by title. Albums with no date sort last under an `undated` header and appear in library health.
+
+### Release types
+
+The RELEASETYPE tag (MusicBrainz style: album, ep, single, live, compilation) decides an album’s section on the artist page. Untagged albums count as albums. A `fix this album` match fills the type in.
+
+### Artwork
+
+In order: embedded front cover; `cover`, `folder` or `front` image in a folder holding the album’s tracks, or in their common parent when the album spans several folders; then, only with cover lookups on, the Cover Art Archive front image for a matched release. Thumbnails are cached at tile size.
+
+### Edits
+
+Every edit is stored first in the app’s database as an overlay on the file’s tags, with the original value kept.
+
+- With **write changes to files** off (the default), edits live only in the library and the files are untouched.
+- With it on, the app also writes the change to the file through lofty, using the write permission on the folder. Before writing it saves the file’s old tag block; after writing it re-reads the file to check. A failed check restores the old tags and reports one line.
+- Each tag row in the details view shows where its value comes from: file, library, or both. `revert` drops the library value; for written changes it restores the saved tag block.
+
+## Playback and queue
+
+The queue is a list of blocks, each played through in order, and playback decodes every file at its full resolution in the Rust core.
+
+### The block queue
+
+A block is one of three things: an album, a playlist, or a shuffle mix. When a block finishes, it leaves the queue and the next one starts.
+
+| Action | What happens to the queue |
+| --- | --- |
+| Tap an album, its art or a track | The current block is replaced by that album, starting at the tapped track. The rest of the queue stays. |
+| `play next` | The album or playlist is inserted right after the current block. |
+| `add to queue` | It is added at the end. |
+| `play` on a playlist | Same as tapping an album: it replaces the current block. |
+| `shuffle songs` | The whole queue is replaced by one block: every track in the current view, shuffled. |
+| `shuffle albums` | The whole queue is replaced by one block per album in the current view, in random order, each in track order. |
+
+“Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. The queue and position persist across app restarts.
+
+### Gapless and ReplayGain
+
+- **Gapless** is always on. Encoder delay and padding are trimmed from MP3 (LAME header) and AAC (iTunSMPB) files. A change of sample rate between tracks forces a new output stream; the engine prepares it before the boundary to keep the gap as short as the device allows.
+- **ReplayGain** follows the block: album gain for album blocks and `shuffle albums`, track gain for `shuffle songs` and single-track playlist entries. The peak value prevents clipping. Modes: off, smart (the default, as above), track, album; plus a preamp.
+
+### Decoding and output
+
+- **Formats in 1.0:** FLAC, WAV, AIFF, ALAC, MP3, AAC, Ogg Vorbis and Opus. FLAC and WAV are the priority and are tested up to 32-bit and 384 kHz.
+- **Decoders** run in the Rust core: Rust decoders where they cover a codec, FFmpeg (LGPL) where they don’t. The same decoders run on every phone, so behaviour doesn’t depend on the phone maker’s codecs.
+- **Output** goes to Android at the file’s own sample rate, in float or 32-bit integer, so nothing in the app reduces precision. Android may still mix and resample to the device’s rate; the signal path line says so.
+- **The engine** sits behind a Media3 `MediaLibraryService` with a custom player, so the notification, lock screen, Bluetooth controls and Android Auto all drive the same queue.
+
+### Signal path
+
+While something plays, the details view and now playing show each stage: the file’s format, the decoded format, whether Android resamples or mixes it, and the output device (phone speaker, wired, Bluetooth with its codec where Android reports it, or a USB DAC with its rate). The app reports what Android tells it and doesn’t guess.
+
+### Later
+
+Bit-perfect USB output (Android 14’s preferred mixer attributes), DSD pass-through or conversion, and MQA pass-through are on the roadmap after 1.0. Bit-perfect mode will turn off app volume, ReplayGain and the equalizer while it is on, and the setting will say so.
+
+## Online features
+
+Every online feature is off until the user turns it on, and even then a request goes out only when the user acts on one album or artist. Any request reveals the phone’s IP address and the album or artist looked up, so the app keeps requests rare, direct and visible.
+
+### Rules
+
+- **Off by default.** Settings → online has a master switch and one switch per feature, each with one line on what it sends and to whom.
+- **Only on an action, one item at a time.** Opening an artist’s `about`, or running `fix this album`. The app never crawls the library in the background, because that would amount to uploading the library list.
+- **Straight to the source.** Requests go to non-profit open services (MetaBrainz, Wikimedia) with no account, key or identifier. The only header beyond the defaults is the User-Agent MusicBrainz requires, naming the app and its project page.
+- **Cached.** Results are kept until the user taps `refresh`, so each item is looked up once.
+- **Visible.** Settings → about → request log lists every request the app has made: time, host, and what it asked for. The log stays on the phone.
+- **Routable.** An optional proxy setting lets requests go through Orbot or another local proxy.
+
+### Features
+
+| Feature | Source | What it sends |
+| --- | --- | --- |
+| Album lookups | MusicBrainz search and release lookups | Album artist, album title, then a release ID |
+| Cover art | Cover Art Archive | A MusicBrainz release ID |
+| Artist info | MusicBrainz artist, then Wikidata, then the Wikipedia summary | Artist name or ID, then a Wikidata ID and article title |
+| Artist images | Wikimedia Commons (the Wikidata image) | A file name |
+| Related artists | MusicBrainz relationships, ListenBrainz similar artists | A MusicBrainz artist ID |
+
+The bio shows its source and CC BY-SA licence. Artist images show their Commons credit.
+
+### Related artists
+
+Two lists, labelled differently. **related** comes from MusicBrainz relationships: members, groups, side projects and collaborators. **similar** comes from ListenBrainz and is based on listening data. An artist in the library opens its library page; one that isn’t opens an `about` view with its links. ListenBrainz’s similar-artist endpoint is experimental, so the list is hidden when it fails.
+
+### Official links
+
+Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, purchase for mail-order, ticketing) and Wikidata’s official website. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces, because the data is community-edited. Links open in the user’s browser.
+
+### Tour dates
+
+There is no open source for tour dates that meets the rules: Bandsintown’s API is for artists’ own sites and sends ticket buyers through tracking redirects, and Songkick licenses its API for a fee. So `tour dates` is a link: the MusicBrainz ticketing link if there is one, otherwise the official homepage.
+
+## System surfaces
+
+Outside the app the system draws everything, so the aim there is to carry the app’s information and its block queue, not its look. As in podist, the app controls content and icons, never layout or fonts.
+
+| Surface | What the app controls |
+| --- | --- |
+| Media notification and lock screen | Track title, album · artist, full-resolution artwork, previous · play/pause · next, and a custom `next album` command |
+| Android Auto | The browse tree, titles and subtitles, artwork, grid or list style per level, search results, custom commands |
+| Bluetooth and headset buttons | Previous, play/pause and next through the media session |
+| Launcher icon | A white mark on black, whatever the accent |
+
+### Android Auto
+
+The car plays the same queue with the same rules; the phone and the car never disagree about what’s next.
+
+- **Root tabs:** `albums`, `artists`, `playlists`, `queue`.
+- **albums** is a grid in chronological order. Each album is both playable (plays the whole album, replacing the current block) and browsable (opens its tracks; a track plays the album from there).
+- **artists** is a list with “N albums” subtitles; an artist opens their albums as a grid.
+- **playlists** lists playlists, each playable and browsable.
+- **Subtitles** read “artist · 1973” for albums. Long names are cut on grapheme boundaries.
+- **Custom commands** on the playback screen: `shuffle albums` and `shuffle songs` for the current view, and `next album`.
+- **Search** always answers: it searches albums, then artists, then tracks in the library, and returns an empty result rather than nothing.
+- **Legacy fallback.** The car can ask for an item by media ID alone, so items are always rebuilt from the library, never from a cache that might lack titles.
+
+Test with the Desktop Head Unit, and take screenshots only in it: podist found its lower-area tap coordinates don’t match screenshots.
+
+## Decisions
+
+Each decision is recorded with its reason, so later rounds don’t reopen it without new information.
+
+| Decision | Reason |
+| --- | --- |
+| No companion desktop app | MusicBrainz Picard already does desktop tagging well; a second app adds a sync problem |
+| Files are the truth; edits go to the library first | Non-destructive, and works on read-only storage |
+| Writing to files is a user setting, off by default | Writing changes the user’s files; the user decides |
+| Library only from folders the user picks | Predictable scope, no surprise podcasts or voice notes, no media index quirks |
+| No assumed folder layout; albums group by tags | Users organise music many ways; the user gives folders and the app does the traversal |
+| Search is a button, not a pull-down gesture | The user’s choice |
+| Tracks keyed by relative path plus a content hash | Folder permissions are not restored from a backup, so URIs can’t be keys |
+| Sort by original release date | A remaster otherwise lands in the wrong decade |
+| Queue of blocks; tapping an album replaces only the current block | The user’s rule: the rest of the queue is kept |
+| Both shuffles act on the current view and replace the whole queue | The user’s choice: a shuffle starts a new session |
+| Playlists mix whole albums and single tracks | The user’s choice; album entries follow later fixes |
+| Playlists stored in the app, protected by backup and export | The user’s choice; no M3U files in the music folders |
+| Offline by default, online features opt-in and per action | No data collection; a library crawl would leak the library |
+| Tour dates as a link, not a feed | No open tour-date source meets the privacy and official-link rules |
+| Artist album counts in grey, not the accent | The accent marks things to act on; a total isn’t one |
+| A 19 sp list head for sort and shuffle | Long lists put bottom actions out of reach; it follows podist’s `select all` line |
+| Staggered two-column album grid with reflections | Requested look; gives depth without shadows or cards |
+| DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
+
+## Sources
+
+- [MusicBrainz artist–URL relationship types](https://musicbrainz.org/relationships/artist-url)
+- [MusicBrainz API rate limiting](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+- [ListenBrainz similar-artist data](https://community.metabrainz.org/t/how-does-similar-artists-work/678642)
+- [Bandsintown API documentation](https://artists.bandsintown.com/support/public-api)
+- [Songkick data access (JamBase comparison)](https://data.jambase.com/compare/songkick)
+- [Android Auto Backup](https://developer.android.com/identity/data/autobackup)
+- [Android preferred mixer attributes on USB devices](https://source.android.com/docs/core/audio/preferred-mixer-attr)
+- [Android high-resolution audio](https://source.android.com/docs/core/audio/highres-effects)
