@@ -30,7 +30,7 @@ M0 to M5 produce a complete offline player with Android Auto; M6 and M7 add the 
 
 M0 sets up the project, the theme and the library database, so every later milestone builds on settled decisions.
 
-- Move podist’s MIT audio crates (`audio-engine`, `audio-aaudio`, `audio-cpal`) into their own repository, switch podist to depend on it, and use it here.
+- Move podist’s MIT audio crates into their own repository, tonearm (`tonearm`, `tonearm-aaudio`, `tonearm-cpal`), switch podist to depend on it, and use it here. Done 2026-12-20; podist’s switch waits for tonearm’s first push.
 - Project skeleton: Kotlin shell, Rust core with UniFFI bindings, CI building the APK, the no-INTERNET build flavour, minimum Android 12 (API 31).
 - Policy checks in CI from the first commit: `cargo deny` licence and source rules (MIT by default, GPL-3.0 only where a copyleft dependency requires it), no Google Play services, and no analytics, crash-reporting, advertising or attribution SDKs.
 - Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file.

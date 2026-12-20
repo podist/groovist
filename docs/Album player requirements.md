@@ -218,4 +218,4 @@ These are planned for after 1.0 or still need a decision; the roadmap places the
 - **Licence.** MIT where possible; GPL-3.0-or-later only for the parts that depend on copyleft code.
 - **Minimum Android version.** Android 12 (API 31), for the newer backup rules format (and AAudio 32-bit integer output). Predictive back needs Android 13 and is simply absent on 12.
 - **Distribution.** F-Droid only, as podist.
-- **Shared code with podist.** The reusable audio crates move out of podist into their own repository, used by both apps as a git dependency. The theme and components start as a copy of podist’s and diverge.
+- **Shared code with podist.** The reusable audio crates move out of podist into their own repository, used by both apps as a git dependency: tonearm, https://github.com/podist/tonearm. The theme and components start as a copy of podist’s and diverge.
