@@ -360,6 +360,12 @@ mod tests {
         // An mdat smaller than its own header.
         let tiny = [&ftyp[..], &[0, 0, 0, 4], b"mdat"].concat();
         assert_eq!(audio_start(&mut Cursor::new(tiny)).unwrap(), 0);
+        // An mdat that runs to the end of the file (size 0) is fine.
+        let open = [&ftyp[..], &[0, 0, 0, 0], b"mdat", &[7; 4]].concat();
+        let mut file = Cursor::new(open);
+        assert_eq!(audio_range(&mut file).unwrap(), (16, Some(u64::MAX)));
+        let audio = content_hash(&mut file, &[], 0).unwrap();
+        assert_eq!(audio.len(), LEN);
     }
 
     #[test]
