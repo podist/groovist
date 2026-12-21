@@ -192,6 +192,15 @@ impl App {
         Ok(self.db().remove_folder(doc_id)?)
     }
 
+    /// Rebuilds the albums and album artists from the tracks' tags (LIB-5 to LIB-13). Call
+    /// after a scan or a folder's removal.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn regroup(&self) -> Result<(), AppError> {
+        Ok(self.db().regroup()?)
+    }
+
     /// How many tracks the library holds.
     ///
     /// # Errors
@@ -343,6 +352,7 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(app.track_count().unwrap(), 1);
+        app.regroup().unwrap();
         app.remove_folder("primary:Music").unwrap();
         assert!(app.folders().unwrap().is_empty());
         assert_eq!(app.track_count().unwrap(), 0);

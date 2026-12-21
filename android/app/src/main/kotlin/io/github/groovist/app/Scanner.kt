@@ -146,6 +146,7 @@ class Scanner(
             running.withLock {
                 try {
                     core.removeFolder(folder.docId)
+                    core.regroup()
                     val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
                     mutableState.value = ScanState.Done(core.trackCount(), unreachable - folder.docId)
                 } catch (e: AppException) {
@@ -213,7 +214,10 @@ class Scanner(
                     }
                 }.awaitAll()
         }
-        return ScanState.Done(withContext(Dispatchers.IO) { core.trackCount() }, unreachable)
+        return withContext(Dispatchers.IO) {
+            core.regroup()
+            ScanState.Done(core.trackCount(), unreachable)
+        }
     }
 
     /** A file in a listing: its document ID, to open it, and what decides a reread. */
