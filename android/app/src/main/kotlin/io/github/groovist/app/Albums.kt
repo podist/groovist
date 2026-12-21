@@ -416,6 +416,7 @@ internal fun Art(
     title: String,
     bitmap: ImageBitmap?,
     size: Dp,
+    bevel: Boolean = true,
 ) {
     if (bitmap == null) {
         Box(
@@ -436,7 +437,7 @@ internal fun Art(
         bitmap,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size).bevel(),
+        modifier = Modifier.size(size).then(if (bevel) Modifier.bevel() else Modifier),
     )
 }
 
@@ -444,7 +445,7 @@ internal fun Art(
  * The cover as a raised square under a light from the top left: lit top and left edges,
  * shaded bottom and right, and a faint sheen fading down the face.
  */
-private fun Modifier.bevel(): Modifier =
+internal fun Modifier.bevel(): Modifier =
     drawWithContent {
         drawContent()
         drawRect(
@@ -489,12 +490,13 @@ internal fun Reflection(
             },
     ) {
         // The whole tile flipped, so its bottom edge meets the gap; the box shows its top.
+        // Without the bevel: its shaded bottom edge would open the reflection with a dark band.
         Box(
             Modifier
                 .wrapContentSize(Alignment.TopStart, unbounded = true)
                 .size(size)
                 .graphicsLayer { scaleY = -1f },
-        ) { Art(title, bitmap, size) }
+        ) { Art(title, bitmap, size, bevel = false) }
     }
 }
 
