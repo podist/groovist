@@ -30,10 +30,10 @@ M0 to M5 produce a complete offline player with Android Auto; M6 and M7 add the 
 
 M0 sets up the project, the theme and the library database, so every later milestone builds on settled decisions.
 
-- Move podist’s MIT audio crates into their own repository, tonearm (`tonearm`, `tonearm-aaudio`, `tonearm-cpal`), switch podist to depend on it, and use it here. Done 2026-12-20; podist’s switch waits for tonearm’s first push.
+- Move podist’s MIT audio crates into their own repository, tonearm (`tonearm`, `tonearm-aaudio`, `tonearm-cpal`), switch podist to depend on it, and use it here. Done 2026-12-20; podist switched to it 2026-12-21.
 - Project skeleton: Kotlin shell, Rust core with UniFFI bindings, CI building the APK, the no-INTERNET build flavour, minimum Android 12 (API 31). Done 2026-12-20: flavours `standard` and `offline` (application ID `io.github.groovist.app.offline`, no INTERNET permission, so its process isn’t in Android’s `inet` group and the kernel refuses its sockets).
 - Policy checks in CI from the first commit: `cargo deny` licence and source rules (MIT by default, GPL-3.0 only where a copyleft dependency requires it), no Google Play services, and no analytics, crash-reporting, advertising or attribution SDKs. Done 2026-12-20: `cargo deny`, and `scripts/check-android-deps.sh`, which fails on a known Play services or tracking group and on any Maven group not on its reviewed allowlist.
-- Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file. Capture done 2026-12-20: reports in the no-backup directory (kept out of backups), the newest 20 kept; the export text and clearing are in the core. Where the export action sits in the UI is still open.
+- Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file. Capture done 2026-12-20: reports in the no-backup directory (kept out of backups), the newest 20 kept; the export text and clearing are in the core. Export and clear done 2026-12-21: settings → crash reports saves every report to a text file the user picks through the system file picker, and clears them.
 - Start groovist’s own theme and components from a copy of podist’s (palette, type, spacing, motion, pivot, action, tilt, list picker), relicensed MIT. They diverge from here; nothing is shared. Done 2026-12-20: `Theme.kt`, `Pivot.kt`, `Components.kt` (action, line field, list picker) and Selawik 1.01, with the library pivot as an empty shell.
 - Database schema: folders, tracks with relative-path and content-hash keys, albums, artists, overlay edits, playlists, queue, settings. Done 2026-12-20: `userdata.db` and `library.db` (design notes, “Storage”).
 - Backup rules: what is backed up, what is excluded, checkpointing before backup. Done 2026-12-20: `userdata.db` only, kept in rollback-journal mode so the file always holds every committed write and needs no checkpoint.
@@ -43,7 +43,7 @@ M0 sets up the project, the theme and the library database, so every later miles
 
 - [x] The APK installs and shows the pivot shell in groovist’s theme. (Emulators, API 31 and 37, 2026-12-20.)
 - [x] The schema round-trips through a backup and restore with `bmgr`. (Emulator, API 37, 2026-12-20: about 70 KB backed up, including a write made while the app was in the background; after uninstall and reinstall `userdata.db` came back, `library.db` was rebuilt empty.)
-- [ ] A network capture of the no-INTERNET flavour shows nothing.
+- [x] The no-INTERNET flavour can’t reach the network. (Emulator, API 37, 2026-12-20: its process is not in Android’s `inet` group (3003), so the kernel refuses its sockets; the standard flavour’s is. The user accepted this in place of a network capture for M0; M6 and 1.0 still have their captures.)
 - [x] CI fails on a disallowed licence, a Play services dependency or a tracking SDK. (Checked locally 2026-12-20 with a GPL crate licence, Play services, Sentry and an unknown group; the same scripts run in CI.)
 
 Closes: PRV-1, PRV-8, PRV-9, OSS-2, PLT-1. Checked again for 1.0.

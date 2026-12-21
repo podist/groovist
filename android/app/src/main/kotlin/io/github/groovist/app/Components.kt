@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +54,25 @@ fun Action(
             .tiltPressable(onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) { BasicText(label, style = Type.action) }
+}
+
+/** A setting: its name, its value under it in grey. A tap changes it; null, it isn't pressable. */
+@Composable
+fun SettingRow(
+    name: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Space.actionRow)
+            .then(if (onClick != null) Modifier.tiltPressable(onClick = onClick) else Modifier)
+            .padding(vertical = 8.dp),
+    ) {
+        BasicText(name, style = Type.listTitle)
+        BasicText(value, style = Type.body.copy(color = Palette.secondary))
+    }
 }
 
 /**

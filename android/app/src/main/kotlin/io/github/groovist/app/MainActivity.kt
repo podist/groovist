@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -13,8 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -28,8 +34,9 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         super.onCreate(savedInstanceState)
-        val error = (application as GroovistApplication).startupError
-        setContent { GroovistTheme { if (error != null) StartupError(error) else Library() } }
+        val app = application as GroovistApplication
+        val error = app.startupError
+        setContent { GroovistTheme { if (error != null) StartupError(error) else Home(app.crashDir) } }
     }
 }
 
@@ -48,24 +55,45 @@ private fun StartupError(message: String) {
     }
 }
 
-/** `albums · artists · playlists`. The pages are empty until the library lands (M1). */
+/** The library, and settings one level over it; back returns. */
 @Composable
-private fun Library() {
-    val labels =
-        listOf(
-            stringResource(R.string.pivot_albums),
-            stringResource(R.string.pivot_artists),
-            stringResource(R.string.pivot_playlists),
-        )
-    val state = rememberPivotState(labels.size, 0)
+private fun Home(crashDir: String) {
+    var settings by rememberSaveable { mutableStateOf(false) }
+    // Held here so the page last open is kept while settings is over it.
+    val pivot = rememberPivotState(PAGES, 0)
+    BackHandler(enabled = settings) { settings = false }
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
-        PivotScreen(labels, state, Modifier.fillMaxSize().padding(top = 8.dp)) {
-            Box(Modifier.fillMaxSize())
-        }
+        if (settings) SettingsScreen(crashDir) else Library(pivot) { settings = true }
     }
 }
+
+/**
+ * `albums · artists · playlists`. The pages are empty until the library lands (M1). The
+ * `settings` action at the foot is provisional: where it sits is settled with `search` in
+ * M1's design rounds.
+ */
+@Composable
+private fun Library(
+    state: PagerState,
+    openSettings: () -> Unit,
+) {
+    val labels =
+        listOf(
+            stringResource(R.string.pivot_albums),
+            stringResource(R.string.pivot_artists),
+            stringResource(R.string.pivot_playlists),
+        )
+    Column(Modifier.fillMaxSize()) {
+        PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) {
+            Box(Modifier.fillMaxSize())
+        }
+        Action(stringResource(R.string.settings), Modifier.padding(horizontal = Space.margin), onClick = openSettings)
+    }
+}
+
+private const val PAGES = 3
