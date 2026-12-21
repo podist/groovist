@@ -780,6 +780,7 @@ mod tests {
                 .iter()
                 .map(|(f, v)| ((*f).to_owned(), (*v).to_owned()))
                 .collect(),
+            content_hash: Vec::new(),
         };
         let e = Entry {
             rel_path: path.into(),

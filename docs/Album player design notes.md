@@ -161,7 +161,7 @@ The library is built from the folders the user picked, read tag by tag in the Ru
 
 ### Identity
 
-A track’s key is its folder plus its path relative to that folder, never its `content://` URI, because folder permissions are not restored with a backup. A second key, a hash of core tags, duration and the first audio frames, rematches files that were moved or renamed. Every library record (an edit, a playlist entry, the queue) points at these keys.
+A track’s key is its folder plus its path relative to that folder, never its `content://` URI, because folder permissions are not restored with a backup. A second key, a hash of core tags, duration and the first audio frames, rematches files that were moved or renamed. The hash covers ARTIST, ALBUM, TITLE and TRACKNUMBER, the duration, and the first 64 KiB of audio, found past each format's tag and header blocks (for Ogg, the page payloads only). Editing any other tag, or adding art, leaves it unchanged; editing one of those four changes it, but then the path still matches. It is a truncated SHA-256 (16 bytes), and a file stored before hashes existed is read again on the next scan. Every library record (an edit, a playlist entry, the queue) points at these keys.
 
 ### Storage
 
