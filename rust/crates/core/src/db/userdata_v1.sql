@@ -3,12 +3,12 @@
 -- so it stays small (BAK-2) and never holds a content:// URI as a key (LIB-4). It uses a
 -- rollback journal, not WAL: every commit is in the file itself, which is all backup copies.
 --
--- Tracks are referenced through track_ref: the picked folder's document ID (stable across
+-- Tracks are referenced through track_ref: the picked folder's key (stable across
 -- a restore, unlike its URI) plus the path inside it, and a content hash to rematch moved
 -- or renamed files (BAK-4). Rematching updates track_ref alone; everything else points at it.
 
 CREATE TABLE folder (                       -- a picked music folder (LIB-1)
-  doc_id    TEXT PRIMARY KEY,               -- DocumentsContract tree document ID, e.g. 'primary:Music'
+  doc_id    TEXT PRIMARY KEY,               -- the folder's key: provider authority '/' tree document ID
   tree_uri  TEXT NOT NULL,                  -- to open it; its permission isn't restored with a backup
   added_at  INTEGER NOT NULL
 );

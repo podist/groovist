@@ -65,31 +65,53 @@ class Scanner(
     val state: StateFlow<ScanState> = mutableState
     private val running = Mutex()
 
+    /** Set when a scan is asked for while one runs: it runs once more when done. */
+    @Volatile private var again = false
+
+    private val mutableFolders = MutableStateFlow<List<MusicFolder>>(emptyList())
+
+    /** The picked folders, oldest first; read again after every add, remove and scan. */
+    val folders: StateFlow<List<MusicFolder>> = mutableFolders
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(PARALLEL)
 
-    /** The picked folders, oldest first; empty if the database fails (the scan says so). */
-    suspend fun folders(): List<MusicFolder> =
-        withContext(Dispatchers.IO) {
-            try {
-                core.folders()
-            } catch (_: AppException) {
-                emptyList()
-            }
-        }
+    /** Reads the folder list again; kept as it was if the database fails. */
+    fun refreshFolders() {
+        scope.launch { reloadFolders() }
+    }
 
-    /** Scans now, unless a scan is running. */
+    private fun reloadFolders() {
+        try {
+            mutableFolders.value = core.folders()
+        } catch (_: AppException) {
+            // The scan or the action reports the failure.
+        }
+    }
+
+    /** Scans now; if a scan is running, once more after it (it may have missed a change). */
     fun scan() {
+        again = true
         if (!running.tryLock()) return
         scope.launch {
             try {
-                mutableState.value = scanAll()
-                core.setSetting(LAST_SCAN, System.currentTimeMillis().toString())
+                while (again) {
+                    again = false
+                    mutableState.value = scanAll()
+                    core.setSetting(LAST_SCAN, System.currentTimeMillis().toString())
+                }
             } catch (e: AppException) {
                 mutableState.value = ScanState.Failed(e.message.orEmpty())
+            } catch (e: RuntimeException) {
+                // A document provider failing in a way not handled below: report it, don't
+                // crash the app on every open.
+                mutableState.value = ScanState.Failed(e.message ?: e.javaClass.simpleName)
             } finally {
                 running.unlock()
+                reloadFolders()
             }
+            // Asked for between the loop's last check and the unlock.
+            if (again) scan()
         }
     }
 
@@ -101,14 +123,16 @@ class Scanner(
         scope.launch {
             try {
                 context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                core.addFolder(MusicFolder(DocumentsContract.getTreeDocumentId(tree), tree.toString()))
+                core.addFolder(MusicFolder(folderKey(tree), tree.toString()))
             } catch (e: AppException) {
                 mutableState.value = ScanState.Failed(e.message.orEmpty())
                 return@launch
-            } catch (e: SecurityException) {
-                mutableState.value = ScanState.Failed(e.message.orEmpty())
+            } catch (e: RuntimeException) {
+                // No persistable grant, or not a tree URI.
+                mutableState.value = ScanState.Failed(e.message ?: e.javaClass.simpleName)
                 return@launch
             }
+            reloadFolders()
             scan()
         }
     }
@@ -122,17 +146,19 @@ class Scanner(
             running.withLock {
                 try {
                     core.removeFolder(folder.docId)
-                    mutableState.value = ScanState.Done(core.trackCount(), emptyList())
+                    val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
+                    mutableState.value = ScanState.Done(core.trackCount(), unreachable - folder.docId)
                 } catch (e: AppException) {
                     mutableState.value = ScanState.Failed(e.message.orEmpty())
                 }
+                reloadFolders()
             }
             try {
                 context.contentResolver.releasePersistableUriPermission(
                     folder.treeUri.toUri(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
-            } catch (_: SecurityException) {
+            } catch (_: RuntimeException) {
                 // Already gone.
             }
         }
@@ -225,12 +251,19 @@ class Scanner(
                 walk(root, "")
             }
             out
-        } catch (_: SecurityException) {
-            null
         } catch (_: FileNotFoundException) {
+            null
+        } catch (_: RuntimeException) {
+            // Permission gone (SecurityException), a provider failing, or a listing it
+            // hasn't finished (Incomplete): this scan leaves the folder's tracks as they are.
             null
         }
     }
+
+    /** A directory listing the provider marked as still loading, or as failed. */
+    private class Incomplete(
+        uri: Uri,
+    ) : RuntimeException(uri.toString())
 
     private class Child(
         val id: String,
@@ -248,12 +281,18 @@ class Scanner(
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
         val cursor = context.contentResolver.query(uri, COLUMNS, null, null, null) ?: throw FileNotFoundException(uri.toString())
         return cursor.use { c ->
+            // A partial listing would make the core forget every file not yet in it.
+            val extras = c.extras
+            if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) || extras.containsKey(DocumentsContract.EXTRA_ERROR)) {
+                throw Incomplete(uri)
+            }
             buildList {
                 while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
                     val name = c.getString(1) ?: continue
                     add(
                         Child(
-                            id = c.getString(0),
+                            id = id,
                             name = name,
                             dir = c.getString(2) == Document.MIME_TYPE_DIR,
                             size = if (c.isNull(3)) 0uL else c.getLong(3).toULong(),
@@ -279,14 +318,22 @@ class Scanner(
             }
         } catch (_: FileNotFoundException) {
             // Gone since the listing: the next scan forgets it.
-        } catch (_: SecurityException) {
-            // The grant went away mid-scan: the next scan reports the folder.
         } catch (_: AppException) {
-            // Not stored this time (the database failed): the next scan tries again.
+            // Not stored this time (an I/O error, or the database failed): what was there
+            // stays, and the next scan tries again.
+        } catch (_: RuntimeException) {
+            // The grant went away mid-scan, or the provider failed: the next scan tries again.
         }
     }
 
     private companion object {
+        /**
+         * A folder's key: the provider's authority and the tree's document ID
+         * (`com.android.externalstorage.documents/primary:Music`). Both survive a restore,
+         * unlike the URI's grant; the authority keeps two providers' IDs apart.
+         */
+        fun folderKey(tree: Uri): String = "${tree.authority}/${DocumentsContract.getTreeDocumentId(tree)}"
+
         const val PARALLEL = 8
         const val DUE_MS = 5 * 60 * 1000L
         const val LAST_SCAN = "last_scan_ms"

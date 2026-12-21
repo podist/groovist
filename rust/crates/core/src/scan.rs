@@ -59,6 +59,29 @@ pub enum ReadError {
     Parse(#[from] lofty::error::FileParseError),
 }
 
+impl ReadError {
+    /// Whether reading failed for a reason that may pass (an I/O error from the storage, a
+    /// card unmounted mid-read), so the file should be tried again on the next scan rather
+    /// than remembered as unreadable. A file that ends too early is damaged, not transient.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        let transient = |e: &std::io::Error| e.kind() != std::io::ErrorKind::UnexpectedEof;
+        match self {
+            Self::Io(e) => transient(e),
+            Self::Parse(p) => {
+                let mut source = std::error::Error::source(p);
+                while let Some(s) = source {
+                    if let Some(io) = s.downcast_ref::<std::io::Error>() {
+                        return transient(io);
+                    }
+                    source = s.source();
+                }
+                false
+            }
+        }
+    }
+}
+
 /// The extensions of the formats groovist plays (LIB-2). Everything else in a folder is
 /// skipped: cue sheets, logs, playlists, archives, images.
 const AUDIO: &[&str] = &[
@@ -146,7 +169,7 @@ fn tags(tagged: &TaggedFile) -> Vec<(String, String)> {
 }
 
 impl Db {
-    /// Takes the whole listing of `folder` (a picked folder's document ID): forgets the
+    /// Takes the whole listing of `folder` (a picked folder's key): forgets the
     /// tracks no longer in it, and returns the audio files to read, new or changed, in
     /// listing order.
     ///
@@ -422,6 +445,21 @@ mod tests {
             read(data("broken.flac")),
             Err(ReadError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn io_errors_are_transient_but_damage_is_not() {
+        use std::io::{Error, ErrorKind};
+        assert!(ReadError::Io(Error::other("card gone")).is_transient());
+        assert!(!ReadError::Io(Error::from(ErrorKind::UnexpectedEof)).is_transient());
+        let wrapped = lofty::error::FileParseError::from(Error::other("card gone"));
+        assert!(ReadError::Parse(wrapped).is_transient());
+        let short = lofty::error::FileParseError::from(Error::from(ErrorKind::UnexpectedEof));
+        assert!(!ReadError::Parse(short).is_transient());
+        assert!(!read(data("broken.flac")).unwrap_err().is_transient());
+        // A directory isn't a file: reading it fails with an I/O error.
+        let dir = File::open(env!("CARGO_MANIFEST_DIR")).unwrap();
+        assert!(read(dir).unwrap_err().is_transient());
     }
 
     #[test]

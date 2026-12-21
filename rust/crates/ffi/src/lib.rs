@@ -37,12 +37,15 @@ pub enum AppError {
     Db(#[from] DbError),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
+    #[error("reading a file: {0}")]
+    Read(String),
 }
 
 /// A music folder the user picked.
 #[derive(uniffi::Record)]
 pub struct MusicFolder {
-    /// The tree's document ID, e.g. `primary:Music`.
+    /// The folder's key: the provider's authority, `/`, the tree's document ID
+    /// (`com.android.externalstorage.documents/primary:Music`).
     pub doc_id: String,
     /// The tree URI the folder picker returned.
     pub tree_uri: String,
@@ -197,7 +200,7 @@ impl App {
         Ok(self.db().track_count()?)
     }
 
-    /// Takes the whole listing of the picked folder `folder` (its document ID): forgets
+    /// Takes the whole listing of the picked folder `folder` (its key): forgets
     /// tracks no longer in it and returns the paths of the audio files to read, new or
     /// changed (LIB-3). Pass each to [`App::scan_file`].
     ///
@@ -213,22 +216,28 @@ impl App {
     }
 
     /// Reads the file open as `fd` and stores it as `entry` of `folder`. Returns false if
-    /// it isn't readable audio (it's then skipped until it changes). The caller keeps `fd`
+    /// it isn't readable audio (it's then skipped until it changes); fails, storing
+    /// nothing, if reading failed in a way that may pass (an I/O error). The caller keeps `fd`
     /// open for the call and closes it after. Safe on several threads at once: the file is
     /// read before the database is locked.
     ///
     /// # Errors
-    /// If `fd` isn't an open file, or SQLite fails.
+    /// If `fd` isn't an open file, reading fails with an I/O error, or SQLite fails.
     pub fn scan_file(&self, folder: &str, entry: ScanEntry, fd: RawFd) -> Result<bool, AppError> {
         let entry = scan::Entry::from(entry);
         let read = scan::read(borrow_file(fd)?);
         let mut db = self.db();
-        if let Ok(track) = read {
-            db.store_track(folder, &entry, &track)?;
-            Ok(true)
-        } else {
-            db.store_unreadable(folder, &entry)?;
-            Ok(false)
+        match read {
+            Ok(track) => {
+                db.store_track(folder, &entry, &track)?;
+                Ok(true)
+            }
+            // Not stored: what was there stays, and the next scan tries again.
+            Err(e) if e.is_transient() => Err(AppError::Read(e.to_string())),
+            Err(_) => {
+                db.store_unreadable(folder, &entry)?;
+                Ok(false)
+            }
         }
     }
 }
@@ -337,6 +346,24 @@ mod tests {
         app.remove_folder("primary:Music").unwrap();
         assert!(app.folders().unwrap().is_empty());
         assert_eq!(app.track_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn an_io_error_keeps_the_track_and_is_retried() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("ioerr")).unwrap();
+        let good = data("flac16.flac");
+        assert!(
+            app.scan_file("f", entry("a.flac"), good.as_raw_fd())
+                .unwrap()
+        );
+        // A directory reads with an I/O error, like a storage failure would.
+        let dir = File::open(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let Err(err) = app.scan_file("f", entry("a.flac"), dir.as_raw_fd()) else {
+            panic!("read a directory as audio");
+        };
+        assert!(err.to_string().starts_with("reading a file: "), "{err}");
+        assert_eq!(app.track_count().unwrap(), 1);
     }
 
     #[test]

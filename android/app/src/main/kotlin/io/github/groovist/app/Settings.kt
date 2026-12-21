@@ -28,7 +28,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AppException
-import io.github.groovist.app.core.MusicFolder
 import io.github.groovist.app.core.clearCrashReports
 import io.github.groovist.app.core.crashReportCount
 import io.github.groovist.app.core.exportCrashReports
@@ -64,10 +63,9 @@ fun SettingsScreen(
 @Composable
 private fun LibrarySection(scanner: Scanner) {
     val state by scanner.state.collectAsState()
-    var folders by remember { mutableStateOf<List<MusicFolder>>(emptyList()) }
+    val folders by scanner.folders.collectAsState()
     var removing by remember { mutableStateOf<String?>(null) }
-    // Read again whenever the scanner moves on (a folder added or removed, a scan done).
-    LaunchedEffect(state) { folders = scanner.folders() }
+    LaunchedEffect(scanner) { scanner.refreshFolders() }
     val pick =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
             if (tree != null) scanner.addFolder(tree)
@@ -110,8 +108,14 @@ private fun LibrarySection(scanner: Scanner) {
     }
 }
 
-/** A folder's name for people: its path on its volume ("Music/Rock"), from its document ID. */
-private fun folderName(docId: String): String = docId.substringAfter(':').ifEmpty { docId }
+/**
+ * A folder's name for people: its path on its volume ("Music/Rock"), from its key
+ * (`authority/documentId`, see [Scanner]).
+ */
+private fun folderName(key: String): String {
+    val id = key.substringAfter('/')
+    return id.substringAfter(':').ifEmpty { id }
+}
 
 /** What the crash rows last did, shown in place of their usual value. */
 private sealed interface CrashResult {

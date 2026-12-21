@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! The music folders the user picked (LIB-1). Each is kept by its tree document ID, which
-//! a restore keeps, with the tree URI to open it, which needs the user's permission again
-//! after a restore.
+//! The music folders the user picked (LIB-1). Each is kept by a key made of its provider's
+//! authority and its tree document ID (`com.android.externalstorage.documents/primary:Music`),
+//! which a restore keeps, with the tree URI to open it, which needs the user's permission
+//! again after a restore.
 
 use rusqlite::params;
 
@@ -10,7 +11,7 @@ use crate::db::{Db, DbError};
 /// A picked folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
-    /// The tree's document ID, e.g. `primary:Music`: the key of its tracks.
+    /// The folder's key, `authority/documentId`: the key of its tracks too.
     pub doc_id: String,
     /// The `content://` tree URI the folder picker returned.
     pub tree_uri: String,
