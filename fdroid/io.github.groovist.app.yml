@@ -5,13 +5,13 @@ Categories:
   - Multimedia
 License: MIT
 AuthorName: groovist contributors
-SourceCode: https://github.com/groovist/groovist
-IssueTracker: https://github.com/groovist/groovist/issues
+SourceCode: https://github.com/podist/groovist
+IssueTracker: https://github.com/podist/groovist/issues
 
 AutoName: groovist
 
 RepoType: git
-Repo: https://github.com/groovist/groovist.git
+Repo: https://github.com/podist/groovist.git
 
 Builds:
   - versionName: 0.1.0
