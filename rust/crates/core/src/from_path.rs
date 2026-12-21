@@ -5,7 +5,8 @@
 //! `Artist - Album` folder.
 //!
 //! - **File name.** `Artist - Album - 01 Title`, `Artist - 01 Title`, `01 Artist - Title`,
-//!   `01 Title`, `01 - Title`, `1. Title`; ` _ ` reads as ` - `.
+//!   `01 Title`, `01 - Title`, `1. Title`; ` _ ` reads as ` - ` right after an artist the
+//!   folders name (`01-The Danger O's _ Title` under `The Danger O's/`).
 //! - **Folders**, below the picked folder only. A `CD1` or `Disc 2` folder gives the disc and
 //!   is passed over. The album's folder, cleaned of `[FLAC]`-style notes, with a `(2015)`
 //!   taken as the year, reads as `Year - Artist - Album`, `Artist - Album`, `Artist--Album`
@@ -29,10 +30,17 @@ pub fn tags(rel_path: &str) -> Vec<(String, String)> {
         dirs.pop();
     }
 
-    let name = name(stem);
     let folder = dirs.last().map(|d| folder(d));
+    // Artists the folders name, by either rule: ` _ ` only splits a name at one of them.
+    let named: Vec<String> = folder
+        .iter()
+        .filter_map(|f| f.artist.clone())
+        .chain((dirs.len() >= 2).then(|| clean(dirs[dirs.len() - 2]).0))
+        .collect();
+    let name = name(stem, &named);
     // The folder above names the artist only under what is plainly an album's folder: a
-    // dated one, or one holding disc folders; or when the file names that same artist
+    // dated one, or one holding disc folders; or when the file, numbered as an album's track
+    // is, names that same artist
     // (`The Danger O's/Play Their Hits/01-The Danger O's _ Song`). Otherwise it's just where
     // things were put (`WhatsApp/WhatsApp Voice Notes`, `Recordings/2025`).
     let albumish = disc.is_some()
@@ -43,10 +51,11 @@ pub fn tags(rel_path: &str) -> Vec<(String, String)> {
         .then(|| clean(dirs[dirs.len() - 2]).0)
         .filter(|a| {
             albumish
-                || name
-                    .artist
-                    .as_ref()
-                    .is_some_and(|n| n.to_lowercase() == a.to_lowercase())
+                || (name.number.is_some()
+                    && name
+                        .artist
+                        .as_ref()
+                        .is_some_and(|n| n.to_lowercase() == a.to_lowercase()))
         });
     let folder_artist = folder
         .as_ref()
@@ -101,9 +110,22 @@ struct Name {
     title: String,
 }
 
-fn name(stem: &str) -> Name {
-    // ` _ ` stands for a separator a file system wouldn't take (`Artist / Title`).
-    let stem = stem.replace(" _ ", " - ");
+/// What a file name says; ` _ ` separates only after one of `artists` (the folders').
+fn name(stem: &str, artists: &[String]) -> Name {
+    // ` _ ` stands for a separator a file system wouldn't take, in `01-Artist _ Title`
+    // (`Artist / Title`), when the artist is one the folders name too. Elsewhere it's part
+    // of a title (`Song A _ Song B`, `Voice _ note`).
+    let stem = match stem.split_once(" _ ") {
+        Some((before, after))
+            if !stem.contains(" - ")
+                && artists
+                    .iter()
+                    .any(|a| numbered(before).1.to_lowercase() == a.to_lowercase()) =>
+        {
+            format!("{before} - {after}")
+        }
+        _ => stem.to_owned(),
+    };
     let parts: Vec<&str> = stem.split(" - ").map(str::trim).collect();
     match parts.as_slice() {
         // `01 - Title`
@@ -454,6 +476,27 @@ mod tests {
     }
 
     #[test]
+    fn underscores_elsewhere_and_unnumbered_files_stay_as_they_were() {
+        assert_eq!(
+            read("Band - Album/03 Song A _ Song B.flac"),
+            some([
+                Some("Band"),
+                Some("Album"),
+                Some("3"),
+                Some("Song A _ Song B"),
+                None,
+                None
+            ])
+        );
+        assert_eq!(tags("Messages/Voice _ note.mp3"), []);
+        // Loose in an artist's folder, unnumbered: a single, not an album named Singles.
+        assert_eq!(
+            read("Band/Singles/Band - Song.mp3"),
+            some([Some("Band"), None, None, Some("Song"), None, None])
+        );
+    }
+
+    #[test]
     fn compilations_keep_together_and_long_folders_keep_their_ends() {
         let t = tags("VA - Summer Hits/01 Band A - Song.mp3");
         assert_eq!(tag(&t, "ALBUMARTIST"), Some("VA"));
@@ -496,7 +539,7 @@ mod tests {
         assert_eq!(numbered("1979"), (None, "1979".to_owned()));
         assert_eq!(numbered("99 Problems"), (Some(99), "Problems".to_owned()));
         assert_eq!(numbered("07-Ambien"), (Some(7), "Ambien".to_owned()));
-        assert_eq!(name("02 - Eventually").number, Some(2));
+        assert_eq!(name("02 - Eventually", &[]).number, Some(2));
         assert_eq!(disc("Disc 2"), Some(2));
         assert_eq!(disc("Discography"), None);
         assert_eq!(folder("Album [FLAC] (live)").album, "Album [FLAC] (live)");
