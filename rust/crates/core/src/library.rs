@@ -3,6 +3,7 @@
 //! notes "Library pivot").
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -48,6 +49,8 @@ pub struct AlbumTile {
     pub year: Option<u32>,
     /// The cover's thumbnail hash (see [`crate::art::Art::path`]); none for the placeholder.
     pub cover: Option<Vec<u8>>,
+    pub track_count: u32,
+    pub duration_ms: u64,
 }
 
 /// One header and the albums under it, in order.
@@ -155,7 +158,7 @@ impl Db {
     fn album_rows(&self) -> Result<Vec<Row>, DbError> {
         let mut stmt = self.conn.prepare(
             "SELECT a.id, a.title, a.artist, a.sort_date, a.cover, r.id, r.name, r.sort_name,
-                    a.compilation
+                    a.compilation, a.track_count, a.duration_ms
              FROM library.album a
              LEFT JOIN library.album_artist aa ON aa.album_id = a.id AND aa.ord = 0
              LEFT JOIN library.artist r ON r.id = aa.artist_id",
@@ -176,6 +179,8 @@ impl Db {
                     artist: r.get(2)?,
                     year: year_of(date.as_deref()),
                     cover: r.get(4)?,
+                    track_count: r.get(9)?,
+                    duration_ms: u64::try_from(r.get::<_, i64>(10)?).unwrap_or(0),
                 },
                 date,
                 artist,
@@ -316,6 +321,230 @@ impl Db {
             bit_depth: shared(formats.iter().map(|f| f.1)),
             sample_rate: shared(formats.iter().map(|f| f.2)),
         };
+        Ok(Some(page))
+    }
+}
+
+/// One row of the artists list (BRW-5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistRow {
+    pub id: i64,
+    pub name: String,
+    /// The letter header it files under (as [`Header::Letter`] or [`Header::Symbol`]).
+    pub header: Header,
+    /// Albums with this album artist.
+    pub album_count: u32,
+    /// Its `artist` image's thumbnail hash (LIB-12).
+    pub image: Option<Vec<u8>>,
+    /// Up to four of its covers, newest first, for the mosaic when there's no image.
+    pub covers: Vec<Vec<u8>>,
+}
+
+/// A section of an artist page: a release type, or the compilations it appears on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReleaseGroup {
+    Albums,
+    Eps,
+    Singles,
+    Live,
+    Compilations,
+    AppearsOn,
+}
+
+impl ReleaseGroup {
+    fn of(release_type: &str, compilation: bool) -> Self {
+        if compilation {
+            return Self::Compilations;
+        }
+        match release_type {
+            "ep" => Self::Eps,
+            "single" => Self::Singles,
+            "live" => Self::Live,
+            "compilation" => Self::Compilations,
+            // Albums, and the types without a section of their own (broadcast, other…).
+            _ => Self::Albums,
+        }
+    }
+}
+
+/// An artist page (BRW-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistPage {
+    pub id: i64,
+    pub name: String,
+    pub image: Option<Vec<u8>>,
+    pub covers: Vec<Vec<u8>>,
+    /// Release groups in order, each chronological in the chosen direction.
+    pub sections: Vec<(ReleaseGroup, Vec<AlbumTile>)>,
+    /// What `about` shows offline: its own albums (not ones it appears on), the first and
+    /// last year among them, and their total length.
+    pub album_count: u32,
+    pub first_year: Option<u32>,
+    pub last_year: Option<u32>,
+    pub duration_ms: u64,
+}
+
+/// An album on an artist page, with what it sorts and groups by.
+struct ArtistAlbum {
+    row: Row,
+    group: ReleaseGroup,
+    duration_ms: u64,
+}
+
+impl Db {
+    /// Every album artist, by sort name (LIB-13), with letter headers.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn artists(&self) -> Result<Vec<ArtistRow>, DbError> {
+        let mut covers: HashMap<i64, Vec<Vec<u8>>> = HashMap::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT aa.artist_id, a.cover FROM library.album_artist aa
+                 JOIN library.album a ON a.id = aa.album_id
+                 WHERE a.cover IS NOT NULL
+                 ORDER BY a.sort_date IS NULL, a.sort_date DESC, a.title",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let list = covers.entry(r.get(0)?).or_default();
+                let cover: Vec<u8> = r.get(1)?;
+                if list.len() < 4 && !list.contains(&cover) {
+                    list.push(cover);
+                }
+            }
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT r.id, r.name, r.sort_name, r.image,
+                    (SELECT count(*) FROM library.album_artist WHERE artist_id = r.id)
+             FROM library.artist r",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id: i64 = r.get(0)?;
+            let sort: String = r.get(2)?;
+            Ok((
+                fold(&sort),
+                ArtistRow {
+                    id,
+                    name: r.get(1)?,
+                    header: letter(&fold(&sort)),
+                    album_count: r.get(4)?,
+                    image: r.get(3)?,
+                    covers: Vec::new(),
+                },
+            ))
+        })?;
+        let mut artists: Vec<(String, ArtistRow)> = rows.collect::<Result<_, _>>()?;
+        // `#` first, then letters, as in the album grid.
+        artists.sort_by(|(a, x), (b, y)| {
+            let group = |h: &Header| *h != Header::Symbol;
+            (group(&x.header), a, &x.name).cmp(&(group(&y.header), b, &y.name))
+        });
+        Ok(artists
+            .into_iter()
+            .map(|(_, mut row)| {
+                row.covers = covers.remove(&row.id).unwrap_or_default();
+                row
+            })
+            .collect())
+    }
+
+    /// An artist's page, or none if there's no such artist. `ascending` is the order
+    /// toggle: oldest first, else newest first (undated last either way).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn artist_page(&self, id: i64, ascending: bool) -> Result<Option<ArtistPage>, DbError> {
+        let Some(row) = self.artists()?.into_iter().find(|a| a.id == id) else {
+            return Ok(None);
+        };
+        let wanted = fold(&row.name);
+        let mut albums: Vec<ArtistAlbum> = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT a.id, a.title, a.artist, a.sort_date, a.cover, a.release_type,
+                        a.compilation, a.duration_ms,
+                        EXISTS (SELECT 1 FROM library.album_artist
+                                WHERE album_id = a.id AND artist_id = ?1),
+                        a.track_count
+                 FROM library.album a",
+            )?;
+            let mut rows = stmt.query([id])?;
+            let mut appears = self.conn.prepare(
+                "SELECT g.value FROM library.track t JOIN library.tag g ON g.track_id = t.id
+                 WHERE t.album_id = ?1 AND g.field = 'ARTIST'",
+            )?;
+            while let Some(r) = rows.next()? {
+                let album_id: i64 = r.get(0)?;
+                let own: bool = r.get(8)?;
+                let compilation: bool = r.get(6)?;
+                let group = if own {
+                    ReleaseGroup::of(&r.get::<_, String>(5)?, compilation)
+                } else if compilation {
+                    // LIB-8: a compilation lists under each of its track artists.
+                    let names: Vec<String> = appears
+                        .query_map([album_id], |t| t.get(0))?
+                        .collect::<Result<_, _>>()?;
+                    if !names
+                        .iter()
+                        .any(|n| fold(crate::group::main_artist(n)) == wanted)
+                    {
+                        continue;
+                    }
+                    ReleaseGroup::AppearsOn
+                } else {
+                    continue;
+                };
+                let title: String = r.get(1)?;
+                let date: Option<String> = r.get(3)?;
+                albums.push(ArtistAlbum {
+                    row: Row {
+                        title_key: fold(&title),
+                        tile: AlbumTile {
+                            id: album_id,
+                            title,
+                            artist: r.get(2)?,
+                            year: year_of(date.as_deref()),
+                            cover: r.get(4)?,
+                            track_count: r.get(9)?,
+                            duration_ms: u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                        },
+                        date,
+                        artist: None,
+                        compilation,
+                    },
+                    group,
+                    duration_ms: u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                });
+            }
+        }
+        albums.sort_by(|a, b| {
+            a.group
+                .cmp(&b.group)
+                .then_with(|| by_date(&a.row, &b.row, ascending))
+        });
+        let own: Vec<&ArtistAlbum> = albums
+            .iter()
+            .filter(|a| a.group != ReleaseGroup::AppearsOn)
+            .collect();
+        let years: Vec<u32> = own.iter().filter_map(|a| a.row.tile.year).collect();
+        let mut page = ArtistPage {
+            id,
+            album_count: u32::try_from(own.len()).unwrap_or(u32::MAX),
+            first_year: years.iter().min().copied(),
+            last_year: years.iter().max().copied(),
+            duration_ms: own.iter().map(|a| a.duration_ms).sum(),
+            name: row.name,
+            image: row.image,
+            covers: row.covers,
+            sections: Vec::new(),
+        };
+        for a in albums {
+            match page.sections.last_mut() {
+                Some((g, list)) if *g == a.group => list.push(a.row.tile),
+                _ => page.sections.push((a.group, vec![a.row.tile])),
+            }
+        }
         Ok(Some(page))
     }
 }
@@ -542,6 +771,107 @@ mod tests {
         assert_eq!(shared([Some(1), Some(2)].into_iter()), None);
         assert_eq!(shared([Some(1), None].into_iter()), None);
         assert_eq!(shared(std::iter::empty::<Option<u8>>()), None);
+    }
+
+    #[test]
+    fn artists_list_by_sort_name_with_counts_and_letters() {
+        let db = library();
+        let rows: Vec<(String, Header, u32)> = db
+            .artists()
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.name, a.header, a.album_count))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Ace".into(), Header::Letter("A".into()), 1),
+                ("The Band".into(), Header::Letter("B".into()), 2),
+                ("Zed".into(), Header::Letter("Z".into()), 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_artist_page_groups_releases_and_the_compilations_it_appears_on() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = |db: &mut Db, p: &str, extra: &[(&str, &str)]| {
+            let mut tags = vec![("ALBUMARTIST", "Band")];
+            tags.extend_from_slice(extra);
+            album(db, p, &tags);
+        };
+        a(&mut db, "1.flac", &[("ALBUM", "First"), ("DATE", "2001")]);
+        a(&mut db, "2.flac", &[("ALBUM", "Second"), ("DATE", "2005")]);
+        a(
+            &mut db,
+            "3.flac",
+            &[("ALBUM", "Small"), ("DATE", "2003"), ("RELEASETYPE", "ep")],
+        );
+        a(
+            &mut db,
+            "4.flac",
+            &[
+                ("ALBUM", "Alive"),
+                ("DATE", "2004"),
+                ("RELEASETYPE", "album; live"),
+            ],
+        );
+        a(&mut db, "5.flac", &[("ALBUM", "Lost")]);
+        album(
+            &mut db,
+            "6.flac",
+            &[
+                ("ALBUM", "Hits"),
+                ("COMPILATION", "1"),
+                ("ARTIST", "band feat. Guest"),
+                ("DATE", "1999"),
+            ],
+        );
+        album(
+            &mut db,
+            "7.flac",
+            &[
+                ("ALBUM", "Other Hits"),
+                ("COMPILATION", "1"),
+                ("ARTIST", "Nobody"),
+            ],
+        );
+        db.regroup().unwrap();
+        let id = db.artists().unwrap()[0].id;
+        let page = db.artist_page(id, true).unwrap().unwrap();
+        let shape: Vec<(ReleaseGroup, Vec<&str>)> = page
+            .sections
+            .iter()
+            .map(|(g, l)| (*g, l.iter().map(|t| t.title.as_str()).collect()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (ReleaseGroup::Albums, vec!["First", "Second", "Lost"]),
+                (ReleaseGroup::Eps, vec!["Small"]),
+                (ReleaseGroup::Live, vec!["Alive"]),
+                (ReleaseGroup::AppearsOn, vec!["Hits"]),
+            ]
+        );
+        assert_eq!(
+            (page.album_count, page.first_year, page.last_year),
+            (5, Some(2001), Some(2005))
+        );
+        assert_eq!(page.duration_ms, 5);
+        let newest = db.artist_page(id, false).unwrap().unwrap();
+        assert_eq!(newest.sections[0].1[0].title, "Second");
+        assert_eq!(db.artist_page(id + 100, true).unwrap(), None);
+    }
+
+    #[test]
+    fn release_groups_follow_type_and_the_compilation_flag() {
+        assert_eq!(ReleaseGroup::of("single", false), ReleaseGroup::Singles);
+        assert_eq!(
+            ReleaseGroup::of("compilation", false),
+            ReleaseGroup::Compilations
+        );
+        assert_eq!(ReleaseGroup::of("album", true), ReleaseGroup::Compilations);
+        assert_eq!(ReleaseGroup::of("broadcast", false), ReleaseGroup::Albums);
     }
 
     #[test]

@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -72,7 +73,33 @@ private fun StartupError(message: String) {
     }
 }
 
-/** The library, and settings one level over it; back returns. */
+/** A screen opened over the library: an album or an artist. */
+private sealed interface Screen {
+    data class Album(
+        val id: Long,
+    ) : Screen
+
+    data class Artist(
+        val id: Long,
+    ) : Screen
+}
+
+/** The open screens, saved as `a12 r4` (album 12, then artist 4 over it). */
+private fun parseStack(saved: String): List<Screen> =
+    saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
+        val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
+        if (s[0] == 'a') Screen.Album(id) else Screen.Artist(id)
+    }
+
+private fun saveStack(stack: List<Screen>): String =
+    stack.joinToString(" ") {
+        when (it) {
+            is Screen.Album -> "a${it.id}"
+            is Screen.Artist -> "r${it.id}"
+        }
+    }
+
+/** The library, with albums, artists and settings opened over it; back returns. */
 @Composable
 private fun Home(
     crashDir: String,
@@ -80,29 +107,34 @@ private fun Home(
     scanner: Scanner,
 ) {
     var settings by rememberSaveable { mutableStateOf(false) }
-    // The album open over the library, if any.
-    var album by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Albums and artists opened over the library, last on top.
+    var saved by rememberSaveable { mutableStateOf("") }
+    val stack = parseStack(saved)
+    val push = { s: Screen -> saved = saveStack(stack + s) }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
-    BackHandler(enabled = !settings && album != null) { album = null }
+    BackHandler(enabled = !settings && stack.isNotEmpty()) { saved = saveStack(stack.dropLast(1)) }
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
-        val open = album
+        val openAlbum = { id: Long -> push(Screen.Album(id)) }
+        val openArtist = { id: Long -> push(Screen.Artist(id)) }
+        val top = stack.lastOrNull()
         when {
             settings -> SettingsScreen(crashDir, scanner)
-            open != null -> AlbumScreen(core, open)
-            else -> Library(pivot, core, scanner, openAlbum = { album = it }) { settings = true }
+            top is Screen.Album -> key(saved) { AlbumScreen(core, top.id, openArtist) }
+            top is Screen.Artist -> key(saved) { ArtistScreen(core, top.id, openAlbum) }
+            else -> Library(pivot, core, scanner, openAlbum, openArtist) { settings = true }
         }
     }
 }
 
 /**
- * `albums · artists · playlists`. `artists` and `playlists` are empty until they land. The
+ * `albums · artists · playlists`. `playlists` is empty until it lands. The
  * `settings` action at the foot is provisional: where it sits is settled with `search` in
  * M1's design rounds.
  */
@@ -112,6 +144,7 @@ private fun Library(
     core: App,
     scanner: Scanner,
     openAlbum: (Long) -> Unit,
+    openArtist: (Long) -> Unit,
     openSettings: () -> Unit,
 ) {
     val labels =
@@ -122,7 +155,11 @@ private fun Library(
         )
     Column(Modifier.fillMaxSize()) {
         PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) { page ->
-            if (page.mod(PAGES) == 0) AlbumsPage(core, scanner, openAlbum) else Box(Modifier.fillMaxSize())
+            when (page.mod(PAGES)) {
+                0 -> AlbumsPage(core, scanner, openAlbum)
+                1 -> ArtistsPage(core, scanner, openArtist)
+                else -> Box(Modifier.fillMaxSize())
+            }
         }
         Action(stringResource(R.string.settings), Modifier.padding(horizontal = Space.margin), onClick = openSettings)
     }

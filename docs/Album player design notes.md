@@ -94,9 +94,9 @@ A `search` button opens a search line field; results come as you type, grouped a
 
 The artist’s name as a ghost title, then the artist image, over an `albums · about` pivot.
 
-- **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s covers.
-- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle and both shuffles, which apply to this artist only.
-- **about.** Offline, it shows what the library knows: album count, years active in the library, total length. With online artist info on, it adds the bio, related artists and official links (see Online features).
+- **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
+- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists) and both shuffles, which apply to this artist only. Each album is a row: its 56 dp cover, the title at 24 sp, and “year · N tracks · length”.
+- **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the bio, related artists and official links (see Online features).
 
 ### Album
 
@@ -191,7 +191,7 @@ The sort key is, in order: ORIGINALDATE (or ORIGINALYEAR, or ID3’s TDOR), then
 
 ### Release types
 
-The RELEASETYPE tag (MusicBrainz style: album, ep, single, live, compilation) decides an album’s section on the artist page. Untagged albums count as albums. A `fix this album` match fills the type in.
+The RELEASETYPE tag (MusicBrainz style: album, ep, single, live, compilation) decides an album’s section on the artist page. Untagged albums count as albums. A tag holding several types (Picard writes “album; live”) takes the first, except that a `live` or `compilation` after `album` wins, so a live album lists under `live`. Types without a section of their own (broadcast, other, soundtrack…) list under `albums`; the album page still shows the tagged type. A `fix this album` match fills the type in.
 
 ### Artwork
 

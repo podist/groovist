@@ -105,7 +105,7 @@ fn date(value: Option<&str>) -> Option<String> {
 /// An artist without its featured guests: "Band feat. Guest", "Band (ft. Guest)" and
 /// "Band featuring Guest" are all "Band". Featured artists belong to the track; they don't
 /// change which artist an album or single is filed under.
-fn main_artist(name: &str) -> &str {
+pub(crate) fn main_artist(name: &str) -> &str {
     const MARKS: &[&str] = &[
         " feat. ",
         " feat ",
@@ -277,9 +277,24 @@ fn album(tracks: &[&Keyed]) -> Album {
         .unwrap_or("")
         .trim()
         .to_owned();
+    // The primary type, unless a secondary type says what kind of album it is ("album;
+    // live" is a live album).
     let release_type = any("RELEASETYPE")
-        .and_then(|v| v.split([';', '/', ',']).next())
-        .map(|v| v.trim().to_lowercase())
+        .map(|v| {
+            let tokens: Vec<String> = v
+                .split([';', '/', ','])
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+            let secondary = ["live", "compilation"]
+                .into_iter()
+                .find(|s| tokens.iter().skip(1).any(|t| t == s));
+            match (tokens.first(), secondary) {
+                (Some(p), Some(s)) if p == "album" => s.to_owned(),
+                (Some(p), _) => p.clone(),
+                (None, _) => String::new(),
+            }
+        })
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| {
             if first.first("ALBUM").is_none() && first.first("MUSICBRAINZ_ALBUMID").is_none() {
@@ -722,7 +737,16 @@ mod tests {
     fn release_type_from_its_tag_else_album() {
         let ty = |tags: &[(&str, &str)]| group(&[t(1, "a", tags)])[0].release_type.clone();
         assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "EP")]), "ep");
-        assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "album; live")]), "album");
+        assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "album; live")]), "live");
+        assert_eq!(
+            ty(&[REC, BAND, ("RELEASETYPE", "album/compilation")]),
+            "compilation"
+        );
+        assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "ep; live")]), "ep");
+        assert_eq!(
+            ty(&[REC, BAND, ("RELEASETYPE", "album; soundtrack")]),
+            "album"
+        );
         assert_eq!(ty(&[REC, BAND]), "album");
     }
 

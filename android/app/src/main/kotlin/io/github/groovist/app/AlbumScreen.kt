@@ -20,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ private sealed interface Loaded {
 fun AlbumScreen(
     core: App,
     id: Long,
+    openArtist: (Long) -> Unit,
 ) {
     val loaded by produceState<Loaded>(Loaded.Loading, id) {
         value =
@@ -70,12 +73,15 @@ fun AlbumScreen(
                 style = Type.body.copy(color = Palette.secondary),
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
-        is Loaded.Page -> Album(l.page)
+        is Loaded.Page -> Album(l.page, openArtist)
     }
 }
 
 @Composable
-private fun Album(page: AlbumPage) {
+private fun Album(
+    page: AlbumPage,
+    openArtist: (Long) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val art = maxWidth - Space.margin * 2
         LazyColumn(Modifier.fillMaxSize()) {
@@ -87,7 +93,20 @@ private fun Album(page: AlbumPage) {
                         Reflection(page.title, bitmap, art, PAGE_REFLECTION)
                     }
                     BasicText(page.title, style = Type.title, modifier = Modifier.semantics { heading() })
-                    BasicText(page.artist, style = Type.item, modifier = Modifier.padding(top = 4.dp))
+                    val artistId = page.artistId
+                    BasicText(
+                        page.artist,
+                        style = Type.item,
+                        modifier =
+                            if (artistId == null) {
+                                Modifier.padding(top = 4.dp)
+                            } else {
+                                Modifier
+                                    .padding(top = 4.dp)
+                                    .semantics { role = Role.Button }
+                                    .tiltPressable { openArtist(artistId) }
+                            },
+                    )
                     BasicText(facts(page), style = Type.meta, modifier = Modifier.padding(top = 8.dp))
                     formatLine(page)?.let { BasicText(it, style = Type.meta) }
                     Spacer(Modifier.height(Space.rowGap))
@@ -120,7 +139,7 @@ private fun facts(page: AlbumPage): String {
 
 /** “45 min”, or “1 h 12 min”. */
 @Composable
-private fun length(ms: ULong): String {
+internal fun length(ms: ULong): String {
     val minutes = ((ms.toLong() + 30_000) / 60_000).toInt()
     return if (minutes < 60) {
         stringResource(R.string.length_minutes, minutes)

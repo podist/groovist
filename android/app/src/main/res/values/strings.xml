@@ -48,6 +48,24 @@
         <item quantity="other">%d tracks</item>
     </plurals>
     <string name="album_disc">disc %1$d</string>
+
+    <!-- Artists. -->
+    <plurals name="artist_albums">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <string name="artist_gone">this artist isn’t in the library any more</string>
+    <string name="artist_albums_page">albums</string>
+    <string name="artist_about_page">about</string>
+    <string name="artist_years">%1$d–%2$d</string>
+    <string name="order_oldest">oldest first</string>
+    <string name="order_newest">newest first</string>
+    <string name="group_albums">albums</string>
+    <string name="group_eps">eps</string>
+    <string name="group_singles">singles</string>
+    <string name="group_live">live</string>
+    <string name="group_compilations">compilations</string>
+    <string name="group_appears_on">appears on</string>
     <string name="length_minutes">%1$d min</string>
     <string name="length_hours">%1$d h %2$d min</string>
     <string name="length_track">%1$d:%2$02d</string>
