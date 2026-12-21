@@ -142,8 +142,10 @@ class Scanner(
     fun addFolder(tree: Uri) {
         mutableNotice.value = null
         scope.launch {
+            val key: String
+            val inner: List<MusicFolder>
             try {
-                val key = folderKey(tree)
+                key = folderKey(tree)
                 // Folders don't nest: one inside another would read its files twice. The
                 // inner one goes, whichever was picked first, and the user is told why.
                 val picked = core.folders().filter { it.docId != key }
@@ -151,18 +153,9 @@ class Scanner(
                     mutableNotice.value = FolderNotice.Inside(key, it.docId)
                     return@launch
                 }
-                val inner = picked.filter { contains(MusicFolder(key, tree.toString()), it.treeUri.toUri()) }
+                inner = picked.filter { contains(MusicFolder(key, tree.toString()), it.treeUri.toUri()) }
                 context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 core.addFolder(MusicFolder(key, tree.toString()))
-                if (inner.isNotEmpty()) {
-                    running.withLock {
-                        for (folder in inner) {
-                            core.removeFolder(folder.docId)
-                            release(folder)
-                        }
-                    }
-                    mutableNotice.value = FolderNotice.Replaced(key, inner.map { it.docId })
-                }
             } catch (e: AppException) {
                 mutableState.value = ScanState.Failed(e.message.orEmpty())
                 return@launch
@@ -171,8 +164,26 @@ class Scanner(
                 mutableState.value = ScanState.Failed(e.message ?: e.javaClass.simpleName)
                 return@launch
             }
-            reloadFolders()
-            scan()
+            // Added: whatever happens to the inner folders, it's listed and scanned.
+            try {
+                if (inner.isNotEmpty()) {
+                    running.withLock {
+                        for (folder in inner) {
+                            core.removeFolder(folder.docId)
+                            release(folder)
+                        }
+                        core.regroup()
+                    }
+                    mutableNotice.value = FolderNotice.Replaced(key, inner.map { it.docId })
+                }
+            } catch (e: AppException) {
+                // An inner folder that couldn't be removed is still listed: the user can
+                // remove it by hand.
+                mutableState.value = ScanState.Failed(e.message.orEmpty())
+            } finally {
+                reloadFolders()
+                scan()
+            }
         }
     }
 
