@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
 private val ROW_IMAGE = 56.dp
 
 /** An album row's cover on the artist page. */
-private val ALBUM_ROW_ART = 112.dp
+private val ALBUM_ROW_ART = 140.dp
 
 /** The remembered order of artist pages. */
 private const val ARTIST_ORDER_KEY = "artist_order"
@@ -338,7 +338,7 @@ private fun GroupHeader(group: ReleaseGroup) {
     )
 }
 
-/** 112 dp art, the title at 24 sp, then “year · N tracks · length” in grey. */
+/** 140 dp art, the title at 24 sp, then “year · N tracks · length” in grey. */
 @Composable
 private fun AlbumRow(
     album: AlbumTile,
