@@ -171,11 +171,12 @@ private fun ArtistImage(
     when {
         image != null -> Image(image, null, Modifier.size(size), contentScale = ContentScale.Crop)
         covers.size >= 4 ->
-            Column(Modifier.size(size)) {
+            // One bevel over the whole square, not one per quarter.
+            Column(Modifier.size(size).bevel()) {
                 for (row in 0 until 2) {
                     Row {
                         for (col in 0 until 2) {
-                            Art(name, thumbnail(covers[row * 2 + col]), size / 2)
+                            Art(name, thumbnail(covers[row * 2 + col]), size / 2, bevel = false)
                         }
                     }
                 }
