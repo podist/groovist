@@ -34,6 +34,8 @@ pub enum Header {
     Artist(String),
     /// Compilations, which have no album artist (“Various Artists”).
     Compilations,
+    /// Albums that aren't compilations but have no artist tag at all (“unknown artist”).
+    UnknownArtist,
 }
 
 /// An album as a grid tile shows it.
@@ -61,8 +63,10 @@ struct Row {
     /// The full sort date, for order within a year.
     date: Option<String>,
     title_key: String,
-    /// First album artist: (id, name, folded sort name); none for a compilation.
+    /// First album artist: (id, name, folded sort name); none for a compilation or an
+    /// untagged album.
     artist: Option<(i64, String, String)>,
+    compilation: bool,
 }
 
 /// Lower case without accents: how titles and names compare.
@@ -104,22 +108,26 @@ impl Db {
         match sort {
             AlbumSort::Year => rows.sort_by(|a, b| by_date(a, b, ascending)),
             AlbumSort::Title => rows.sort_by(|a, b| {
-                let titles = a.title_key.cmp(&b.title_key);
+                // Every title under `#` together (symbols sort both before and after
+                // letters), then by title.
+                let group = |r: &Row| letter(&r.title_key) != Header::Symbol;
+                let titles = (group(a), &a.title_key).cmp(&(group(b), &b.title_key));
                 let titles = if ascending { titles } else { titles.reverse() };
                 titles.then_with(|| by_date(a, b, true))
             }),
             AlbumSort::Artist => rows.sort_by(|a, b| {
-                // Compilations sort as "various artists".
-                let key = |r: &Row| {
-                    r.artist
-                        .as_ref()
-                        .map_or(("various artists".to_owned(), -1), |(id, _, s)| {
-                            (s.clone(), *id)
-                        })
+                // Compilations sort as "various artists"; untagged albums last either way.
+                let key = |r: &Row| match &r.artist {
+                    Some((id, _, s)) => (s.clone(), *id),
+                    None => ("various artists".to_owned(), -1),
                 };
+                let unknown = |r: &Row| r.artist.is_none() && !r.compilation;
                 let groups = key(a).cmp(&key(b));
                 let groups = if ascending { groups } else { groups.reverse() };
-                groups.then_with(|| by_date(a, b, true))
+                unknown(a)
+                    .cmp(&unknown(b))
+                    .then(groups)
+                    .then_with(|| by_date(a, b, true))
             }),
         }
         let mut sections: Vec<Section> = Vec::new();
@@ -127,12 +135,11 @@ impl Db {
             let header = match sort {
                 AlbumSort::Year => row.tile.year.map_or(Header::Undated, Header::Year),
                 AlbumSort::Title => letter(&row.title_key),
-                AlbumSort::Artist => row
-                    .artist
-                    .as_ref()
-                    .map_or(Header::Compilations, |(_, name, _)| {
-                        Header::Artist(name.clone())
-                    }),
+                AlbumSort::Artist => match &row.artist {
+                    Some((_, name, _)) => Header::Artist(name.clone()),
+                    None if row.compilation => Header::Compilations,
+                    None => Header::UnknownArtist,
+                },
             };
             match sections.last_mut() {
                 Some(s) if s.header == header => s.albums.push(row.tile),
@@ -147,7 +154,8 @@ impl Db {
 
     fn album_rows(&self) -> Result<Vec<Row>, DbError> {
         let mut stmt = self.conn.prepare(
-            "SELECT a.id, a.title, a.artist, a.sort_date, a.cover, r.id, r.name, r.sort_name
+            "SELECT a.id, a.title, a.artist, a.sort_date, a.cover, r.id, r.name, r.sort_name,
+                    a.compilation
              FROM library.album a
              LEFT JOIN library.album_artist aa ON aa.album_id = a.id AND aa.ord = 0
              LEFT JOIN library.artist r ON r.id = aa.artist_id",
@@ -171,6 +179,7 @@ impl Db {
                 },
                 date,
                 artist,
+                compilation: r.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -222,6 +231,11 @@ mod tests {
         a(&mut db, "4.flac", "1999 Mix", "Zed", "2010");
         album(
             &mut db,
+            "7.flac",
+            &[("ALBUM", "“Heroes”"), ("DATE", "1977")],
+        );
+        album(
+            &mut db,
             "5.flac",
             &[("ALBUM", "Undated"), ("ALBUMARTIST", "Ace")],
         );
@@ -262,14 +276,15 @@ mod tests {
                 (Header::Year(2001), vec!["Échos", "alpha"]),
                 (Header::Year(1999), vec!["Beta"]),
                 (Header::Year(1995), vec!["Hits"]),
+                (Header::Year(1977), vec!["“Heroes”"]),
                 (Header::Undated, vec!["Undated"]),
             ]
         );
         let up = db.albums(AlbumSort::Year, true).unwrap();
-        assert_eq!(up[0].header, Header::Year(1995));
-        assert_eq!(shape(&up)[2], (Header::Year(2001), vec!["alpha", "Échos"]));
+        assert_eq!(up[0].header, Header::Year(1977));
+        assert_eq!(shape(&up)[3], (Header::Year(2001), vec!["alpha", "Échos"]));
         assert_eq!(up.last().unwrap().header, Header::Undated);
-        assert_eq!(up[0].albums[0].year, Some(1995));
+        assert_eq!(up[1].albums[0].year, Some(1995));
     }
 
     #[test]
@@ -278,7 +293,7 @@ mod tests {
         assert_eq!(
             shape(&db.albums(AlbumSort::Title, true).unwrap()),
             [
-                (Header::Symbol, vec!["1999 Mix"]),
+                (Header::Symbol, vec!["1999 Mix", "“Heroes”"]),
                 (Header::Letter("A".into()), vec!["alpha"]),
                 (Header::Letter("B".into()), vec!["Beta"]),
                 (Header::Letter("E".into()), vec!["Échos"]),
@@ -302,6 +317,7 @@ mod tests {
                 (Header::Artist("The Band".into()), vec!["Beta", "Échos"]),
                 (Header::Compilations, vec!["Hits"]),
                 (Header::Artist("Zed".into()), vec!["alpha", "1999 Mix"]),
+                (Header::UnknownArtist, vec!["“Heroes”"]),
             ]
         );
         let down = db.albums(AlbumSort::Artist, false).unwrap();

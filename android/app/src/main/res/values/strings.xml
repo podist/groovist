@@ -36,6 +36,7 @@
     <string name="header_undated">no year</string>
     <string name="header_symbol">#</string>
     <string name="header_compilations">Various Artists</string>
+    <string name="header_unknown_artist">unknown artist</string>
     <string name="album_caption">%1$s · %2$d</string>
     <string name="albums_empty">no albums yet: add a folder in settings</string>
 

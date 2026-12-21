@@ -9,19 +9,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -63,6 +66,7 @@ import io.github.groovist.app.core.AlbumTile
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The grid's look (design notes "New tokens"); starting values for the design round. */
@@ -124,13 +128,18 @@ fun AlbumsPage(
             }
     }
 
+    val scope = rememberCoroutineScope()
+
     fun choose(s: AlbumSort) {
         val asc = if (s == current) !ascending else defaultAscending(s)
         sort = s
         ascending = asc
-        runCatching {
-            core.setSetting(SORT_KEY, s.name)
-            core.setSetting(ORDER_KEY, if (asc) "asc" else "desc")
+        // Off the main thread: a scan may hold the database for a while.
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                core.setSetting(SORT_KEY, s.name)
+                core.setSetting(ORDER_KEY, if (asc) "asc" else "desc")
+            }
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -193,36 +202,38 @@ private fun ListHead(
     }
 }
 
-/** Sections of two staggered columns, each under a header spanning both. */
+/**
+ * Sections of two staggered columns, each under a header spanning both. A staggered grid puts
+ * each item in the shorter column, so a spacer after a section's first album starts the right
+ * column lower, the albums then alternate, and the next header lands below the taller column.
+ */
 @Composable
 private fun AlbumGrid(sections: List<AlbumSection>) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tile = (maxWidth - Grid.left - Grid.right - Grid.gutter) / 2
-        val offset = tile * Grid.OFFSET
+        // The item spacing comes on top of the spacer.
+        val stagger = (tile * Grid.OFFSET - Grid.spacing).coerceAtLeast(0.dp)
         val headers =
             HeaderWords(
                 undated = stringResource(R.string.header_undated),
                 symbol = stringResource(R.string.header_symbol),
                 compilations = stringResource(R.string.header_compilations),
+                unknownArtist = stringResource(R.string.header_unknown_artist),
             )
-        LazyColumn(Modifier.fillMaxSize()) {
-            for (section in sections) {
-                item(key = "h:${headerKey(section.header)}") { SectionHeader(headers.text(section.header)) }
-                val rows = section.albums.chunked(2)
-                items(rows, key = { "r:${it.first().id}" }) { pair ->
-                    Row(
-                        Modifier.padding(start = Grid.left, end = Grid.right, bottom = Grid.spacing),
-                        horizontalArrangement = Arrangement.spacedBy(Grid.gutter),
-                    ) {
-                        AlbumTileView(pair[0], tile)
-                        if (pair.size > 1) {
-                            AlbumTileView(pair[1], tile, Modifier.offset(y = offset))
-                        }
-                    }
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = Grid.left, end = Grid.right, bottom = Grid.spacing),
+            horizontalArrangement = Arrangement.spacedBy(Grid.gutter),
+            verticalItemSpacing = Grid.spacing,
+        ) {
+            sections.forEachIndexed { i, section ->
+                item(key = "h:$i", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
+                    SectionHeader(headers.text(section.header))
                 }
-                // Room for the last right tile's offset before the next header.
-                if (rows.last().size > 1) {
-                    item(key = "s:${headerKey(section.header)}") { Spacer(Modifier.height(offset)) }
+                section.albums.forEachIndexed { n, album ->
+                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) }
+                    if (n == 0) item(key = "s:$i", contentType = "stagger") { Spacer(Modifier.height(stagger)) }
                 }
             }
         }
@@ -233,6 +244,7 @@ private class HeaderWords(
     val undated: String,
     val symbol: String,
     val compilations: String,
+    val unknownArtist: String,
 ) {
     fun text(header: AlbumHeader): String =
         when (header) {
@@ -242,19 +254,9 @@ private class HeaderWords(
             AlbumHeader.Symbol -> symbol
             is AlbumHeader.Artist -> header.name
             AlbumHeader.Compilations -> compilations
+            AlbumHeader.UnknownArtist -> unknownArtist
         }
 }
-
-/** A stable list key for a header (sections never repeat one). */
-private fun headerKey(header: AlbumHeader): String =
-    when (header) {
-        is AlbumHeader.Year -> "y${header.year}"
-        AlbumHeader.Undated -> "u"
-        is AlbumHeader.Letter -> "l${header.letter}"
-        AlbumHeader.Symbol -> "#"
-        is AlbumHeader.Artist -> "a${header.name}"
-        AlbumHeader.Compilations -> "c"
-    }
 
 @Composable
 private fun SectionHeader(text: String) {
@@ -265,7 +267,7 @@ private fun SectionHeader(text: String) {
         overflow = TextOverflow.Ellipsis,
         modifier =
             Modifier
-                .padding(start = Grid.left, end = Grid.right, top = 8.dp, bottom = 16.dp)
+                .padding(top = 8.dp)
                 .semantics { heading() },
     )
 }
@@ -282,7 +284,7 @@ private fun AlbumTileView(
     Column(
         modifier
             .width(size)
-            .semantics(mergeDescendants = true) { contentDescription = label },
+            .clearAndSetSemantics { contentDescription = label },
     ) {
         val bitmap = album.coverPath?.let { thumbnail(it) }
         Art(album.title, bitmap, size)

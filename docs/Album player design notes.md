@@ -80,8 +80,8 @@ The library is home and everything else is one level deep, with predictive back.
 
 - **albums.** The staggered grid of every album, in one of three sorts picked from the list head, remembered:
   - **year** (default ↓): newest first by sort date (LIB-9), headed by each year that has albums; ↑ is oldest first. Undated albums come last either way, under `no year`. A year header opens a decade jump list.
-  - **A–Z** (default ↑, A to Z; ↓ is Z to A): by title, case and accents ignored, headed by the title's first letter, with `#` for titles starting with a digit or symbol. A letter header opens a letter jump list.
-  - **artist** (default ↑, A to Z): grouped by album artist sort name (LIB-13), each group headed by the artist's name as tagged, compilations under `Various Artists`; within a group, albums oldest first (a discography). The arrow flips the artists' order only. An artist header opens a letter jump list.
+  - **A–Z** (default ↑, A to Z; ↓ is Z to A): by title, case and accents ignored, headed by the title's first letter, with `#` (first in A to Z, last in Z to A) for every title starting with a digit or symbol. A letter header opens a letter jump list.
+  - **artist** (default ↑, A to Z): grouped by album artist sort name (LIB-13), each group headed by the artist's name as tagged, compilations under `Various Artists`, and albums with no artist tag at all last under `unknown artist`; within a group, albums oldest first (a discography). The arrow flips the artists' order only. An artist header opens a letter jump list.
   Tapping the current sort flips its arrow; tapping another picks it in its default direction. The list head also holds both shuffles.
 - **artists.** Album artists in alphabetical order by sort name, with letter headers that open a letter jump list. Artists who only appear on tracks are left out here; they are reachable from a track’s artist line.
 - **playlists.** Each playlist as a row: a 2×2 mosaic of its first four covers, its name, and “N items · length”. `new playlist` sits 40 dp below the list.

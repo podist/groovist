@@ -101,6 +101,7 @@ pub enum AlbumHeader {
     Symbol,
     Artist { name: String },
     Compilations,
+    UnknownArtist,
 }
 
 /// An album as a grid tile shows it.
@@ -298,6 +299,7 @@ impl App {
                     library::Header::Symbol => AlbumHeader::Symbol,
                     library::Header::Artist(name) => AlbumHeader::Artist { name },
                     library::Header::Compilations => AlbumHeader::Compilations,
+                    library::Header::UnknownArtist => AlbumHeader::UnknownArtist,
                 },
                 albums: s
                     .albums
