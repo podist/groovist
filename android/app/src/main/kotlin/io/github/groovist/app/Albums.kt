@@ -85,11 +85,18 @@ private object Grid {
     /** From a caption to the next tile. */
     val spacing = 24.dp
     val reflectionGap = 2.dp
-    const val REFLECTION_ALPHA = 0.2f
 
     /** The reflection fades out within this fraction of the tile's height. */
     const val REFLECTION_DEPTH = 0.15f
-    val edgeLight = Color.White.copy(alpha = 0.06f)
+
+    /** The bevel: light from the top left. */
+    val litTop = Color.White.copy(alpha = 0.35f)
+    val litLeft = Color.White.copy(alpha = 0.18f)
+    val shadedBottom = Color.Black.copy(alpha = 0.55f)
+    val shadedRight = Color.Black.copy(alpha = 0.35f)
+    const val SHEEN = 0.10f
+    const val SHEEN_END = 0.45f
+    const val SHADE = 0.22f
 
     /** The placeholder's outline and title. */
     val outline = Color(0xFFBDBDBD)
@@ -367,7 +374,7 @@ internal fun SectionHeader(
     )
 }
 
-/** Square art (or the placeholder) on its reflection, then the two-line caption. */
+/** Square art (or the placeholder), then the two-line caption. */
 @Composable
 private fun AlbumTileView(
     album: AlbumTile,
@@ -392,7 +399,6 @@ private fun AlbumTileView(
     ) {
         val bitmap = album.coverPath?.let { thumbnail(it) }
         Art(title, bitmap, size)
-        Reflection(title, bitmap, size)
         BasicText(
             title,
             style = Type.body,
@@ -430,15 +436,31 @@ internal fun Art(
         bitmap,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        modifier =
-            Modifier.size(size).drawWithContent {
-                drawContent()
-                val edge = 1.dp.toPx()
-                drawRect(Grid.edgeLight, size = this.size.copy(height = edge))
-                drawRect(Grid.edgeLight, size = this.size.copy(width = edge))
-            },
+        modifier = Modifier.size(size).bevel(),
     )
 }
+
+/**
+ * The cover as a raised square under a light from the top left: lit top and left edges,
+ * shaded bottom and right, and a faint sheen fading down the face.
+ */
+private fun Modifier.bevel(): Modifier =
+    drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = Grid.SHEEN),
+                Grid.SHEEN_END to Color.Transparent,
+                1f to Color.Black.copy(alpha = Grid.SHADE),
+            ),
+        )
+        val thin = 1.dp.toPx()
+        val thick = 1.5.dp.toPx()
+        drawRect(Grid.litTop, size = size.copy(height = thin))
+        drawRect(Grid.litLeft, size = size.copy(width = thin))
+        drawRect(Grid.shadedBottom, topLeft = Offset(0f, size.height - thick), size = size.copy(height = thick))
+        drawRect(Grid.shadedRight, topLeft = Offset(size.width - thick, 0f), size = size.copy(width = thick))
+    }
 
 /** The tile mirrored below it, faint and fading out. */
 @Composable
@@ -446,7 +468,7 @@ internal fun Reflection(
     title: String,
     bitmap: ImageBitmap?,
     size: Dp,
-    strength: Float = Grid.REFLECTION_ALPHA,
+    strength: Float,
 ) {
     val depth = size * Grid.REFLECTION_DEPTH
     Box(

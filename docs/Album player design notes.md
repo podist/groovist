@@ -40,15 +40,14 @@ The accent is allowed for five things: progress, selection, focus, the playing t
 | Tile size | Half the remaining width, square | Album tiles |
 | Column offset | Right column starts 0.4 × tile height lower | The staggered grid |
 | Tile spacing | 24 dp between a caption and the next tile | Both columns |
-| Tile reflection | 2 dp gap, 20% opacity, fading out within 15% of the tile’s height | Depth under every tile |
-| Edge light | 1 dp highlight on the tile’s top and left edges, white at 6% | Keeps near-black covers from melting into the background |
-| Tile caption | Title 15 sp Regular white, one line; artist · year 12 sp grey | Under the reflection |
+| Edge light and bevel | Light from the top left: 1 dp top edge white at 35% and left at 18%; 1.5 dp bottom edge black at 55% and right at 35%; a sheen from white 10% at the top, clear by 45%, to black 22% at the bottom | Every cover, wherever it shows. Depth in the grid and lists, where a reflection didn’t come across; keeps near-black covers off the background |
+| Tile caption | Title 15 sp Regular white, one line; artist · year 12 sp grey | 4 dp under the art |
 | Artist row image | 56 dp square, no rounded corners, on podist’s row reflection | Artist list |
 | Artist header | Full width, 4:3, darkened toward the bottom | Artist page |
-| Album art | Full width minus margins, on a 30% reflection | Album page and now playing |
+| Album art | Full width minus margins, beveled, on a 30% reflection (2 dp gap, fading out within 15% of its height) | Album page and now playing: the only reflections on covers |
 | List head | One line at 19 sp, 48 dp tall | Sort and shuffle line at the top of a list |
 
-The reflection and edge light values are starting points. Judge them on a real phone in daylight, as podist’s reflections were.
+The bevel and reflection values are starting points. Judge them on a real phone in daylight, as podist’s reflections were.
 
 ## Components
 
@@ -56,7 +55,7 @@ The app reuses podist’s components as they are: pivot screen and header, tilt 
 
 | Component | What it is | Notes |
 | --- | --- | --- |
-| Album tile | Square artwork on its reflection, then a two-line caption | Tap opens the album. A long press selects it. |
+| Album tile | Square beveled artwork, then a two-line caption | Tap opens the album. A long press selects it. |
 | Staggered grid | Two columns of album tiles, the right column offset by 0.4 of a tile | Scrolls as one list. Section headers (a year, a letter or an artist) span both columns. |
 | Artist row | 56 dp image on its reflection, the name at 24 sp, “N albums” at 12 sp grey | Name sorts by the artist sort tag (“Beatles, The”) but shows as tagged |
 | Album row | 56 dp art, title at 24 sp, then “year · N tracks · length” in grey | Artist pages, playlists and the queue |
@@ -351,6 +350,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Artist album counts in grey, not the accent | The accent marks things to act on; a total isn’t one |
 | A 19 sp list head for sort and shuffle | Long lists put bottom actions out of reach; it follows podist’s `select all` line |
 | Staggered two-column album grid with reflections | Requested look; gives depth without shadows or cards |
+| Covers in the grid and lists get an edge light and bevel instead of a reflection; reflections stay on the album page and now playing | The user’s choice (2026-12-21) after trying reflection, bevel, scroll parallax, press tilt alone, a gyroscope lean, a light that followed the phone, and combinations on their phone: the reflection didn’t come across at grid size, and the gyroscope effects weren’t worth including |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources
