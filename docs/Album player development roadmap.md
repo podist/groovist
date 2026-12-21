@@ -31,8 +31,8 @@ M0 to M5 produce a complete offline player with Android Auto; M6 and M7 add the 
 M0 sets up the project, the theme and the library database, so every later milestone builds on settled decisions.
 
 - Move podist’s MIT audio crates into their own repository, tonearm (`tonearm`, `tonearm-aaudio`, `tonearm-cpal`), switch podist to depend on it, and use it here. Done 2026-12-20; podist’s switch waits for tonearm’s first push.
-- Project skeleton: Kotlin shell, Rust core with UniFFI bindings, CI building the APK, the no-INTERNET build flavour, minimum Android 12 (API 31).
-- Policy checks in CI from the first commit: `cargo deny` licence and source rules (MIT by default, GPL-3.0 only where a copyleft dependency requires it), no Google Play services, and no analytics, crash-reporting, advertising or attribution SDKs.
+- Project skeleton: Kotlin shell, Rust core with UniFFI bindings, CI building the APK, the no-INTERNET build flavour, minimum Android 12 (API 31). Done 2026-12-20: flavours `standard` and `offline` (application ID `io.github.groovist.app.offline`, no INTERNET permission, so its process isn’t in Android’s `inet` group and the kernel refuses its sockets).
+- Policy checks in CI from the first commit: `cargo deny` licence and source rules (MIT by default, GPL-3.0 only where a copyleft dependency requires it), no Google Play services, and no analytics, crash-reporting, advertising or attribution SDKs. Done 2026-12-20: `cargo deny`, and `scripts/check-android-deps.sh`, which fails on a known Play services or tracking group and on any Maven group not on its reviewed allowlist.
 - Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file.
 - Start groovist’s own theme and components from a copy of podist’s (palette, type, spacing, motion, pivot, action, tilt, list picker), relicensed MIT. They diverge from here; nothing is shared.
 - Database schema: folders, tracks with relative-path and content-hash keys, albums, artists, overlay edits, playlists, queue, settings.
@@ -44,7 +44,7 @@ M0 sets up the project, the theme and the library database, so every later miles
 - [ ] The APK installs and shows the pivot shell in groovist’s theme.
 - [ ] The schema round-trips through a backup and restore with `bmgr`.
 - [ ] A network capture of the no-INTERNET flavour shows nothing.
-- [ ] CI fails on a disallowed licence, a Play services dependency or a tracking SDK.
+- [x] CI fails on a disallowed licence, a Play services dependency or a tracking SDK. (Checked locally 2026-12-20 with a GPL crate licence, Play services, Sentry and an unknown group; the same scripts run in CI.)
 
 Closes: PRV-1, PRV-8, PRV-9, OSS-2, PLT-1. Checked again for 1.0.
 

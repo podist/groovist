@@ -1,0 +1,12 @@
+[package]
+name = "groovist-core"
+description = "groovist library, metadata and app logic"
+license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

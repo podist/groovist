@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/groovist/groovist"
+publish = false
+
+# Dependencies are optimized even in dev and test builds: unoptimized DSP (tonearm's
+# decoders and resampler) runs near real time, so debug playback stutters and tests starve.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+strip = "symbols" # smaller, and no build-machine symbol names
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

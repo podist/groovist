@@ -1,0 +1,27 @@
+[package]
+name = "groovist-ffi"
+description = "groovist UniFFI surface for the Android app"
+license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+groovist-core = { version = "0.1.0", path = "../core" }
+uniffi = "0.33.0"
+
+[lib]
+name = "groovist_ffi"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]

@@ -55,7 +55,7 @@ ask before building it.
   Android Auto screenshots only in the Desktop Head Unit.
 
 ## Branch close-out (before every merge)
-1. **Gates.** All must pass. Run `./scripts/gates.sh` (created in M0) as its own command,
+1. **Gates.** All must pass. Run `./scripts/gates.sh` as its own command,
    unpiped, and merge only in a later command after it has passed. Never pipe a gate into
    `grep`/`tail` and chain a merge: the pipe hides failures.
 2. **Coverage.** Aim for near 100% line coverage; list every uncovered region with its reason.

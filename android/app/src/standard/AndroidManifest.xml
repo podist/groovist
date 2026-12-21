@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The standard flavour may reach the network, for the opt-in online features (PRV-2,
+     PRV-3, PRV-5). The offline flavour leaves this out (PRV-8). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>
