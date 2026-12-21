@@ -10,12 +10,18 @@
 //!   Each directory's tracks join the first album whose disc and track numbers they don't
 //!   collide with; folders decide nothing else (LIB-6, LIB-7, LIB-14).
 //! - **No album tag.** Provisional: such a track is a single of its own, titled by its title.
+//! - **No album and no artist** (files saved from messages, voice notes): every such track
+//!   goes in one album, unknown: no title, no artist, never split into editions. A regroup
+//!   leaves it out unless the user shows it (settings, [`SHOW_UNKNOWN`]).
 
 use std::collections::{BTreeMap, HashMap};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, DbError};
+
+/// The setting that shows the unknown album: `"1"` shows it; hidden otherwise.
+pub const SHOW_UNKNOWN: &str = "show_unknown";
 
 /// What grouping needs from one track.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,6 +43,14 @@ impl TrackTags {
 
     fn first(&self, field: &str) -> Option<&str> {
         self.all(field).next()
+    }
+
+    /// No album, no release ID, no artist of any kind, not a compilation.
+    fn unknown(&self) -> bool {
+        ["ALBUM", "MUSICBRAINZ_ALBUMID", "ALBUMARTIST", "ARTIST"]
+            .iter()
+            .all(|f| self.first(f).is_none())
+            && !self.compilation()
     }
 
     /// The release date: DATE, else YEAR.
@@ -66,6 +80,8 @@ pub struct Album {
     pub sort_date: Option<String>,
     pub release_date: Option<String>,
     pub release_type: String,
+    /// The album of tracks with no album and no artist (see the module's notes).
+    pub unknown: bool,
     /// The tracks: (id, disc, number), ordered by disc then number.
     pub tracks: Vec<(i64, u32, Option<u32>)>,
 }
@@ -138,6 +154,9 @@ fn sort_name(name: &str, tag: Option<&str>) -> String {
 
 const VARIOUS: &str = "various artists";
 
+/// The kind of the unknown album's key.
+const UNKNOWN: &str = "unknown";
+
 /// An album key: (kind, then one or two values), case folded.
 type AlbumKey = (String, String, String);
 
@@ -171,9 +190,10 @@ pub fn group(tracks: &[TrackTags]) -> Vec<Album> {
         let key = match (mb, t.first("ALBUM")) {
             (Some(id), _) => ("mb".to_owned(), id, String::new()),
             (None, Some(title)) => ("tag".to_owned(), title.to_lowercase(), artist),
+            (None, None) if t.unknown() => (UNKNOWN.to_owned(), String::new(), String::new()),
             (None, None) => ("single".to_owned(), t.id.to_string(), String::new()),
         };
-        let year = if key.0 == "mb" {
+        let year = if key.0 == "mb" || key.0 == UNKNOWN {
             None
         } else {
             t.date().map(|d| d[..4].to_owned())
@@ -199,6 +219,10 @@ pub fn group(tracks: &[TrackTags]) -> Vec<Album> {
     }
     let mut albums = Vec::new();
     for members in groups {
+        if members[0].key.0 == UNKNOWN {
+            albums.push(album(&members));
+            continue;
+        }
         // Chunks of one directory and one year, dated ones first, each in path order. Each
         // joins the first edition it doesn't collide with whose year it shares; a chunk
         // with no year fits any year, so a missing DATE never splits an album.
@@ -254,6 +278,7 @@ fn album(tracks: &[&Keyed]) -> Album {
         }
     };
     let compilation = tracks.iter().any(|k| k.track.compilation());
+    let unknown = tracks[0].key.0 == UNKNOWN;
     let artists = if compilation {
         Vec::new()
     } else {
@@ -270,12 +295,16 @@ fn album(tracks: &[&Keyed]) -> Album {
             })
             .collect()
     };
-    let title = first
-        .first("ALBUM")
-        .or_else(|| first.first("TITLE"))
-        .unwrap_or("")
-        .trim()
-        .to_owned();
+    let title = if unknown {
+        String::new()
+    } else {
+        first
+            .first("ALBUM")
+            .or_else(|| first.first("TITLE"))
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
     // The primary type, unless a secondary type says what kind of album it is ("album;
     // live" is a live album).
     // Picard writes several types as separate values in Vorbis comments, or as one value
@@ -308,6 +337,8 @@ fn album(tracks: &[&Keyed]) -> Album {
                 "album".to_owned()
             }
         });
+    // Not a release at all: no type.
+    let release_type = if unknown { String::new() } else { release_type };
     let release_date = tracks.iter().find_map(|k| k.track.date());
     Album {
         title,
@@ -321,6 +352,7 @@ fn album(tracks: &[&Keyed]) -> Album {
             .or_else(|| release_date.clone()),
         release_date,
         release_type,
+        unknown,
         tracks: sorted
             .iter()
             .map(|k| (k.track.id, k.disc, k.number))
@@ -338,7 +370,12 @@ impl Db {
         let tx = self.conn.transaction()?;
         forget_unpicked(&tx)?;
         let tracks = load(&tx)?;
-        let albums = group(&tracks);
+        // A hidden unknown album's tracks are in no album: no page, list or search has them.
+        let show_unknown = shows_unknown(&tx)?;
+        let albums: Vec<Album> = group(&tracks)
+            .into_iter()
+            .filter(|a| show_unknown || !a.unknown)
+            .collect();
 
         // Albums and artists keep their ids across a regroup, so a page or a saved reference
         // still names the same one: an album keeps its first track's old album, an artist its
@@ -435,6 +472,18 @@ impl Db {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Whether the user shows the unknown album ([`SHOW_UNKNOWN`]).
+fn shows_unknown(tx: &rusqlite::Transaction) -> Result<bool, DbError> {
+    let value: Option<String> = tx
+        .query_row(
+            "SELECT value FROM main.setting WHERE key = ?1",
+            [SHOW_UNKNOWN],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(value.as_deref() == Some("1"))
 }
 
 /// The ids before a regroup: each track's album, and each artist's by lower-case name.
@@ -1001,15 +1050,48 @@ mod tests {
             rows(&db, "SELECT count(*) || '' FROM library.album_artist"),
             ["2"]
         );
-        // An untagged track still groups, as a single.
+        // A track with an artist but no album is a single, titled by its title; ones with
+        // no album and no artist are the unknown album, hidden unless shown.
+        store(
+            &mut db,
+            "solo.flac",
+            1,
+            &[("ARTIST", "Solo"), ("TITLE", "Demo")],
+        );
         store(&mut db, "loose.flac", 1, &[]);
+        store(
+            &mut db,
+            "note.m4a",
+            1,
+            &[("TITLE", "Voice note"), ("DATE", "2020")],
+        );
+        store(
+            &mut db,
+            "clip.m4a",
+            1,
+            &[("TITLE", "Clip"), ("DATE", "2024")],
+        );
         db.regroup().unwrap();
+        let unknown = "SELECT title || '|' || track_count FROM library.album
+                       WHERE title IN ('', 'Demo') ORDER BY title";
+        assert_eq!(rows(&db, unknown), ["Demo|1"]);
+        assert_eq!(
+            rows(
+                &db,
+                "SELECT count(*) || '' FROM library.track WHERE album_id IS NULL"
+            ),
+            ["3"]
+        );
+        db.set_setting(SHOW_UNKNOWN, "1").unwrap();
+        db.regroup().unwrap();
+        // One album, whatever their years, of no release type.
+        assert_eq!(rows(&db, unknown), ["|3", "Demo|1"]);
         assert_eq!(
             rows(
                 &db,
                 "SELECT release_type FROM library.album WHERE title = ''"
             ),
-            ["single"]
+            [""]
         );
     }
 

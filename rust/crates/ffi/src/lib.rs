@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use groovist_core::art::{self, Art, ArtError};
 use groovist_core::db::{Db, DbError};
 use groovist_core::folders::Folder;
+use groovist_core::group;
 use groovist_core::library;
 use groovist_core::scan;
 
@@ -377,6 +378,25 @@ impl App {
         db.regroup()?;
         self.art.prune(&db)?;
         Ok(())
+    }
+
+    /// Whether files with no album and no artist are shown, as one unknown album; hidden by
+    /// default.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn show_unknown(&self) -> Result<bool, AppError> {
+        Ok(self.db().setting(group::SHOW_UNKNOWN)?.as_deref() == Some("1"))
+    }
+
+    /// Shows or hides the unknown album, and regroups.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn set_show_unknown(&self, show: bool) -> Result<(), AppError> {
+        self.db()
+            .set_setting(group::SHOW_UNKNOWN, if show { "1" } else { "0" })?;
+        self.regroup()
     }
 
     /// The images albums without a cover would use, not read yet: the scan reads them
@@ -935,6 +955,9 @@ mod tests {
         );
         assert_eq!(app.track_count().unwrap(), 1);
         app.regroup().unwrap();
+        assert!(!app.show_unknown().unwrap());
+        app.set_show_unknown(true).unwrap();
+        assert!(app.show_unknown().unwrap());
         app.remove_folder("primary:Music").unwrap();
         assert!(app.folders().unwrap().is_empty());
         assert_eq!(app.track_count().unwrap(), 0);

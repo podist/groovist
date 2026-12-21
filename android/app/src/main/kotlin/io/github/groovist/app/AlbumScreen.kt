@@ -91,10 +91,10 @@ private fun Album(
                 Column(Modifier.padding(start = Space.margin, end = Space.margin, top = Space.margin)) {
                     val bitmap = page.coverPath?.let { thumbnail(it) }
                     Column(Modifier.clearAndSetSemantics {}) {
-                        Art(page.title, bitmap, art)
-                        Reflection(page.title, bitmap, art, PAGE_REFLECTION)
+                        Art(albumTitle(page.title), bitmap, art)
+                        Reflection(albumTitle(page.title), bitmap, art, PAGE_REFLECTION)
                     }
-                    BasicText(page.title, style = Type.title, modifier = Modifier.semantics { heading() })
+                    BasicText(albumTitle(page.title), style = Type.title, modifier = Modifier.semantics { heading() })
                     val artistId = page.artistId
                     val artist =
                         when {
@@ -143,7 +143,8 @@ private fun facts(page: AlbumPage): String {
     val parts = mutableListOf<String>()
     page.year?.let { parts += it.toString() }
     page.releaseYear?.let { parts += stringResource(R.string.album_this_release, it.toInt()) }
-    parts += page.releaseType
+    // The unknown album has none.
+    if (page.releaseType.isNotEmpty()) parts += page.releaseType
     parts += pluralStringResource(R.plurals.album_tracks, page.tracks.size, page.tracks.size)
     parts += length(page.durationMs)
     return parts.joinToString(" · ")

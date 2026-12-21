@@ -40,11 +40,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.groovist.app.core.AlbumTile
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -245,4 +247,15 @@ fun SearchButton(
     // The handle starts on the lens rim, at 45°.
     val rim = lens + Offset(r * 0.7071f, r * 0.7071f)
     drawLine(Palette.primary, rim, Offset(w * 0.95f, w * 0.95f), stroke.width, StrokeCap.Round)
+}
+
+/** An album's title for people: the unknown album (files with no album or artist) has none. */
+@Composable
+internal fun albumTitle(title: String): String = title.ifEmpty { stringResource(R.string.album_unknown) }
+
+/** "Artist · 2020" under an album; "unknown artist" when it has none (the unknown album). */
+@Composable
+internal fun albumCaption(album: AlbumTile): String {
+    val artist = album.artist.ifEmpty { stringResource(R.string.header_unknown_artist) }
+    return album.year?.let { stringResource(R.string.album_caption, artist, it.toInt()) } ?: artist
 }

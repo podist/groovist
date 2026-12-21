@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** What the scanner is doing (settings › library shows it). */
 sealed interface ScanState {
@@ -40,10 +41,15 @@ sealed interface ScanState {
         val total: Int,
     ) : ScanState
 
-    /** [unreachable]: folders whose permission is gone (after a restore) or that are missing. */
+    /**
+     * [unreachable]: folders whose permission is gone (after a restore) or that are missing.
+     * [generation] is new each time the library is regrouped, so the lists reload even when
+     * nothing else changed (showing the unknown album keeps the track count).
+     */
     data class Done(
         val tracks: ULong,
         val unreachable: List<String>,
+        val generation: Long,
     ) : ScanState
 
     data class Failed(
@@ -81,6 +87,7 @@ class Scanner(
     private val mutableState = MutableStateFlow<ScanState>(ScanState.Idle)
     val state: StateFlow<ScanState> = mutableState
     private val running = Mutex()
+    private val generation = AtomicLong()
 
     /** Set when a scan is asked for while one runs: it runs once more when done. */
     @Volatile private var again = false
@@ -95,6 +102,11 @@ class Scanner(
     /** The picked folders, oldest first; read again after every add, remove and scan. */
     val folders: StateFlow<List<MusicFolder>> = mutableFolders
 
+    private val mutableShowUnknown = MutableStateFlow(false)
+
+    /** Whether files with no album and no artist show, as one unknown album. */
+    val showUnknown: StateFlow<Boolean> = mutableShowUnknown
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(PARALLEL)
 
@@ -106,6 +118,7 @@ class Scanner(
     private fun reloadFolders() {
         try {
             mutableFolders.value = core.folders()
+            mutableShowUnknown.value = core.showUnknown()
         } catch (_: AppException) {
             // The scan or the action reports the failure.
         }
@@ -200,13 +213,37 @@ class Scanner(
                     core.removeFolder(folder.docId)
                     core.regroup()
                     val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
-                    mutableState.value = ScanState.Done(core.trackCount(), unreachable - folder.docId)
+                    mutableState.value = ScanState.Done(core.trackCount(), unreachable - folder.docId, generation.incrementAndGet())
                 } catch (e: AppException) {
                     mutableState.value = ScanState.Failed(e.message.orEmpty())
                 }
                 reloadFolders()
             }
             release(folder)
+        }
+    }
+
+    /**
+     * Shows the unknown album if hidden, hides it if shown; after any running scan, then the
+     * lists reload. Flipped from what's stored, under the lock, so quick taps alternate, and
+     * the row shows what's stored, even after a failure.
+     */
+    fun toggleShowUnknown() {
+        scope.launch {
+            running.withLock {
+                try {
+                    core.setShowUnknown(!core.showUnknown())
+                    val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
+                    mutableState.value = ScanState.Done(core.trackCount(), unreachable, generation.incrementAndGet())
+                } catch (e: AppException) {
+                    mutableState.value = ScanState.Failed(e.message.orEmpty())
+                }
+                try {
+                    mutableShowUnknown.value = core.showUnknown()
+                } catch (_: AppException) {
+                    // Kept as it was: the failure is reported above.
+                }
+            }
         }
     }
 
@@ -321,7 +358,7 @@ class Scanner(
             withContext(Dispatchers.IO) { core.regroup() }
             phase("read ${wanted.size} images and grouped again")
         }
-        return withContext(Dispatchers.IO) { ScanState.Done(core.trackCount(), unreachable) }
+        return withContext(Dispatchers.IO) { ScanState.Done(core.trackCount(), unreachable, generation.incrementAndGet()) }
     }
 
     /** A file in a listing: its document ID, to open it, and what decides a reread. */
