@@ -88,7 +88,7 @@ The library is home and everything else is one level deep, with predictive back.
 
 The page last open is kept while an album, artist or now playing is over it.
 
-A `search` icon, pinned at the top left of the library, opens a search line field; results come as you type, grouped as albums, artists, then tracks. Settings is a thin outlined cog at the bottom left of the library pages, in a 48 dp target, rather than podist's `settings` action: a full-width action at the foot of every page looked plastered on.
+A `search` icon, pinned at the top left of the library, opens a search line field; results come as you type, grouped as albums, artists, then tracks. Each word typed must start a word of the result (case and accents ignored), so “the” finds “Where the Heart Is” but not “Weather”; albums match on title and artist, tracks on title and artist, artists on name. Results starting with the whole query come first, then alphabetical, up to 50 a group. The search runs once typing pauses for 150 ms. A track opens its album until there's playback. Back from a result returns to the search as it was. Settings is a thin outlined cog at the bottom left of the library pages, in a 48 dp target, rather than podist's `settings` action: a full-width action at the foot of every page looked plastered on.
 
 ### Artist
 

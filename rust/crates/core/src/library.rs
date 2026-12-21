@@ -561,6 +561,128 @@ impl Db {
     }
 }
 
+/// A track found by search: tapping it opens its album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackHit {
+    pub id: i64,
+    pub title: String,
+    /// The track's artists, else its album's.
+    pub artist: String,
+    pub album_id: i64,
+    pub album_title: String,
+    pub cover: Option<Vec<u8>>,
+}
+
+/// What a search finds, each group best first (BRW-11).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SearchResults {
+    pub albums: Vec<AlbumTile>,
+    pub artists: Vec<ArtistRow>,
+    pub tracks: Vec<TrackHit>,
+}
+
+/// The most of each group a search returns.
+const SEARCH_LIMIT: usize = 50;
+
+/// How well `text` matches the query's folded words: none unless each starts a word of
+/// the text ("the" finds "Where the Heart Is", not "Weather"), else whether the text starts
+/// with the whole query (those rank first).
+fn rank(query: &str, words: &[String], text: &str) -> Option<bool> {
+    let text = fold(text);
+    let starts: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words
+        .iter()
+        .all(|w| {
+            // A query word with symbols in it ("ac/dc") is matched as it is.
+            if w.chars().all(char::is_alphanumeric) {
+                starts.iter().any(|s| s.starts_with(w.as_str()))
+            } else {
+                text.contains(w.as_str())
+            }
+        })
+        .then(|| !text.starts_with(query))
+}
+
+/// The best [`SEARCH_LIMIT`] of `hits`, those starting with the query first, then by key.
+fn best<T>(mut hits: Vec<(bool, String, T)>) -> Vec<T> {
+    hits.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    hits.into_iter()
+        .take(SEARCH_LIMIT)
+        .map(|(_, _, t)| t)
+        .collect()
+}
+
+impl Db {
+    /// Albums (by title or artist), album artists and tracks (by title or artist) whose text
+    /// holds every word of `query`, case and accents ignored. A blank query finds nothing.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn search(&self, query: &str) -> Result<SearchResults, DbError> {
+        let query = fold(query.trim());
+        let words: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
+        if words.is_empty() {
+            return Ok(SearchResults::default());
+        }
+        let albums = self
+            .album_rows()?
+            .into_iter()
+            .filter_map(|r| {
+                let text = format!("{} {}", r.tile.title, r.tile.artist);
+                rank(&query, &words, &text).map(|late| (late, r.title_key, r.tile))
+            })
+            .collect();
+        let artists = self
+            .artists()?
+            .into_iter()
+            .filter_map(|a| rank(&query, &words, &a.name).map(|late| (late, fold(&a.name), a)))
+            .collect();
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.rel_path, a.id, a.title, a.artist, a.cover,
+                    (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'TITLE'
+                     ORDER BY ord LIMIT 1),
+                    (SELECT group_concat(value, ', ') FROM
+                       (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'ARTIST'
+                        ORDER BY ord))
+             FROM library.track t JOIN library.album a ON a.id = t.album_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut tracks = Vec::new();
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(1)?;
+            let title = r.get::<_, Option<String>>(6)?.unwrap_or_else(|| {
+                let file = path.rsplit('/').next().unwrap_or(&path);
+                file.rsplit_once('.').map_or(file, |(s, _)| s).to_owned()
+            });
+            let artist = r
+                .get::<_, Option<String>>(7)?
+                .unwrap_or(r.get::<_, String>(4)?);
+            if let Some(late) = rank(&query, &words, &format!("{title} {artist}")) {
+                tracks.push((
+                    late,
+                    fold(&title),
+                    TrackHit {
+                        id: r.get(0)?,
+                        title,
+                        artist,
+                        album_id: r.get(2)?,
+                        album_title: r.get(3)?,
+                        cover: r.get(5)?,
+                    },
+                ));
+            }
+        }
+        Ok(SearchResults {
+            albums: best(albums),
+            artists: best(artists),
+            tracks: best(tracks),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,6 +937,73 @@ mod tests {
         db.regroup().unwrap();
         let names: Vec<String> = db.artists().unwrap().into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["Ilhan", "ılık", "Zed"]);
+    }
+
+    #[test]
+    fn search_finds_every_word_across_title_and_artist() {
+        let mut db = Db::open_in_memory().unwrap();
+        album(
+            &mut db,
+            "1.flac",
+            &[
+                ("ALBUM", "Human After All"),
+                ("ALBUMARTIST", "Daft Punk"),
+                ("TITLE", "Technologic"),
+            ],
+        );
+        album(
+            &mut db,
+            "2.flac",
+            &[
+                ("ALBUM", "Alive"),
+                ("ALBUMARTIST", "Daft Punk"),
+                ("TITLE", "Human"),
+            ],
+        );
+        album(
+            &mut db,
+            "3.flac",
+            &[("ALBUM", "Échos"), ("ALBUMARTIST", "Zed")],
+        );
+        db.regroup().unwrap();
+        let titles =
+            |r: &SearchResults| r.albums.iter().map(|a| a.title.clone()).collect::<Vec<_>>();
+        // Both words, across the album's title and artist.
+        let found = db.search("daft HUMAN").unwrap();
+        assert_eq!(titles(&found), ["Human After All"]);
+        assert_eq!(
+            found
+                .tracks
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Human"]
+        );
+        assert_eq!(found.tracks[0].album_title, "Alive");
+        assert_eq!(found.artists, []);
+        // What starts with the query ranks first; accents are ignored.
+        assert_eq!(
+            titles(&db.search("al").unwrap()),
+            ["Alive", "Human After All"]
+        );
+        assert_eq!(titles(&db.search("echos").unwrap()), ["Échos"]);
+        assert_eq!(db.search("punk").unwrap().artists[0].name, "Daft Punk");
+        // Words match from their start.
+        assert_eq!(titles(&db.search("ter").unwrap()), Vec::<String>::new());
+        assert_eq!(titles(&db.search("aft").unwrap()), ["Human After All"]);
+        // An untitled track is found by its file name.
+        assert_eq!(db.search("3").unwrap().tracks[0].title, "3");
+        assert_eq!(db.search("  ").unwrap(), SearchResults::default());
+    }
+
+    #[test]
+    fn search_keeps_the_best_few() {
+        let hits: Vec<(bool, String, usize)> = (0..SEARCH_LIMIT + 5)
+            .map(|i| (i % 2 == 0, format!("{i:03}"), i))
+            .collect();
+        let kept = best(hits);
+        assert_eq!(kept.len(), SEARCH_LIMIT);
+        assert_eq!(kept[0], 1);
     }
 
     #[test]
