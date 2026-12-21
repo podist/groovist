@@ -214,6 +214,25 @@ pub struct ArtistPage {
     pub duration_ms: u64,
 }
 
+/// A track found by search; it opens its album.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrackHit {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album_id: i64,
+    pub album_title: String,
+    pub cover_path: Option<String>,
+}
+
+/// What a search finds (BRW-11): albums, artists, then tracks, each best first.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchResults {
+    pub albums: Vec<AlbumTile>,
+    pub artists: Vec<ArtistRow>,
+    pub tracks: Vec<TrackHit>,
+}
+
 impl From<ScanEntry> for scan::Entry {
     fn from(e: ScanEntry) -> Self {
         Self {
@@ -437,17 +456,35 @@ impl App {
     /// If SQLite fails.
     pub fn artists(&self) -> Result<Vec<ArtistRow>, AppError> {
         let rows = self.db().artists()?;
-        Ok(rows
-            .into_iter()
-            .map(|a| ArtistRow {
-                id: a.id,
-                name: a.name,
-                header: header(a.header),
-                album_count: a.album_count,
-                image_path: a.image.map(|h| self.art_file(&h)),
-                cover_paths: a.covers.iter().map(|h| self.art_file(h)).collect(),
-            })
-            .collect())
+        Ok(rows.into_iter().map(|a| self.artist_row(a)).collect())
+    }
+
+    /// Albums, artists and tracks holding every word of `query`, case and accents ignored.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn search(&self, query: &str) -> Result<SearchResults, AppError> {
+        let found = self.db().search(query)?;
+        Ok(SearchResults {
+            albums: found.albums.into_iter().map(|a| self.tile(a)).collect(),
+            artists: found
+                .artists
+                .into_iter()
+                .map(|a| self.artist_row(a))
+                .collect(),
+            tracks: found
+                .tracks
+                .into_iter()
+                .map(|t| TrackHit {
+                    id: t.id,
+                    title: t.title,
+                    artist: t.artist,
+                    album_id: t.album_id,
+                    album_title: t.album_title,
+                    cover_path: t.cover.map(|h| self.art_file(&h)),
+                })
+                .collect(),
+        })
     }
 
     /// An artist's page; null if it's gone. `ascending`: oldest first, else newest first.
@@ -549,6 +586,17 @@ impl App {
     /// A thumbnail's file path.
     fn art_file(&self, hash: &[u8]) -> String {
         self.art.path(hash).to_string_lossy().into_owned()
+    }
+
+    fn artist_row(&self, a: library::ArtistRow) -> ArtistRow {
+        ArtistRow {
+            id: a.id,
+            name: a.name,
+            header: header(a.header),
+            album_count: a.album_count,
+            image_path: a.image.map(|h| self.art_file(&h)),
+            cover_paths: a.covers.iter().map(|h| self.art_file(h)).collect(),
+        }
     }
 
     fn tile(&self, a: library::AlbumTile) -> AlbumTile {
@@ -838,6 +886,13 @@ mod tests {
         assert_eq!(page.sections[0].group, ReleaseGroup::Albums);
         assert_eq!(page.sections[0].albums[0].title, "Record");
         assert_eq!(app.artist_page(artists[0].id + 1, true).unwrap(), None);
+        let found = app.search("band").unwrap();
+        assert_eq!(found.albums[0].title, "Record");
+        assert_eq!(found.artists[0].name, "Band");
+        let track = &app.album_page(id).unwrap().unwrap().tracks[0].title;
+        let found = app.search(track).unwrap();
+        assert_eq!(found.tracks[0].album_title, "Record");
+        assert!(found.tracks[0].cover_path.is_some());
     }
 
     #[test]

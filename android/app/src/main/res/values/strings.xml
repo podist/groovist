@@ -46,6 +46,14 @@
     <string name="albums_empty">no albums yet: add a folder in settings</string>
 
     <!-- The album page. -->
+    <!-- Search. -->
+    <string name="search">search</string>
+    <string name="search_nothing">nothing found</string>
+    <string name="search_albums">albums</string>
+    <string name="search_artists">artists</string>
+    <string name="search_tracks">tracks</string>
+    <string name="search_track_caption">%1$s · %2$s</string>
+
     <string name="album_gone">this album isn’t in the library any more</string>
     <string name="album_this_release">this release %1$d</string>
     <plurals name="album_tracks">

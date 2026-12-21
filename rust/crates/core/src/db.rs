@@ -44,6 +44,8 @@ const LIBRARY: &[&str] = &[
 #[derive(Debug)]
 pub struct Db {
     pub(crate) conn: Connection,
+    /// Search's index, built on demand; a regroup drops it.
+    pub(crate) search: Option<crate::library::SearchIndex>,
 }
 
 impl Db {
@@ -74,7 +76,7 @@ impl Db {
             }
             attach_library(&conn, &library)?;
         }
-        Ok(Self { conn })
+        Ok(Self { conn, search: None })
     }
 
     /// Both databases in memory, for tests.
@@ -87,7 +89,7 @@ impl Db {
         migrate(&conn, "main", USERDATA)?;
         conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
         migrate(&conn, "library", LIBRARY)?;
-        Ok(Self { conn })
+        Ok(Self { conn, search: None })
     }
 
     /// Reads a setting; `None` if it was never set.

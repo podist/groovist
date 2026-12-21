@@ -128,7 +128,7 @@ fun ArtistsPage(
 
 /** A 56 dp image, the name at 24 sp, “N albums” in grey. */
 @Composable
-private fun ArtistRowView(
+internal fun ArtistRowView(
     artist: ArtistRow,
     open: () -> Unit,
 ) {

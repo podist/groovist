@@ -334,6 +334,7 @@ impl Db {
     /// # Errors
     /// If SQLite fails.
     pub fn regroup(&mut self) -> Result<(), DbError> {
+        self.search = None;
         let tx = self.conn.transaction()?;
         let tracks = load(&tx)?;
         let albums = group(&tracks);

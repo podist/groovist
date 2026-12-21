@@ -83,6 +83,8 @@ private sealed interface Screen {
     data class Artist(
         val id: Long,
     ) : Screen
+
+    data object Search : Screen
 }
 
 /** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
@@ -95,6 +97,7 @@ private fun Modifier.onlyIf(shown: Boolean): Modifier =
 /** The open screens, saved as `a12 r4` (album 12, then artist 4 over it). */
 private fun parseStack(saved: String): List<Screen> =
     saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
+        if (s == "s0") return@mapNotNull Screen.Search
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
         if (s[0] == 'a') Screen.Album(id) else Screen.Artist(id)
     }
@@ -104,6 +107,7 @@ private fun saveStack(stack: List<Screen>): String =
         when (it) {
             is Screen.Album -> "a${it.id}"
             is Screen.Artist -> "r${it.id}"
+            Screen.Search -> "s0"
         }
     }
 
@@ -134,13 +138,14 @@ private fun Home(
         // Every layer stays composed, so the ones under the top keep their place (scroll,
         // sort, loaded lists); only the top one is placed.
         val covered = settings || stack.isNotEmpty()
-        Box(Modifier.onlyIf(!covered)) { Library(pivot, core, scanner, openAlbum, openArtist) { settings = true } }
+        Box(Modifier.onlyIf(!covered)) { Library(pivot, core, scanner, openAlbum, openArtist, { push(Screen.Search) }) { settings = true } }
         stack.forEachIndexed { i, screen ->
             key(i, screen) {
                 Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
                     when (screen) {
                         is Screen.Album -> AlbumScreen(core, screen.id, openArtist)
                         is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
+                        Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
                     }
                 }
             }
@@ -161,6 +166,7 @@ private fun Library(
     scanner: Scanner,
     openAlbum: (Long) -> Unit,
     openArtist: (Long) -> Unit,
+    openSearch: () -> Unit,
     openSettings: () -> Unit,
 ) {
     val labels =
@@ -170,7 +176,9 @@ private fun Library(
             stringResource(R.string.pivot_playlists),
         )
     Column(Modifier.fillMaxSize()) {
-        PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) { page ->
+        // Pinned top left, over every page.
+        SearchButton(stringResource(R.string.search), Modifier.padding(start = Space.margin - 12.dp), onClick = openSearch)
+        PivotScreen(labels, state, Modifier.weight(1f)) { page ->
             when (page.mod(PAGES)) {
                 0 -> AlbumsPage(core, scanner, openAlbum)
                 1 -> ArtistsPage(core, scanner, openArtist)
