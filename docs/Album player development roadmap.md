@@ -41,7 +41,7 @@ M0 sets up the project, the theme and the library database, so every later miles
 
 **Exit criteria**
 
-- [x] The APK installs and shows the pivot shell in groovist’s theme. (Emulator, API 37, 2026-12-20.)
+- [x] The APK installs and shows the pivot shell in groovist’s theme. (Emulators, API 31 and 37, 2026-12-20.)
 - [ ] The schema round-trips through a backup and restore with `bmgr`.
 - [ ] A network capture of the no-INTERNET flavour shows nothing.
 - [x] CI fails on a disallowed licence, a Play services dependency or a tracking SDK. (Checked locally 2026-12-20 with a GPL crate licence, Play services, Sentry and an unknown group; the same scripts run in CI.)

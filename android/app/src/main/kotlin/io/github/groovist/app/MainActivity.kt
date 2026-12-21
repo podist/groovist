@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +20,11 @@ import androidx.compose.ui.unit.dp
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Edge to edge on every version, not only 15+ where it's forced, and always the dark
+        // style (light icons, no light scrim): the app is black whatever the system theme.
+        // safeDrawingPadding keeps content clear of the bars.
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         super.onCreate(savedInstanceState)
         setContent { GroovistTheme { Library() } }
     }

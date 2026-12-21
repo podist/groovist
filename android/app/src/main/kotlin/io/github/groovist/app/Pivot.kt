@@ -140,10 +140,12 @@ private fun PivotHeader(
                         style = Type.display.copy(color = if (main && i == current) Palette.primary else Palette.secondary),
                         maxLines = 1,
                         softWrap = false,
+                        // Semantics cleared before clickable, so the repeats' click action is
+                        // hidden too (after it, only the text would be).
                         modifier =
                             Modifier
-                                .clickable { select(i) }
-                                .then(if (main) Modifier else Modifier.clearAndSetSemantics {}),
+                                .then(if (main) Modifier else Modifier.clearAndSetSemantics {})
+                                .clickable { select(i) },
                     )
                 }
             }
