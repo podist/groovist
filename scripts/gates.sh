@@ -23,6 +23,7 @@ gate() { # name, dir, command...
 
 gate spdx . ./scripts/check-spdx.sh
 gate deps . ./scripts/check-deps.sh
+gate vendored . ./scripts/check-vendored.sh
 gate ndk . ./scripts/check-ndk.sh
 gate fmt rust cargo fmt --all --check
 gate clippy rust cargo clippy --workspace --all-targets --locked -- -D warnings
