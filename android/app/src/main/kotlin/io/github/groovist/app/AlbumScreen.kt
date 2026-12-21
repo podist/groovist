@@ -111,10 +111,12 @@ private fun Album(
                             } else {
                                 Modifier
                                     .padding(top = 4.dp)
-                                    .heightIn(min = Space.touch)
-                                    .wrapContentHeight(Alignment.CenterVertically)
+                                    // The press and its node first, so they span the full
+                                    // 48 dp; the text then centres inside.
                                     .semantics { role = Role.Button }
                                     .tiltPressable { openArtist(artistId) }
+                                    .heightIn(min = Space.touch)
+                                    .wrapContentHeight(Alignment.CenterVertically)
                             },
                     )
                     BasicText(facts(page), style = Type.meta, modifier = Modifier.padding(top = 8.dp))
