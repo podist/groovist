@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-repository = "https://github.com/groovist/groovist"
+repository = "https://github.com/podist/groovist"
 publish = false
 
 # Dependencies are optimized even in dev and test builds: unoptimized DSP (tonearm's
