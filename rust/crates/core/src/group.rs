@@ -102,6 +102,29 @@ fn date(value: Option<&str>) -> Option<String> {
     Some(format!("{year}{}", more.trim_end_matches('-')))
 }
 
+/// An artist without its featured guests: "Band feat. Guest", "Band (ft. Guest)" and
+/// "Band featuring Guest" are all "Band". Featured artists belong to the track; they don't
+/// change which artist an album or single is filed under.
+fn main_artist(name: &str) -> &str {
+    const MARKS: &[&str] = &[
+        " feat. ",
+        " feat ",
+        " ft. ",
+        " ft ",
+        " featuring ",
+        " (feat",
+        " [feat",
+        " (ft",
+        " [ft",
+        " (featuring",
+        " [featuring",
+    ];
+    // ASCII case only: the marks are ASCII, and offsets stay those of `name`.
+    let lower = name.to_ascii_lowercase();
+    let cut = MARKS.iter().filter_map(|m| lower.find(m)).min();
+    cut.map_or(name, |i| &name[..i]).trim()
+}
+
 /// LIB-13: the sort tag when there is one, else the name without a leading "The", case
 /// ignored.
 fn sort_name(name: &str, tag: Option<&str>) -> String {
@@ -137,10 +160,12 @@ pub fn group(tracks: &[TrackTags]) -> Vec<Album> {
         let artist = if t.compilation() {
             VARIOUS.to_owned()
         } else {
-            t.first("ALBUMARTIST")
-                .or_else(|| t.first("ARTIST"))
-                .unwrap_or("")
-                .to_lowercase()
+            main_artist(
+                t.first("ALBUMARTIST")
+                    .or_else(|| t.first("ARTIST"))
+                    .unwrap_or(""),
+            )
+            .to_lowercase()
         };
         let mb = t.first("MUSICBRAINZ_ALBUMID").map(str::to_lowercase);
         let key = match (mb, t.first("ALBUM")) {
@@ -219,10 +244,10 @@ fn album(tracks: &[&Keyed]) -> Album {
     let any = |field: &str| tracks.iter().find_map(|k| k.track.first(field));
     // The album artists, else the first artist; each with its own sort tag.
     let (names, sorts): (Vec<&str>, Vec<&str>) = {
-        let tagged: Vec<&str> = first.all("ALBUMARTIST").collect();
+        let tagged: Vec<&str> = first.all("ALBUMARTIST").map(main_artist).collect();
         if tagged.is_empty() {
             (
-                first.first("ARTIST").into_iter().collect(),
+                first.first("ARTIST").map(main_artist).into_iter().collect(),
                 first.first("ARTISTSORT").into_iter().collect(),
             )
         } else {
@@ -634,6 +659,34 @@ mod tests {
         )])[0];
         assert_eq!(a.artists[0].sort_name, "davis, miles");
         assert!(a.artists[0].sort_tagged);
+    }
+
+    #[test]
+    fn featured_artists_dont_change_the_album_artist() {
+        let albums = group(&[
+            t(1, "a", &[REC, ("ARTIST", "Band"), ("TRACKNUMBER", "1")]),
+            t(
+                2,
+                "a",
+                &[REC, ("ARTIST", "Band feat. Guest"), ("TRACKNUMBER", "2")],
+            ),
+            t(
+                3,
+                "a",
+                &[REC, ("ARTIST", "band (ft. Other)"), ("TRACKNUMBER", "3")],
+            ),
+        ]);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].artist, "Band");
+        let single = &group(&[t(
+            1,
+            "a",
+            &[("TITLE", "Hit"), ("ALBUMARTIST", "Band featuring Guest")],
+        )])[0];
+        assert_eq!(single.artists[0].name, "Band");
+        assert_eq!(main_artist("Feather [feat. X]"), "Feather");
+        assert_eq!(main_artist("Ünïcode feat. X"), "Ünïcode");
+        assert_eq!(main_artist("İstanbul FEAT. X"), "İstanbul");
     }
 
     #[test]
