@@ -787,11 +787,11 @@ mod tests {
                 ["Band/Record/01.flac", "Band/Record/02.flac"]
             );
         }
-        // A sort tag wins over a derived sort name; the same artist is reused whatever
-        // the case, spelled as first seen ("Band/Later" comes before "Band/Record").
+        // A later album's sort tag wins over the derived sort name; the same artist is
+        // reused whatever the case, spelled as first seen ("Band/Record" before "Band/Zed").
         store(
             &mut db,
-            "Band/Later/01.flac",
+            "Band/Zed/01.flac",
             1,
             &[
                 ("ALBUM", "Later"),
@@ -802,7 +802,7 @@ mod tests {
         db.regroup().unwrap();
         assert_eq!(
             rows(&db, "SELECT name || '|' || sort_name FROM library.artist"),
-            ["BAND|band, the"]
+            ["Band|band, the"]
         );
         assert_eq!(
             rows(&db, "SELECT count(*) || '' FROM library.album_artist"),
