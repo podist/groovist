@@ -97,6 +97,73 @@ mod tests {
     }
 
     #[test]
+    fn a_regroup_forgets_what_a_power_cut_brought_back() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.add_folder(&folder("f", "content://f"), 1).unwrap();
+        db.add_folder(&folder("g", "content://g"), 1).unwrap();
+        let track = scan::Track {
+            codec: "flac".into(),
+            duration_ms: 1,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            bitrate: None,
+            tags: vec![("TITLE".into(), "x".into())],
+            content_hash: Vec::new(),
+            picture: None,
+            cover: None,
+        };
+        let e = Entry {
+            rel_path: "1.flac".into(),
+            size: 1,
+            mtime_ms: 1,
+        };
+        for f in ["f", "g"] {
+            db.store_track(f, &e, &track).unwrap();
+            db.store_unreadable(
+                f,
+                &Entry {
+                    rel_path: "2.flac".into(),
+                    ..e.clone()
+                },
+            )
+            .unwrap();
+            db.store_image(
+                f,
+                &Entry {
+                    rel_path: "cover.jpg".into(),
+                    ..e.clone()
+                },
+                &[1; 16],
+            )
+            .unwrap();
+        }
+        // The folder's removal reached the disk, its files' didn't.
+        db.conn
+            .execute("DELETE FROM folder WHERE doc_id = 'f'", [])
+            .unwrap();
+        db.regroup().unwrap();
+        let left: Vec<String> = db
+            .conn
+            .prepare(
+                "SELECT folder FROM library.track UNION ALL SELECT folder FROM library.unreadable
+                 UNION ALL SELECT folder FROM library.image",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(left, ["g", "g", "g"]);
+        assert_eq!(
+            db.albums(crate::library::AlbumSort::Year, false)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn removing_a_folder_forgets_its_tracks_only() {
         let mut db = Db::open_in_memory().unwrap();
         db.add_folder(&folder("f", "content://f"), 1).unwrap();

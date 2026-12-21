@@ -739,6 +739,11 @@ mod tests {
         let config = dirs("art");
         let art_dir = PathBuf::from(&config.library_dir).join("art");
         let app = App::new(config).unwrap();
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://f".into(),
+        })
+        .unwrap();
         let listing = || {
             vec![
                 entry("A/1.flac"),
@@ -785,6 +790,11 @@ mod tests {
         let config = dirs("art-io");
         let art_dir = PathBuf::from(&config.library_dir).join("art");
         let app = App::new(config).unwrap();
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://f".into(),
+        })
+        .unwrap();
         let set = |mode| {
             std::fs::set_permissions(&art_dir, std::fs::Permissions::from_mode(mode)).unwrap();
         };
@@ -806,6 +816,11 @@ mod tests {
     fn reads_an_album_named_image_once_grouping_wants_it() {
         use std::os::fd::AsRawFd;
         let app = App::new(dirs("wanted")).unwrap();
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://f".into(),
+        })
+        .unwrap();
         let listing = || vec![entry("A/1.flac"), entry("A/Record.png")];
         // Only the track is read at first; the image is noted.
         assert_eq!(app.plan_scan("f", listing()).unwrap(), ["A/1.flac"]);
@@ -834,6 +849,11 @@ mod tests {
         let config = dirs("albums");
         let art_dir = PathBuf::from(&config.library_dir).join("art");
         let app = App::new(config).unwrap();
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://f".into(),
+        })
+        .unwrap();
         assert_eq!(app.albums(AlbumSort::Year, false).unwrap(), []);
         app.plan_scan("f", vec![entry("A/1.flac")]).unwrap();
         assert!(

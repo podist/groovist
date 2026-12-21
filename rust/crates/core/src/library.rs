@@ -762,6 +762,7 @@ mod tests {
             size: 1,
             mtime_ms: 1,
         };
+        db.picked("f");
         db.store_track("f", &e, &t).unwrap();
     }
 

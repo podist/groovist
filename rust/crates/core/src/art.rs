@@ -589,6 +589,7 @@ mod tests {
             size: 1,
             mtime_ms: 1,
         };
+        db.picked("f");
         db.store_track("f", &e, &t).unwrap();
     }
 
@@ -598,6 +599,7 @@ mod tests {
             size: 1,
             mtime_ms: 1,
         };
+        db.picked("f");
         db.store_image("f", &e, &[hash; HASH_LEN]).unwrap();
     }
 
@@ -679,6 +681,7 @@ mod tests {
             size: 2,
             mtime_ms: 2,
         };
+        db.picked("f");
         db.store_unreadable("f", &e).unwrap();
         db.regroup().unwrap();
         assert_eq!(album_cover(&db, "One"), None);
@@ -773,6 +776,7 @@ mod tests {
             size: 1,
             mtime_ms: 1,
         };
+        db.picked("f");
         db.store_image("f", &e, &kept).unwrap();
         assert_eq!(art.prune(&db).unwrap(), 1);
         assert!(art.path(&kept).exists());

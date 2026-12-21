@@ -159,6 +159,19 @@ fn migrate(conn: &Connection, schema: &str, steps: &[&str]) -> Result<(), DbErro
     Ok(())
 }
 
+/// For tests: `doc_id` is a picked folder, so a regroup keeps its files.
+#[cfg(test)]
+impl Db {
+    pub(crate) fn picked(&self, doc_id: &str) {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO folder (doc_id, tree_uri, added_at) VALUES (?1, '', 0)",
+                [doc_id],
+            )
+            .unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
