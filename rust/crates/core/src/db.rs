@@ -37,6 +37,7 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v2.sql"),
     include_str!("db/library_v3.sql"),
     include_str!("db/library_v4.sql"),
+    include_str!("db/library_v5.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -218,7 +219,7 @@ mod tests {
             ]
         );
         assert_eq!(version(&db, "main"), 1);
-        assert_eq!(version(&db, "library"), 4);
+        assert_eq!(version(&db, "library"), 5);
     }
 
     #[test]
@@ -341,7 +342,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 4);
+        assert_eq!(version(&db, "library"), 5);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);

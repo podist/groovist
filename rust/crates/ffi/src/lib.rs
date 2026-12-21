@@ -63,6 +63,15 @@ pub struct ScanEntry {
     pub mtime_ms: i64,
 }
 
+/// An image an album without a cover would use, not read yet.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WantedImage {
+    /// The picked folder's key.
+    pub folder: String,
+    /// The path below it.
+    pub rel_path: String,
+}
+
 impl From<ScanEntry> for scan::Entry {
     fn from(e: ScanEntry) -> Self {
         Self {
@@ -209,6 +218,20 @@ impl App {
         Ok(())
     }
 
+    /// The images albums without a cover would use, not read yet: the scan reads them
+    /// with [`App::scan_file`], then calls [`App::regroup`] again.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn wanted_art(&self) -> Result<Vec<WantedImage>, AppError> {
+        Ok(self
+            .db()
+            .wanted_art()?
+            .into_iter()
+            .map(|(folder, rel_path)| WantedImage { folder, rel_path })
+            .collect())
+    }
+
     /// How many tracks the library holds.
     ///
     /// # Errors
@@ -242,7 +265,7 @@ impl App {
     /// If `fd` isn't an open file, reading fails with an I/O error, or SQLite fails.
     pub fn scan_file(&self, folder: &str, entry: ScanEntry, fd: RawFd) -> Result<bool, AppError> {
         let entry = scan::Entry::from(entry);
-        if art::is_art_image(&entry.rel_path) {
+        if art::is_image(&entry.rel_path) {
             return self.scan_image(folder, &entry, borrow_file(fd)?);
         }
         let mut read = scan::read(borrow_file(fd)?);
@@ -449,6 +472,32 @@ mod tests {
                 .unwrap(),
             ["1.flac", "cover.png"]
         );
+    }
+
+    #[test]
+    fn reads_an_album_named_image_once_grouping_wants_it() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("wanted")).unwrap();
+        let listing = || vec![entry("A/1.flac"), entry("A/Record.png")];
+        // Only the track is read at first; the image is noted.
+        assert_eq!(app.plan_scan("f", listing()).unwrap(), ["A/1.flac"]);
+        assert!(
+            app.scan_file("f", entry("A/1.flac"), data("flac16.flac").as_raw_fd())
+                .unwrap()
+        );
+        app.regroup().unwrap();
+        let wanted = WantedImage {
+            folder: "f".into(),
+            rel_path: "A/Record.png".into(),
+        };
+        assert_eq!(app.wanted_art().unwrap(), [wanted]);
+        assert!(
+            app.scan_file("f", entry("A/Record.png"), data("cover.png").as_raw_fd())
+                .unwrap()
+        );
+        app.regroup().unwrap();
+        assert_eq!(app.wanted_art().unwrap(), []);
+        assert_eq!(app.plan_scan("f", listing()).unwrap(), NONE);
     }
 
     #[test]

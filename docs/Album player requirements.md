@@ -47,7 +47,7 @@ The library comes only from folders the user picks, tags are read from the files
 | LIB-8 | Compilations (“Various Artists” album artist or the compilation flag) are grouped as compilations and listed under `appears on` for each track artist. | Must |
 | LIB-9 | Albums sort by original date (ORIGINALDATE, ORIGINALYEAR or TDOR), then a stored MusicBrainz first-release date, then DATE; ties by title; undated last. | Must |
 | LIB-10 | Release type comes from the RELEASETYPE tag; untagged albums count as albums. | Must |
-| LIB-11 | Artwork comes from the embedded cover, then a cover, folder or front image in a folder holding the album’s tracks, or in their common parent when the album spans several folders. | Must |
+| LIB-11 | Artwork comes from the embedded cover, then a cover, folder or front image in a folder holding the album’s tracks, or in their common parent when the album spans several folders, then an image there named after the album, then the only image there unless it is a back or disc scan. An album with none shows a placeholder: an outline square with its title. | Must |
 | LIB-12 | Artist images come from `artist.jpg` or `artist.png` in a folder at or above the album’s folders (up to the picked folder) whose albums all share that album artist, else a mosaic of the artist’s covers (online images: ONL-5). | Must |
 | LIB-13 | Artist names sort by the artist sort tag when present, and ignore a leading “The” when not. | Must |
 | MET-1 | Every tag field can be edited for a track, or for all tracks of an album at once. | Must |
