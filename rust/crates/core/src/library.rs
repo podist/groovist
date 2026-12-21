@@ -383,8 +383,6 @@ impl ReleaseGroup {
 pub struct ArtistPage {
     pub id: i64,
     pub name: String,
-    pub image: Option<Vec<u8>>,
-    pub covers: Vec<Vec<u8>>,
     /// Release groups in order, each chronological in the chosen direction.
     pub sections: Vec<(ReleaseGroup, Vec<AlbumTile>)>,
     /// What `about` shows offline: its own albums (not ones it appears on), the first and
@@ -551,8 +549,6 @@ impl Db {
             last_year: years.iter().max().copied(),
             duration_ms: own.iter().map(|a| a.duration_ms).sum(),
             name: row.name,
-            image: row.image,
-            covers: row.covers,
             sections: Vec::new(),
         };
         for a in albums {
