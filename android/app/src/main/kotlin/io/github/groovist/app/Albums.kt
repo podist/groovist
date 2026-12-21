@@ -55,9 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -70,6 +68,8 @@ import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The grid's look (design notes "New tokens"); starting values for the design round. */
@@ -134,20 +134,34 @@ fun AlbumsPage(
 
     val scope = rememberCoroutineScope()
 
-    fun choose(s: AlbumSort) {
-        val asc = if (s == current) !ascending else defaultAscending(s)
+    fun choose(
+        s: AlbumSort,
+        asc: Boolean,
+    ) {
         sort = s
         ascending = asc
-        // Off the main thread: a scan may hold the database for a while.
+        // Off the main thread: a scan may hold the database for a while. Quick taps race,
+        // so each write takes the lock and saves what's current then: the last one wins.
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                core.setSetting(SORT_KEY, s.name)
-                core.setSetting(ORDER_KEY, if (asc) "asc" else "desc")
+            settingWrites.withLock {
+                val now = sort ?: return@withLock
+                runCatching {
+                    core.setSetting(SORT_KEY, now.name)
+                    core.setSetting(ORDER_KEY, if (ascending) "asc" else "desc")
+                }
             }
         }
     }
     Column(Modifier.fillMaxSize()) {
-        ListHead(current, ascending, ::choose)
+        ListHead(
+            current,
+            ascending,
+            next = {
+                val s = AlbumSort.entries[(current.ordinal + 1) % AlbumSort.entries.size]
+                choose(s, defaultAscending(s))
+            },
+            flip = { choose(current, !ascending) },
+        )
         val list = sections ?: return@Column
         if (list.isEmpty()) {
             BasicText(
@@ -162,48 +176,64 @@ fun AlbumsPage(
     }
 }
 
+/** Serializes the sort settings' writes, so the last one saves the state shown. */
+internal val settingWrites = Mutex()
+
 /** Year starts newest first; A–Z and artist start A to Z. */
 private fun defaultAscending(sort: AlbumSort) = sort != AlbumSort.YEAR
 
-/** `year · A–Z · artist`: the current sort white with its arrow, the others grey. */
+/**
+ * The current sort on the right: its name, which steps year → A–Z → artist (each in its
+ * default direction), and its arrow, which flips ↓ and ↑.
+ */
 @Composable
 private fun ListHead(
     sort: AlbumSort,
     ascending: Boolean,
-    choose: (AlbumSort) -> Unit,
+    next: () -> Unit,
+    flip: () -> Unit,
 ) {
+    val label =
+        stringResource(
+            when (sort) {
+                AlbumSort.YEAR -> R.string.sort_year
+                AlbumSort.TITLE -> R.string.sort_title
+                AlbumSort.ARTIST -> R.string.sort_artist
+            },
+        )
+    val direction = stringResource(if (ascending) R.string.sort_ascending else R.string.sort_descending)
+    val nextLabel = stringResource(R.string.sort_next)
+    val flipLabel = stringResource(R.string.sort_flip)
+    val sortedBy = stringResource(R.string.sort_by, label)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(Space.touch)
             .padding(start = Grid.left, end = Grid.right),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val labels =
-            listOf(
-                AlbumSort.YEAR to stringResource(R.string.sort_year),
-                AlbumSort.TITLE to stringResource(R.string.sort_title),
-                AlbumSort.ARTIST to stringResource(R.string.sort_artist),
-            )
-        val direction = stringResource(if (ascending) R.string.sort_ascending else R.string.sort_descending)
-        for ((s, label) in labels) {
-            val on = s == sort
-            BasicText(
-                if (on) "$label ${if (ascending) "↑" else "↓"}" else label,
-                style = Type.item.copy(color = if (on) Palette.primary else Palette.secondary),
-                modifier =
-                    Modifier
-                        .heightIn(min = Space.touch)
-                        .padding(vertical = 11.dp)
-                        .semantics {
-                            role = Role.Tab
-                            selected = on
-                            contentDescription = label
-                            if (on) stateDescription = direction
-                        }.tiltPressable { choose(s) },
-            )
-        }
+        BasicText(
+            label,
+            style = Type.item,
+            modifier =
+                Modifier
+                    .heightIn(min = Space.touch)
+                    .padding(horizontal = 4.dp, vertical = 11.dp)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = sortedBy
+                    }.tiltPressable(onClickLabel = nextLabel, onClick = next),
+        )
+        Box(
+            Modifier
+                .size(Space.touch)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = direction
+                }.tiltPressable(onClickLabel = flipLabel, onClick = flip),
+            contentAlignment = Alignment.Center,
+        ) { BasicText(if (ascending) "↑" else "↓", style = Type.item) }
     }
 }
 
@@ -320,7 +350,7 @@ internal fun SectionHeader(
     val label = stringResource(R.string.jump_list)
     BasicText(
         text,
-        style = Type.title,
+        style = Type.header,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier =

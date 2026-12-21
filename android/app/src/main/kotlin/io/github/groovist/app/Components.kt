@@ -4,6 +4,7 @@ package io.github.groovist.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
@@ -30,10 +32,19 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * An action, the one size everywhere: 32 sp light, white, at least 64 dp tall, tilting when
@@ -156,3 +167,54 @@ fun ListPicker(
 
 private const val PICKER_MS = 180
 private val PICKER_RISE = 48.dp
+
+/** The cog's teeth, and how far round each one's top and base reach, in degrees. */
+private const val COG_TEETH = 8
+private const val TOOTH_TOP = 9.0
+private const val TOOTH_BASE = 14.0
+
+/**
+ * An icon button: a thin outlined cog, Metro's line-icon weight, in a 48 dp target. Drawn
+ * here rather than taken from an icon set, as it's the only icon so far.
+ */
+@Composable
+fun CogButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .size(Space.touch)
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            }.tiltPressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(24.dp)) {
+            val c = center
+            val outer = size.minDimension / 2
+            val inner = outer * 0.74f
+            val stroke = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round)
+            val point = { r: Float, deg: Double ->
+                val a = Math.toRadians(deg - 90)
+                Offset(c.x + r * cos(a).toFloat(), c.y + r * sin(a).toFloat())
+            }
+            val teeth =
+                Path().apply {
+                    for (k in 0 until COG_TEETH) {
+                        val mid = k * 360.0 / COG_TEETH
+                        val base = point(inner, mid - TOOTH_BASE)
+                        if (k == 0) moveTo(base.x, base.y) else lineTo(base.x, base.y)
+                        point(outer, mid - TOOTH_TOP).let { lineTo(it.x, it.y) }
+                        point(outer, mid + TOOTH_TOP).let { lineTo(it.x, it.y) }
+                        point(inner, mid + TOOTH_BASE).let { lineTo(it.x, it.y) }
+                    }
+                    close()
+                }
+            drawPath(teeth, Palette.primary, style = stroke)
+            drawCircle(Palette.primary, radius = outer * 0.3f, center = c, style = stroke)
+        }
+    }
+}

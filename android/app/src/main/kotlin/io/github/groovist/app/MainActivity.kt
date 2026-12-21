@@ -177,7 +177,8 @@ private fun Library(
                 else -> Box(Modifier.fillMaxSize())
             }
         }
-        Action(stringResource(R.string.settings), Modifier.padding(horizontal = Space.margin), onClick = openSettings)
+        // Bottom left, out of the content's way; `search` goes top left when it lands.
+        CogButton(stringResource(R.string.settings), Modifier.padding(start = Space.margin - 12.dp), onClick = openSettings)
     }
 }
 

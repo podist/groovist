@@ -66,7 +66,7 @@ The two ways in are album and artist → album. The album grid sorts newest firs
 | --- | --- | --- |
 | BRW-1 | The library is a pivot with `albums`, `artists` and `playlists` pages, looping, with every label tappable. | Must |
 | BRW-2 | `albums` shows every album as a two-column grid whose right column is offset by 0.4 of a tile, with a reflection under each tile. | Must |
-| BRW-3 | `albums` sorts by release year, newest first by default; by title (A–Z); or grouped by album artist (A–Z by sort name). The list head picks the sort (`year`, `A–Z`, `artist`) and an arrow flips its direction. Artist pages sort chronologically with a one-tap toggle for oldest- or newest-first. Both choices are remembered. | Must |
+| BRW-3 | `albums` sorts by release year, newest first by default; by title (A–Z); or grouped by album artist (A–Z by sort name). The list head shows the current sort (`year`, `A–Z` or `artist`): tapping it steps to the next, and its arrow flips the direction. Artist pages sort chronologically with a one-tap toggle for oldest- or newest-first. Both choices are remembered. | Must |
 | BRW-4 | Headers follow the sort: the year (only years that have albums), the title's first letter, or the album artist's name. Tapping a year opens a decade jump list; a letter or an artist opens a letter jump list. | Should |
 | BRW-5 | `artists` lists album artists alphabetically, each with an image and “N albums”, with letter headers that open a letter jump list. | Must |
 | BRW-6 | An artist page shows the artist image and an `albums · about` pivot. Albums are grouped by release type. | Must |
