@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.groovist.app.core.AppException
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
@@ -31,16 +30,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val error = (application as GroovistApplication).startupError
         setContent { GroovistTheme { if (error != null) StartupError(error) else Library() } }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // In the background a backup may run: fold the log into userdata.db first (BAK-3).
-        try {
-            (application as GroovistApplication).core?.checkpointDb()
-        } catch (_: AppException) {
-            // A reader held the log; the next stop tries again.
-        }
     }
 }
 

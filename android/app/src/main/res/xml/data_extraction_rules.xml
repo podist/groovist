@@ -2,8 +2,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Backup and device transfer: userdata.db only, the playlists, edits, queue and settings
      (BAK-1). library.db lives in the no-backup directory and is rebuilt by a scan, like the
-     thumbnails in the cache (BAK-2). The -wal file is left out: the app checkpoints it into
-     userdata.db when it goes to the background (BAK-3). Android 12+ reads only this file. -->
+     thumbnails in the cache (BAK-2). userdata.db uses a rollback journal, not WAL, so every
+     committed write is in the file itself (BAK-3). Android 12+ reads only this file. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="file" path="userdata.db" />

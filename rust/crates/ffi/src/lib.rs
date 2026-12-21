@@ -54,13 +54,20 @@ impl App {
         Ok(Self { db: Mutex::new(db) })
     }
 
-    /// Folds `userdata.db`'s log into the file, so a backup taken now is complete (BAK-3).
-    /// Kotlin calls it when the app goes to the background.
+    /// A stored setting; null if never set.
     ///
     /// # Errors
-    /// If SQLite fails or another connection holds the log.
-    pub fn checkpoint_db(&self) -> Result<(), AppError> {
-        Ok(self.db().checkpoint()?)
+    /// If SQLite fails.
+    pub fn setting(&self, key: &str) -> Result<Option<String>, AppError> {
+        Ok(self.db().setting(key)?)
+    }
+
+    /// Stores a setting.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
+        Ok(self.db().set_setting(key, value)?)
     }
 }
 
@@ -94,11 +101,13 @@ mod tests {
     }
 
     #[test]
-    fn opens_and_checkpoints() {
+    fn opens_and_keeps_settings() {
         let config = dirs("open");
         let user = PathBuf::from(&config.userdata_dir);
         let app = App::new(config).unwrap();
-        app.checkpoint_db().unwrap();
+        assert_eq!(app.setting("accent").unwrap(), None);
+        app.set_setting("accent", "blue").unwrap();
+        assert_eq!(app.setting("accent").unwrap().as_deref(), Some("blue"));
         assert!(user.join("userdata.db").exists());
     }
 
@@ -122,6 +131,6 @@ mod tests {
             panic!("poison the lock");
         }));
         assert!(app.db.is_poisoned());
-        app.checkpoint_db().unwrap();
+        app.set_setting("k", "v").unwrap();
     }
 }

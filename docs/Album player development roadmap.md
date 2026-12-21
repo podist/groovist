@@ -36,13 +36,13 @@ M0 sets up the project, the theme and the library database, so every later miles
 - Crash details captured on the phone (Rust panics and JVM exceptions), with an export to a file.
 - Start groovist’s own theme and components from a copy of podist’s (palette, type, spacing, motion, pivot, action, tilt, list picker), relicensed MIT. They diverge from here; nothing is shared. Done 2026-12-20: `Theme.kt`, `Pivot.kt`, `Components.kt` (action, line field, list picker) and Selawik 1.01, with the library pivot as an empty shell.
 - Database schema: folders, tracks with relative-path and content-hash keys, albums, artists, overlay edits, playlists, queue, settings. Done 2026-12-20: `userdata.db` and `library.db` (design notes, “Storage”).
-- Backup rules: what is backed up, what is excluded, checkpointing before backup. Done 2026-12-20: `userdata.db` only, checkpointed when the app goes to the background.
+- Backup rules: what is backed up, what is excluded, checkpointing before backup. Done 2026-12-20: `userdata.db` only, kept in rollback-journal mode so the file always holds every committed write and needs no checkpoint.
 - A test library: FLAC and WAV at 16/24/32 bits and 44.1 to 384 kHz, every other 1.0 format, multi-disc, compilations, reissues, untagged and badly tagged albums, laid out in several folder organisations (artist/album, flat, mixed). The user provides it.
 
 **Exit criteria**
 
 - [x] The APK installs and shows the pivot shell in groovist’s theme. (Emulators, API 31 and 37, 2026-12-20.)
-- [x] The schema round-trips through a backup and restore with `bmgr`. (Emulator, API 37, 2026-12-20: about 70 KB backed up; after uninstall and reinstall `userdata.db` came back, `library.db` was rebuilt empty.)
+- [x] The schema round-trips through a backup and restore with `bmgr`. (Emulator, API 37, 2026-12-20: about 70 KB backed up, including a write made while the app was in the background; after uninstall and reinstall `userdata.db` came back, `library.db` was rebuilt empty.)
 - [ ] A network capture of the no-INTERNET flavour shows nothing.
 - [x] CI fails on a disallowed licence, a Play services dependency or a tracking SDK. (Checked locally 2026-12-20 with a GPL crate licence, Play services, Sentry and an unknown group; the same scripts run in CI.)
 

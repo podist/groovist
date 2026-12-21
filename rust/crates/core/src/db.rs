@@ -3,6 +3,11 @@
 //! queue, settings; backed up, BAK-1), and `library.db`, what a scan rebuilds (attached as
 //! `library`; not backed up, BAK-2). One connection sees both.
 //!
+//! `userdata.db` keeps SQLite's rollback journal rather than WAL: every committed write is in
+//! the file itself, so the copy backup takes is complete whenever it runs, with no log to
+//! checkpoint first (BAK-3) and no stale log to replay over a restored file. `library.db`
+//! uses WAL, and is deleted and recreated empty if it is unreadable or from a newer version.
+//!
 //! Each file carries its schema version in `PRAGMA user_version` and is migrated on open,
 //! one step per version. Timestamps are Unix seconds.
 
@@ -18,9 +23,9 @@ pub enum DbError {
     /// Written by a newer groovist (e.g. a restored backup): this build can't read it.
     #[error("database: {schema} is version {version}, newer than this app knows")]
     TooNew { schema: String, version: i64 },
-    /// A checkpoint couldn't finish: another connection held the log.
-    #[error("database: checkpoint didn't finish")]
-    Busy,
+    /// `library.db` couldn't be removed to be rebuilt.
+    #[error("database: couldn't rebuild the library: {0}")]
+    Rebuild(#[from] std::io::Error),
 }
 
 /// `userdata.db` migrations: entry `n` takes the file from version `n` to `n + 1`.
@@ -41,17 +46,29 @@ impl Db {
     /// directory and `library_dir` the no-backup one.
     ///
     /// # Errors
-    /// If a file can't be opened or migrated.
+    /// If `userdata.db` can't be opened or migrated, or `library.db` can't be created.
     pub fn open(userdata_dir: &Path, library_dir: &Path) -> Result<Self, DbError> {
         let conn = Connection::open(userdata_dir.join("userdata.db"))?;
-        conn.execute(
-            "ATTACH DATABASE ?1 AS library",
-            [library_dir.join("library.db").to_string_lossy()],
-        )?;
-        // WAL: readers don't block the writer. Ignored for in-memory databases.
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(Some("library"), "journal_mode", "WAL")?;
-        Self::init(conn)
+        // Set every time: the mode is stored in the file, and a file restored from another
+        // build could be in WAL mode. Switching also folds any log into the file.
+        conn.pragma_update(None, "journal_mode", "DELETE")?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrate(&conn, "main", USERDATA)?;
+        let library = library_dir.join("library.db");
+        if attach_library(&conn, &library).is_err() {
+            // Unreadable, damaged or newer: it only holds what a scan rebuilds.
+            let _ = conn.execute("DETACH DATABASE library", []);
+            for suffix in ["", "-wal", "-shm"] {
+                let mut name = library.clone().into_os_string();
+                name.push(suffix);
+                match std::fs::remove_file(&name) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+            }
+            attach_library(&conn, &library)?;
+        }
+        Ok(Self { conn })
     }
 
     /// Both databases in memory, for tests.
@@ -60,30 +77,11 @@ impl Db {
     /// Only if SQLite itself fails.
     pub fn open_in_memory() -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
-        conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
-        Self::init(conn)
-    }
-
-    fn init(conn: Connection) -> Result<Self, DbError> {
         conn.pragma_update(None, "foreign_keys", true)?;
         migrate(&conn, "main", USERDATA)?;
+        conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
         migrate(&conn, "library", LIBRARY)?;
         Ok(Self { conn })
-    }
-
-    /// Moves `userdata.db`'s write-ahead log into the file and empties it, so a backup of
-    /// the file alone has everything (BAK-3). Called when the app goes to the background.
-    ///
-    /// # Errors
-    /// If SQLite fails, or another connection kept it from finishing.
-    pub fn checkpoint(&mut self) -> Result<(), DbError> {
-        let busy: i64 = self
-            .conn
-            .query_row("PRAGMA main.wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-        if busy != 0 {
-            return Err(DbError::Busy);
-        }
-        Ok(())
     }
 
     /// Reads a setting; `None` if it was never set.
@@ -113,6 +111,15 @@ impl Db {
         )?;
         Ok(())
     }
+}
+
+/// Attaches `library.db` at `path` as `library`, in WAL mode, and migrates it.
+fn attach_library(conn: &Connection, path: &Path) -> Result<(), DbError> {
+    conn.execute("ATTACH DATABASE ?1 AS library", [path.to_string_lossy()])?;
+    // WAL: the scanner's writes don't block readers. Also the first read of the file, so a
+    // damaged one fails here.
+    conn.pragma_update(Some("library"), "journal_mode", "WAL")?;
+    migrate(conn, "library", LIBRARY)
 }
 
 /// Runs the steps of `schema` past its `user_version`, each in its own transaction (a
@@ -162,11 +169,18 @@ mod tests {
             .unwrap()
     }
 
-    fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("groovist-db-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn count(db: &Db, sql: &str) -> i64 {
+        db.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// A fresh pair of directories: (userdata, library).
+    fn dirs(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("groovist-db-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, lib) = (root.join("files"), root.join("no_backup"));
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&lib).unwrap();
+        (user, lib)
     }
 
     #[test]
@@ -193,15 +207,15 @@ mod tests {
 
     #[test]
     fn userdata_and_library_live_in_their_own_files_and_survive_reopening() {
-        let user = temp_dir("user");
-        let lib = temp_dir("lib");
+        let (user, lib) = dirs("files");
         {
             let db = Db::open(&user, &lib).unwrap();
             db.set_setting("accent", "blue").unwrap();
             db.conn
-                .execute_batch(
+                .execute(
                     "INSERT INTO library.track (folder, rel_path, size, mtime_ms)
-                       VALUES ('primary:Music', 'a/01.flac', 1, 2);",
+                       VALUES ('primary:Music', 'a/01.flac', 1, 2)",
+                    [],
                 )
                 .unwrap();
         }
@@ -210,17 +224,63 @@ mod tests {
         assert!(lib.join("library.db").exists());
         let db = Db::open(&user, &lib).unwrap();
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
-        let tracks: i64 = db
-            .conn
-            .query_row("SELECT count(*) FROM library.track", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(tracks, 1);
-        // A lost library.db is rebuilt empty; the user's data stays.
-        drop(db);
-        std::fs::remove_dir_all(&lib).unwrap();
-        std::fs::create_dir_all(&lib).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 1);
+    }
+
+    #[test]
+    fn userdata_writes_are_in_the_file_itself() {
+        let (user, lib) = dirs("journal");
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
+        db.set_setting("accent", "blue").unwrap();
+        let mode: String = db
+            .conn
+            .pragma_query_value(Some("main"), "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
+        assert!(!user.join("userdata.db-wal").exists());
+        // A copy of the file alone, as backup takes it, has the write.
+        let copy = user.join("copy.db");
+        std::fs::copy(user.join("userdata.db"), &copy).unwrap();
+        let value: String = Connection::open(&copy)
+            .unwrap()
+            .query_row("SELECT value FROM setting WHERE key = 'accent'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(value, "blue");
+        let lib_mode: String = db
+            .conn
+            .pragma_query_value(Some("library"), "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(lib_mode, "wal");
+    }
+
+    #[test]
+    fn a_userdata_file_in_wal_mode_is_switched_back_with_its_log_folded_in() {
+        let (src, _) = dirs("wal-src");
+        let (user, lib) = dirs("from-wal");
+        drop(Db::open(&src, &lib).unwrap());
+        // A file left in WAL mode with a write still only in its log (as from an older build),
+        // copied while the log holds it.
+        let conn = Connection::open(src.join("userdata.db")).unwrap();
+        let _: String = conn
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .unwrap();
+        conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        conn.execute("INSERT INTO setting VALUES ('accent', 'red')", [])
+            .unwrap();
+        for name in ["userdata.db", "userdata.db-wal"] {
+            std::fs::copy(src.join(name), user.join(name)).unwrap();
+        }
+        drop(conn);
+        let db = Db::open(&user, &lib).unwrap();
+        let mode: String = db
+            .conn
+            .pragma_query_value(Some("main"), "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
+        assert_eq!(db.setting("accent").unwrap().as_deref(), Some("red"));
+        assert!(!user.join("userdata.db-wal").exists());
     }
 
     #[test]
@@ -233,37 +293,8 @@ mod tests {
     }
 
     #[test]
-    fn checkpoint_empties_the_log() {
-        let user = temp_dir("ckpt-user");
-        let lib = temp_dir("ckpt-lib");
-        let mut db = Db::open(&user, &lib).unwrap();
-        db.set_setting("k", "v").unwrap();
-        let wal = user.join("userdata.db-wal");
-        assert!(std::fs::metadata(&wal).unwrap().len() > 0);
-        db.checkpoint().unwrap();
-        assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
-    }
-
-    #[test]
-    fn checkpoint_reports_a_busy_log() {
-        let user = temp_dir("busy-user");
-        let lib = temp_dir("busy-lib");
-        let mut db = Db::open(&user, &lib).unwrap();
-        db.set_setting("k", "v").unwrap();
-        // A reader holding a snapshot keeps the log from being emptied.
-        let reader = Connection::open(user.join("userdata.db")).unwrap();
-        reader.execute_batch("BEGIN").unwrap();
-        let _: i64 = reader
-            .query_row("SELECT count(*) FROM setting", [], |r| r.get(0))
-            .unwrap();
-        db.set_setting("k", "w").unwrap();
-        assert!(matches!(db.checkpoint(), Err(DbError::Busy)));
-    }
-
-    #[test]
-    fn a_newer_schema_is_refused() {
-        let user = temp_dir("new-user");
-        let lib = temp_dir("new-lib");
+    fn a_newer_userdata_is_refused() {
+        let (user, lib) = dirs("new-user");
         drop(Db::open(&user, &lib).unwrap());
         let conn = Connection::open(user.join("userdata.db")).unwrap();
         conn.pragma_update(None, "user_version", 99).unwrap();
@@ -277,41 +308,108 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_or_damaged_library_is_rebuilt_and_userdata_kept() {
+        let (user, lib) = dirs("rebuild");
+        let file = lib.join("library.db");
+        {
+            let db = Db::open(&user, &lib).unwrap();
+            db.set_setting("accent", "blue").unwrap();
+            db.conn
+                .execute(
+                    "INSERT INTO library.track (folder, rel_path, size, mtime_ms) VALUES ('f', 'a', 1, 2)",
+                    [],
+                )
+                .unwrap();
+        }
+        let conn = Connection::open(&file).unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+        drop(conn);
+        let db = Db::open(&user, &lib).unwrap();
+        assert_eq!(version(&db, "library"), 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
+        assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
+        drop(db);
+
+        std::fs::write(&file, b"this is not a database, just bytes, enough of them").unwrap();
+        let db = Db::open(&user, &lib).unwrap();
+        assert_eq!(tables(&db, "library"), ["album", "artist", "tag", "track"]);
+        assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
+    }
+
+    #[test]
+    fn a_library_that_cant_be_removed_is_an_error() {
+        let (user, lib) = dirs("stuck");
+        // A directory where library.db should be: unreadable, and remove_file can't delete it.
+        std::fs::create_dir_all(lib.join("library.db")).unwrap();
+        let err = Db::open(&user, &lib).unwrap_err();
+        assert!(matches!(err, DbError::Rebuild(_)), "{err}");
+    }
+
+    #[test]
     fn queue_blocks_must_say_what_they_hold() {
         let db = Db::open_in_memory().unwrap();
         db.conn
             .execute_batch(
                 "INSERT INTO track_ref (id, folder, rel_path) VALUES (1, 'primary:Music', 'a.flac');
                  INSERT INTO playlist (id, name, created_at) VALUES (1, 'p', 0);
-                 INSERT INTO queue_block (position, kind, track_ref_id) VALUES (0, 'album', 1);
-                 INSERT INTO queue_block (position, kind, playlist_id) VALUES (1, 'playlist', 1);
-                 INSERT INTO queue_block (position, kind) VALUES (2, 'shuffle');
-                 INSERT INTO queue_track (block, position, track_ref_id) VALUES (2, 0, 1);",
+                 INSERT INTO queue_block (id, position, kind, track_ref_id, title, artist)
+                   VALUES (1, 0, 'album', 1, 'A', 'X');
+                 INSERT INTO queue_block (id, position, kind, playlist_id) VALUES (2, 1, 'playlist', 1);
+                 INSERT INTO queue_block (id, position, kind) VALUES (3, 2, 'shuffle');
+                 INSERT INTO queue_track (block_id, position, track_ref_id) VALUES (3, 0, 1);
+                 UPDATE queue_state SET block_id = 2;",
             )
             .unwrap();
         for bad in [
             "INSERT INTO queue_block (position, kind) VALUES (9, 'album')",
-            "INSERT INTO queue_block (position, kind, track_ref_id) VALUES (9, 'playlist', 1)",
-            "INSERT INTO queue_block (position, kind, track_ref_id) VALUES (9, 'shuffle', 1)",
+            "INSERT INTO queue_block (position, kind, track_ref_id) VALUES (9, 'album', 1)",
+            "INSERT INTO queue_block (position, kind, track_ref_id, title, artist) VALUES (9, 'playlist', 1, 'A', 'X')",
+            "INSERT INTO queue_block (position, kind, track_ref_id, title, artist) VALUES (9, 'shuffle', 1, 'A', 'X')",
             "INSERT INTO queue_block (position, kind) VALUES (9, 'song')",
         ] {
             assert!(db.conn.execute(bad, []).is_err(), "{bad}");
         }
-        // Deleting a playlist takes its queued block with it; a block's tracks go with it.
+        // Deleting a playlist takes its queued block with it (and clears the current block);
+        // a block's tracks go with it.
         db.conn
             .execute_batch(
-                "DELETE FROM playlist WHERE id = 1; DELETE FROM queue_block WHERE position = 2;",
+                "DELETE FROM playlist WHERE id = 1; DELETE FROM queue_block WHERE id = 3;",
             )
             .unwrap();
-        let left: i64 = db
+        assert_eq!(count(&db, "SELECT count(*) FROM queue_block"), 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM queue_track"), 0);
+        assert_eq!(
+            count(
+                &db,
+                "SELECT count(*) FROM queue_state WHERE block_id IS NULL"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn entries_reorder_by_shifting_positions() {
+        let db = Db::open_in_memory().unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO track_ref (id, folder, rel_path) VALUES (1, 'f', 'a.flac');
+                 INSERT INTO playlist (id, name, created_at) VALUES (1, 'p', 0);
+                 INSERT INTO playlist_entry (playlist_id, position, kind, track_ref_id, title, artist)
+                   VALUES (1, 0, 'track', 1, 'a', 'x'), (1, 1, 'track', 1, 'b', 'x'), (1, 2, 'track', 1, 'c', 'x');
+                 UPDATE playlist_entry SET position = position + 1 WHERE playlist_id = 1 AND position >= 0;
+                 INSERT INTO playlist_entry (playlist_id, position, kind, track_ref_id, title, artist, mb_release_id)
+                   VALUES (1, 0, 'album', 1, 'An Album', 'An Artist', 'mbid');",
+            )
+            .unwrap();
+        let titles: Vec<String> = db
             .conn
-            .query_row(
-                "SELECT (SELECT count(*) FROM queue_block) + (SELECT count(*) FROM queue_track)",
-                [],
-                |r| r.get(0),
-            )
+            .prepare("SELECT title FROM playlist_entry WHERE playlist_id = 1 ORDER BY position")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(left, 1);
+        assert_eq!(titles, ["An Album", "a", "b", "c"]);
     }
 
     #[test]
@@ -330,11 +428,7 @@ mod tests {
         db.conn
             .execute("DELETE FROM track_ref WHERE id = 1", [])
             .unwrap();
-        let edits: i64 = db
-            .conn
-            .query_row("SELECT count(*) FROM edit", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(edits, 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM edit"), 0);
         assert!(
             db.conn
                 .execute("DELETE FROM track_ref WHERE id = 2", [])

@@ -163,10 +163,10 @@ A track’s key is its folder plus its path relative to that folder, never its `
 
 Two SQLite files on one connection, both in the Rust core:
 
-- **`userdata.db`** holds only what the user made: folders, track references, edits, playlists, the queue and settings. It is the one file backed up (BAK-1), and it is checkpointed whenever the app goes to the background (BAK-3).
-- **`library.db`** holds what a scan rebuilds: tracks, their tags, albums and artists. It lives in the no-backup directory (BAK-2) and is recreated empty if it is missing.
+- **`userdata.db`** holds only what the user made: folders, track references, edits, playlists, the queue and settings. It is the one file backed up (BAK-1). It uses SQLite's rollback journal rather than WAL, so every committed write is in the file itself and a backup is consistent whenever it runs, including during background playback, with no log to checkpoint (BAK-3).
+- **`library.db`** holds what a scan rebuilds: tracks, their tags, albums and artists. It lives in the no-backup directory (BAK-2), uses WAL, and is recreated empty if it is missing, damaged or from a newer version.
 
-Everything in `userdata.db` points at tracks through one `track_ref` table (the folder's document ID, the relative path and the content hash), so rematching after a restore (BAK-4) updates one row per track. An album in a playlist or the queue is stored as one of its tracks: the entry means “the album holding this track”, so it follows later edits and added tracks (PLS-2).
+Everything in `userdata.db` points at tracks through one `track_ref` table (the folder's document ID, the relative path and the content hash), so rematching after a restore (BAK-4) updates one row per track. An album in a playlist or the queue is stored by its own identity (release ID, else title and album artist, as LIB-5 groups albums) plus one of its tracks as an anchor. The identity lets the entry follow the album when tracks are added, removed or edited into another album (PLS-2); the anchor finds it again after an album-wide edit changes its identity, and the app updates entries along with such edits.
 
 ### Grouping
 
