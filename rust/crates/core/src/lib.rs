@@ -8,6 +8,7 @@ pub mod db;
 pub mod folders;
 pub mod group;
 pub mod hash;
+pub mod library;
 pub mod scan;
 
 /// The app's version, from the workspace manifest.
