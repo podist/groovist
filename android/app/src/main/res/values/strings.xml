@@ -9,6 +9,21 @@
     <string name="pivot_artists">artists</string>
     <string name="pivot_playlists">playlists</string>
 
+    <!-- Settings. -->
+    <string name="settings">settings</string>
+    <string name="settings_crash">crash reports</string>
+    <string name="crash_none">no crash reports</string>
+    <string name="crash_none_value">groovist hasn’t crashed, or the reports were cleared</string>
+    <string name="crash_export">export</string>
+    <plurals name="crash_count">
+        <item quantity="one">%d report, saved to a text file you pick</item>
+        <item quantity="other">%d reports, saved to a text file you pick</item>
+    </plurals>
+    <string name="crash_exported">saved</string>
+    <string name="crash_clear">clear</string>
+    <string name="crash_clear_value">delete them from the phone</string>
+    <string name="crash_failed">couldn’t do that: %1$s</string>
+
     <!-- The accent colors (look › accent). -->
     <string name="accent_magenta">magenta</string>
     <string name="accent_orange">orange</string>

@@ -139,7 +139,7 @@ A list of issue groups with counts: albums with no year, albums split by inconsi
 
 ### Settings
 
-Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent), **android auto** (setup help), **about** (licenses and the request log).
+Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent), **android auto** (setup help), **about** (licenses and the request log), **crash reports** (export to a file, clear; at the top level of settings, not under about).
 
 ### First run and restore
 
