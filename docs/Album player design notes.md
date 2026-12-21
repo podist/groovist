@@ -153,7 +153,7 @@ The library is built from the folders the user picked, read tag by tag in the Ru
 
 - **Source.** Only folders picked through the system folder picker, held as persisted read (and, with file writing on, write) permissions. The scanner walks them, reads tags with lofty, and probes each file’s format.
 - **Rescans.** A rescan compares size and modified time and reads only what changed. It runs on app open (at most every 5 minutes, as in podist) and from settings.
-- **Cache.** Parsed tags and artwork thumbnails live in the no-backup and cache directories. They can always be rebuilt by a rescan.
+- **Cache.** Parsed tags and artwork thumbnails live in the no-backup directory (not the cache directory, which Android may clear while the library still points at them). They can always be rebuilt by a rescan.
 - **Who does what.** Kotlin lists each picked folder through the storage access framework (one query per directory) and hands the whole listing to the Rust core, which forgets what is gone and returns the new and changed audio files. Kotlin opens each of those and passes its file descriptor; Rust reads it with lofty and stores the result. Directories are listed, and files opened, 8 at a time: on the emulator (API 31, the test library), opening a file through the provider cost about 7 ms one at a time and about 1.5 ms with 8 threads, close to direct file access; a call between Kotlin and Rust costs 10 to 20 µs, so the number of calls doesn't matter.
 - **Field names.** Tags are stored under Vorbis comment names (`ALBUMARTIST`, `MUSICBRAINZ_ALBUMID`, …) whatever the format, so grouping reads one set of names. lofty's format-independent tag keeps only the fields it knows; fields it doesn't (such as `ITUNES_CDDB_1`) are not stored yet, which the details view's “every field” will need.
 - **Folders don't nest.** A folder picked inside one already picked is not added, and settings says why (“not added: Music/Rock is inside Music, so groovist already reads it”). A folder picked around ones already picked replaces them, and settings says so. Either way each file is read once.
@@ -192,6 +192,10 @@ The RELEASETYPE tag (MusicBrainz style: album, ep, single, live, compilation) de
 ### Artwork
 
 In order: embedded front cover; `cover`, `folder` or `front` image in a folder holding the album’s tracks, or in their common parent when the album spans several folders; then, only with cover lookups on, the Cover Art Archive front image for a matched release. Thumbnails are cached at tile size.
+
+- **Which cover.** The embedded front cover (else the first embedded picture) of the album's first track that has one, in disc and track order. Otherwise `cover`, `folder` or `front` (in that order, `.jpg`, `.jpeg` or `.png`, case ignored) in the one directory holding the album's tracks, or in their common parent. An image named anything else, such as after the album, isn't used.
+- **Artist images.** An `artist.jpg` or `artist.png` goes to an artist when every album in and below its directory has that first album artist; the deepest such image wins. One at the top of a folder of several artists belongs to nobody.
+- **Thumbnails.** The Rust core decodes images (the `image` crate, JPEG and PNG) and writes each as a JPEG at most 512 px on its longer side, named by a hash of the original image, so an album's tracks with the same embedded cover make one thumbnail. They're made during the scan, on the scan's threads, and live in `art/` beside `library.db`; a regroup deletes those nothing uses. 512 px holds until the grid's design round fixes the tile size. Full-size art for the lock screen comes with playback (M2).
 
 ### Edits
 
@@ -317,6 +321,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Search is a button, not a pull-down gesture | The user’s choice |
 | Theme copied from podist, then groovist’s own | The app will differ enough that a shared library would only constrain both |
 | Shared audio crates in their own repository, as a git dependency | One engine for both apps; crates.io publishing can come later |
+| Images are decoded and thumbnailed in the Rust core | The user's choice: online cover lookups will be in the core too (as podist's HTTP is), so all artwork lives in one place |
 | A track with no album tag is a single | The user's choice: offline, nothing better identifies it; an online lookup can later |
 | Featured artists don't change an album's artist | The user's choice: they're shown per track |
 | A folder inside a picked folder is refused, with the reason | The user's choice: picking one is likely confusion over missing tracks, which the message answers |

@@ -58,6 +58,7 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM library.track WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM library.unreadable WHERE folder = ?1", [doc_id])?;
+        tx.execute("DELETE FROM library.image WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM folder WHERE doc_id = ?1", [doc_id])?;
         tx.commit()?;
         Ok(())
@@ -109,6 +110,8 @@ mod tests {
             bitrate: None,
             tags: vec![("TITLE".into(), "x".into())],
             content_hash: Vec::new(),
+            picture: None,
+            cover: None,
         };
         let e = Entry {
             rel_path: "1.flac".into(),
@@ -125,18 +128,25 @@ mod tests {
             },
         )
         .unwrap();
+        let cover = Entry {
+            rel_path: "cover.jpg".into(),
+            ..e.clone()
+        };
+        db.store_image("f", &cover, &[1; 16]).unwrap();
+        db.store_image("g", &cover, &[2; 16]).unwrap();
         db.remove_folder("f").unwrap();
         assert_eq!(db.folders().unwrap(), [folder("g", "content://g")]);
         let left: Vec<String> = db
             .conn
             .prepare(
-                "SELECT folder FROM library.track UNION ALL SELECT folder FROM library.unreadable",
+                "SELECT folder FROM library.track UNION ALL SELECT folder FROM library.unreadable
+                 UNION ALL SELECT folder FROM library.image",
             )
             .unwrap()
             .query_map([], |r| r.get(0))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(left, ["g"]);
+        assert_eq!(left, ["g", "g"]);
     }
 }
