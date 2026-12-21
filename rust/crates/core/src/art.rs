@@ -7,11 +7,11 @@
 //! directory beside `library.db` and, like it, are rebuilt by a scan.
 
 use std::collections::{HashMap, HashSet};
-#[cfg(test)]
 use std::io::Cursor;
 use std::path::PathBuf;
 
 use image::codecs::jpeg::JpegEncoder;
+use image::{ImageReader, Limits};
 use rusqlite::{Transaction, params};
 use sha2::{Digest, Sha256};
 
@@ -23,6 +23,22 @@ pub const THUMB_PX: u32 = 512;
 
 /// JPEG quality of a thumbnail.
 const QUALITY: u8 = 85;
+
+/// What decoding may take: past these an image is refused, not decoded (a few KB can
+/// declare a gigapixel image, and up to 8 scan threads decode at once).
+fn limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_ALLOC);
+    limits
+}
+
+/// The longest side an image may have, in pixels.
+const MAX_SIDE: u32 = 10_000;
+
+/// The most memory one decode may allocate (a 6000 px square RGBA cover fits).
+const MAX_ALLOC: u64 = 160 << 20;
 
 /// Hash length in bytes (truncated SHA-256: it tells images apart, it guards nothing).
 const HASH_LEN: usize = 16;
@@ -93,7 +109,9 @@ impl Art {
         if path.exists() {
             return Ok(hash);
         }
-        let decoded = image::load_from_memory(image)?;
+        let mut reader = ImageReader::new(Cursor::new(image)).with_guessed_format()?;
+        reader.limits(limits());
+        let decoded = reader.decode()?;
         let thumb = if decoded.width().max(decoded.height()) > THUMB_PX {
             decoded.thumbnail(THUMB_PX, THUMB_PX)
         } else {
@@ -416,6 +434,9 @@ mod tests {
             art.store(b"not an image"),
             Err(ArtError::Image(_))
         ));
+        // Too wide to decode: refused before any pixel is allocated.
+        let wide = picture(MAX_SIDE + 1, 1, 30, ImageFormat::Png);
+        assert!(matches!(art.store(&wide), Err(ArtError::Image(_))));
         assert_eq!(files(&art.dir), 2);
     }
 
@@ -540,6 +561,32 @@ mod tests {
         assert_eq!(artist_image(&db, "A"), Some(2));
         assert_eq!(artist_image(&db, "B"), None);
         assert_eq!(artist_image(&db, "C"), None);
+    }
+
+    #[test]
+    fn an_image_that_turns_unreadable_loses_its_row() {
+        let mut db = Db::open_in_memory().unwrap();
+        track(&mut db, "A/1.flac", "One", "A", "1", None);
+        image_at(&mut db, "A/cover.jpg", 4);
+        let e = Entry {
+            rel_path: "A/cover.jpg".into(),
+            size: 2,
+            mtime_ms: 2,
+        };
+        db.store_unreadable("f", &e).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(album_cover(&db, "One"), None);
+        assert_eq!(db.art_in_use().unwrap(), Vec::<Vec<u8>>::new());
+        // Remembered as unreadable: not read again until it changes.
+        let listing = [
+            Entry {
+                rel_path: "A/1.flac".into(),
+                size: 1,
+                mtime_ms: 1,
+            },
+            e,
+        ];
+        assert_eq!(db.plan_scan("f", &listing).unwrap(), Vec::<String>::new());
     }
 
     #[test]

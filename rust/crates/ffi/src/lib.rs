@@ -247,8 +247,13 @@ impl App {
         }
         let mut read = scan::read(borrow_file(fd)?);
         if let Ok(track) = &mut read {
-            // A cover that won't decode is no reason to lose the track: it just has none.
-            track.cover = track.picture.take().and_then(|p| self.art.store(&p).ok());
+            track.cover = match track.picture.take().map(|p| self.art.store(&p)) {
+                Some(Ok(hash)) => Some(hash),
+                // Not stored: the next scan tries again.
+                Some(Err(ArtError::Io(e))) => return Err(AppError::Read(e.to_string())),
+                // A cover that won't decode is no reason to lose the track: it has none.
+                Some(Err(ArtError::Image(_))) | None => None,
+            };
         }
         let mut db = self.db();
         match read {
@@ -420,6 +425,30 @@ mod tests {
         app.plan_scan("f", vec![]).unwrap();
         app.regroup().unwrap();
         assert_eq!(std::fs::read_dir(&art_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_thumbnail_that_cant_be_written_is_tried_again() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::PermissionsExt;
+        let config = dirs("art-io");
+        let art_dir = PathBuf::from(&config.library_dir).join("art");
+        let app = App::new(config).unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(&art_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(0o500);
+        let track = app.scan_file("f", entry("1.flac"), data("art.flac").as_raw_fd());
+        let image = app.scan_file("f", entry("cover.png"), data("cover.png").as_raw_fd());
+        set(0o700);
+        assert!(matches!(track, Err(AppError::Read(_))), "{track:?}");
+        assert!(matches!(image, Err(AppError::Read(_))), "{image:?}");
+        // Nothing stored: both are read again.
+        assert_eq!(
+            app.plan_scan("f", vec![entry("1.flac"), entry("cover.png")])
+                .unwrap(),
+            ["1.flac", "cover.png"]
+        );
     }
 
     #[test]

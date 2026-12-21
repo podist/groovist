@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Seek, SeekFrom};
 
 use lofty::config::ParseOptions;
 use lofty::file::FileType;
@@ -112,11 +112,42 @@ pub fn is_audio(rel_path: &str) -> bool {
 /// # Errors
 /// If the file isn't audio lofty recognises, or is damaged.
 pub fn read(mut file: File) -> Result<Track, ReadError> {
-    let options = ParseOptions::new();
-    let probe = Probe::new(BufReader::new(&mut file))
+    let (tagged, codec) = match parse(&mut file, true) {
+        Ok(parsed) => parsed,
+        // lofty fails the whole tag over a picture frame it can't parse: the track still
+        // reads without its pictures.
+        Err(e) if !e.is_transient() => {
+            file.seek(SeekFrom::Start(0))?;
+            parse(&mut file, false)?
+        }
+        Err(e) => return Err(e),
+    };
+    let p = tagged.properties();
+    let tags = tags(&tagged);
+    let picture = picture(&tagged);
+    let duration_ms = u64::try_from(p.duration().as_millis()).unwrap_or(u64::MAX);
+    let content_hash = crate::hash::content_hash(&mut file, &tags, duration_ms)?;
+    Ok(Track {
+        codec: codec.to_owned(),
+        duration_ms,
+        sample_rate: p.sample_rate(),
+        bit_depth: p.bit_depth(),
+        channels: p.channels(),
+        bitrate: p.audio_bitrate().map(|kbps| kbps.saturating_mul(1000)),
+        tags,
+        content_hash,
+        picture,
+        cover: None,
+    })
+}
+
+/// Probes and parses `file` with lofty, pictures included or not; returns the codec too.
+fn parse(file: &mut File, cover_art: bool) -> Result<(TaggedFile, &'static str), ReadError> {
+    let options = ParseOptions::new().read_cover_art(cover_art);
+    let probe = Probe::new(BufReader::new(file))
         .options(options)
         .guess_file_type()?;
-    let (tagged, codec) = if probe.file_type() == Some(FileType::Mp4) {
+    Ok(if probe.file_type() == Some(FileType::Mp4) {
         // An MP4 holds AAC or ALAC (or rarer codecs): only its own properties say which.
         let mut reader = probe.into_inner();
         let mp4 = Mp4File::read_from(&mut reader, options)?;
@@ -143,23 +174,6 @@ pub fn read(mut file: File) -> Result<Track, ReadError> {
             _ => "other",
         };
         (tagged, codec)
-    };
-    let p = tagged.properties();
-    let tags = tags(&tagged);
-    let picture = picture(&tagged);
-    let duration_ms = u64::try_from(p.duration().as_millis()).unwrap_or(u64::MAX);
-    let content_hash = crate::hash::content_hash(&mut file, &tags, duration_ms)?;
-    Ok(Track {
-        codec: codec.to_owned(),
-        duration_ms,
-        sample_rate: p.sample_rate(),
-        bit_depth: p.bit_depth(),
-        channels: p.channels(),
-        bitrate: p.audio_bitrate().map(|kbps| kbps.saturating_mul(1000)),
-        tags,
-        content_hash,
-        picture,
-        cover: None,
     })
 }
 
@@ -331,6 +345,10 @@ impl Db {
             [folder, &entry.rel_path],
         )?;
         tx.execute(
+            "DELETE FROM library.image WHERE folder = ?1 AND rel_path = ?2",
+            [folder, &entry.rel_path],
+        )?;
+        tx.execute(
             "INSERT INTO library.unreadable (folder, rel_path, size, mtime_ms) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (folder, rel_path) DO UPDATE SET
                size = excluded.size, mtime_ms = excluded.mtime_ms",
@@ -388,6 +406,38 @@ mod tests {
         assert_eq!(art.picture.as_deref(), Some(&png[..]));
         assert_eq!(art.cover, None);
         assert_eq!(sample().picture, None);
+    }
+
+    #[test]
+    fn a_bad_picture_frame_loses_the_picture_not_the_track() {
+        fn frame(id: [u8; 4], body: &[u8]) -> Vec<u8> {
+            let len = u32::try_from(body.len()).unwrap().to_be_bytes();
+            [&id[..], &len, &[0, 0], body].concat()
+        }
+        // ID3v2.3: a title, then a picture whose text encoding (9) doesn't exist.
+        let frames = [
+            frame(*b"TIT2", b"\0Song"),
+            frame(*b"APIC", b"\x09image/png\0\x03\0data"),
+        ]
+        .concat();
+        let size = u32::try_from(frames.len()).unwrap();
+        let synchsafe = [3, 2, 1, 0].map(|i| u8::try_from((size >> (7 * i)) & 0x7f).unwrap());
+        let mp3 = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/mp3.mp3"),
+        )
+        .unwrap();
+        let audio =
+            usize::try_from(crate::hash::audio_start(&mut std::io::Cursor::new(&mp3)).unwrap())
+                .unwrap();
+        let file = [&b"ID3\x03\0\0"[..], &synchsafe, &frames, &mp3[audio..]].concat();
+        let path = std::env::temp_dir().join(format!("groovist-badpic-{}.mp3", std::process::id()));
+        std::fs::write(&path, file).unwrap();
+        // lofty refuses the tag with pictures on…
+        assert!(parse(&mut File::open(&path).unwrap(), true).is_err());
+        // …so the track is read without them.
+        let t = read(File::open(&path).unwrap()).unwrap();
+        assert_eq!(t.tags, [("TITLE".to_owned(), "Song".to_owned())]);
+        assert_eq!(t.picture, None);
     }
 
     fn sample() -> Track {
