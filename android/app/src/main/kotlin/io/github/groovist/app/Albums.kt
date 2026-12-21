@@ -208,7 +208,8 @@ private fun ListHead(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(Space.touch)
+            // At least a target tall, and taller at the largest font sizes rather than clipped.
+            .heightIn(min = Space.touch)
             .padding(start = Grid.left, end = Grid.right),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,

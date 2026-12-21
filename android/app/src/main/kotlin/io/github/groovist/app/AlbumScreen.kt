@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -18,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -109,8 +111,12 @@ private fun Album(
                             } else {
                                 Modifier
                                     .padding(top = 4.dp)
+                                    // The press and its node first, so they span the full
+                                    // 48 dp; the text then centres inside.
                                     .semantics { role = Role.Button }
                                     .tiltPressable { openArtist(artistId) }
+                                    .heightIn(min = Space.touch)
+                                    .wrapContentHeight(Alignment.CenterVertically)
                             },
                     )
                     BasicText(facts(page), style = Type.meta, modifier = Modifier.padding(top = 8.dp))
@@ -198,6 +204,9 @@ private fun DiscHeader(disc: Int) {
 @Composable
 private fun TrackRowView(track: TrackRow) {
     val length = trackLength(track.durationMs)
+    // One width for every row, so titles line up: two digits and a gap at the text's size,
+    // which grows with the font size setting.
+    val numberWidth = with(LocalDensity.current) { (Type.item.fontSize * 1.9f).toDp() }.coerceAtLeast(36.dp)
     Row(
         Modifier
             .fillMaxWidth()
@@ -209,7 +218,7 @@ private fun TrackRowView(track: TrackRow) {
         BasicText(
             track.number?.toString().orEmpty(),
             style = Type.item.copy(color = Palette.secondary),
-            modifier = Modifier.width(36.dp),
+            modifier = Modifier.width(numberWidth),
         )
         Column(Modifier.weight(1f)) {
             BasicText(track.title, style = Type.item, maxLines = 2, overflow = TextOverflow.Ellipsis)
