@@ -336,22 +336,14 @@ impl Db {
     pub fn regroup(&mut self) -> Result<(), DbError> {
         self.search = None;
         let tx = self.conn.transaction()?;
+        forget_unpicked(&tx)?;
         let tracks = load(&tx)?;
         let albums = group(&tracks);
 
         // Albums and artists keep their ids across a regroup, so a page or a saved reference
         // still names the same one: an album keeps its first track's old album, an artist its
         // name's. New ones get ids above every old one.
-        let old_album: HashMap<i64, i64> = tx
-            .prepare("SELECT id, album_id FROM library.track WHERE album_id IS NOT NULL")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        let old_artist: HashMap<String, i64> = tx
-            .prepare("SELECT name, id FROM library.artist")?
-            .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?.to_lowercase(), r.get(1)?))
-            })?
-            .collect::<Result<_, _>>()?;
+        let (old_album, old_artist) = old_ids(&tx)?;
         let mut next_album: i64 = tx.query_row(
             "SELECT coalesce(max(id), 0) + 1 FROM library.album",
             [],
@@ -443,6 +435,38 @@ impl Db {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// The ids before a regroup: each track's album, and each artist's by lower-case name.
+type OldIds = (HashMap<i64, i64>, HashMap<String, i64>);
+
+fn old_ids(tx: &rusqlite::Transaction) -> Result<OldIds, DbError> {
+    let album = tx
+        .prepare("SELECT id, album_id FROM library.track WHERE album_id IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let artist = tx
+        .prepare("SELECT name, id FROM library.artist")?
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?.to_lowercase(), r.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok((album, artist))
+}
+
+/// Deletes the files of folders that aren't picked. Removing a folder deletes its rows, but
+/// the library commits without waiting on the disk (db.rs) while the folder list does, so a
+/// power cut can bring them back, and no scan would ever drop them again.
+fn forget_unpicked(tx: &rusqlite::Transaction) -> Result<(), DbError> {
+    for table in ["track", "unreadable", "image"] {
+        tx.execute(
+            &format!(
+                "DELETE FROM library.{table} WHERE folder NOT IN (SELECT doc_id FROM main.folder)"
+            ),
+            [],
+        )?;
+    }
+    Ok(())
 }
 
 /// Every track's id, directory and tags, in folder and path order.
@@ -857,6 +881,7 @@ mod tests {
             size: 1,
             mtime_ms: 1,
         };
+        db.picked("f");
         db.store_track("f", &e, &track).unwrap();
     }
 
@@ -1022,6 +1047,7 @@ mod tests {
                 size: 1,
                 mtime_ms: 1,
             };
+            db.picked("f");
             db.store_track("f", &e, &track).unwrap();
         }
         db.regroup().unwrap();

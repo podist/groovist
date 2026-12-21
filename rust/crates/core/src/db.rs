@@ -127,6 +127,11 @@ fn attach_library(conn: &Connection, path: &Path) -> Result<(), DbError> {
     // WAL: the scanner's writes don't block readers. Also the first read of the file, so a
     // damaged one fails here.
     conn.pragma_update(Some("library"), "journal_mode", "WAL")?;
+    // A commit doesn't wait for the disk, only a checkpoint does: the scan stores each track
+    // in its own transaction, and waiting on each made a 10,000-track first scan take minutes
+    // (PRF-1). Still safe from corruption; a power cut can lose the last tracks stored, which
+    // the next scan reads again.
+    conn.pragma_update(Some("library"), "synchronous", "NORMAL")?;
     migrate(conn, "library", LIBRARY)
 }
 
@@ -152,6 +157,19 @@ fn migrate(conn: &Connection, schema: &str, steps: &[&str]) -> Result<(), DbErro
         tx.commit()?;
     }
     Ok(())
+}
+
+/// For tests: `doc_id` is a picked folder, so a regroup keeps its files.
+#[cfg(test)]
+impl Db {
+    pub(crate) fn picked(&self, doc_id: &str) {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO folder (doc_id, tree_uri, added_at) VALUES (?1, '', 0)",
+                [doc_id],
+            )
+            .unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +290,12 @@ mod tests {
             .pragma_query_value(Some("library"), "journal_mode", |r| r.get(0))
             .unwrap();
         assert_eq!(lib_mode, "wal");
+        // 1 is NORMAL.
+        let sync: i64 = db
+            .conn
+            .pragma_query_value(Some("library"), "synchronous", |r| r.get(0))
+            .unwrap();
+        assert_eq!(sync, 1);
     }
 
     #[test]

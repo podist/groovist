@@ -64,7 +64,7 @@ Closes: LIB-1 to LIB-14, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
 **Exit criteria**
 
 - [ ] The full test library and the user’s own library group correctly in every folder layout, with every known edge case checked.
-- [ ] The scan and scroll targets are met, or the targets are revised with a reason.
+- [ ] The scan and scroll targets are met, or the targets are revised with a reason. Measured 2026-12-21 on the emulator (API 31, release build) with libraries from `scripts/perf-library.py` (one second of silent FLAC per track, ten tracks an album, half the covers embedded): the first scan of 10,000 tracks takes 36 s (1.9 s listing, 34.4 s reading, 0.15 s grouping), down from 103 s once each stored track stopped waiting on the disk (`synchronous = NORMAL` on the WAL library); a rescan with nothing changed takes 1.8 s. With 50,000 tracks, cold start to a usable grid (Android's "Fully drawn", reported once the grid has its albums) takes 0.57 to 0.82 s over five runs. Scan phases go to logcat under the tag `groovist`. The 50,000-track first scan takes 7.4 min, 7.9 ms a file against 3.4 ms at 10,000; storing alone stays linear (0.1 ms a track up to 50,000 on the host), so the slowdown is on the device's side of reading; no target covers it. Still open: the emulator can't judge scrolling (it renders without a GPU; it does show no slow UI-thread frames and no slow bitmap uploads while flinging the 50,000-track grid), and the scan times need confirming on a real phone: both are on the physical-device checklist.
 - [ ] The grid look is signed off on a real phone in daylight.
 
 ## M2 Playback engine
