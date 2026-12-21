@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -58,12 +61,15 @@ private sealed interface CrashResult {
 
 /**
  * Crash reports (PRV-9): saved to a file the user picks, through the system's file picker,
- * then deleted from the phone if they want. Nothing is sent anywhere.
+ * then deleted from the phone if they want. Nothing is sent anywhere. `clear` asks for a
+ * second tap, and one export or clear runs at a time.
  */
 @Composable
 private fun CrashSection(dir: String) {
     var count by remember { mutableStateOf<UInt?>(null) }
     var result by remember { mutableStateOf<CrashResult?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // The app's context, not the activity's: the write can outlast this screen.
     val context = LocalContext.current.applicationContext
@@ -75,25 +81,24 @@ private fun CrashSection(dir: String) {
             result = CrashResult.Failed(e.message.orEmpty())
         }
     }
+
+    /** Runs [work] unless an export or clear is already running. */
+    fun once(work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                work()
+            } finally {
+                busy = false
+            }
+        }
+    }
     LaunchedEffect(dir) { recount() }
     val save =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(CRASH_TYPE)) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                result =
-                    withContext(Dispatchers.IO) {
-                        try {
-                            val text = exportCrashReports(dir)
-                            val out = context.contentResolver.openOutputStream(uri) ?: throw IOException(uri.toString())
-                            out.use { it.write(text.encodeToByteArray()) }
-                            CrashResult.Exported
-                        } catch (e: AppException) {
-                            CrashResult.Failed(e.message.orEmpty())
-                        } catch (e: IOException) {
-                            CrashResult.Failed(e.message.orEmpty())
-                        }
-                    }
-            }
+            once { result = withContext(Dispatchers.IO) { export(context, dir, uri) } }
         }
     SectionTitle(stringResource(R.string.settings_crash))
     val failed = (result as? CrashResult.Failed)?.let { stringResource(R.string.crash_failed, it.message) }
@@ -109,9 +114,23 @@ private fun CrashSection(dir: String) {
     }
     val saved = pluralStringResource(R.plurals.crash_count, n.toInt(), n.toInt())
     val exported = if (result == CrashResult.Exported) stringResource(R.string.crash_exported) else null
-    SettingRow(stringResource(R.string.crash_export), failed ?: exported ?: saved) { save.launch(CRASH_NAME) }
-    SettingRow(stringResource(R.string.crash_clear), stringResource(R.string.crash_clear_value)) {
-        scope.launch {
+    SettingRow(stringResource(R.string.crash_export), failed ?: exported ?: saved) {
+        confirming = false
+        if (!busy) save.launch(CRASH_NAME)
+    }
+    val clearValue =
+        if (confirming) {
+            pluralStringResource(R.plurals.crash_clear_confirm, n.toInt(), n.toInt())
+        } else {
+            stringResource(R.string.crash_clear_value)
+        }
+    SettingRow(stringResource(R.string.crash_clear), clearValue) {
+        if (!confirming) {
+            confirming = true
+            return@SettingRow
+        }
+        confirming = false
+        once {
             result =
                 try {
                     withContext(Dispatchers.IO) { clearCrashReports(dir) }
@@ -122,6 +141,41 @@ private fun CrashSection(dir: String) {
             recount()
         }
     }
+}
+
+/**
+ * Writes every report to [uri], which the file picker has just created. On failure the
+ * file is deleted again, so no empty or partial file is left behind.
+ */
+private fun export(
+    context: Context,
+    dir: String,
+    uri: Uri,
+): CrashResult {
+    val resolver = context.contentResolver
+    val failure =
+        try {
+            val text = exportCrashReports(dir)
+            // "wt": some providers don't truncate on "w", leaving an older, longer file's tail.
+            val out = resolver.openOutputStream(uri, "wt") ?: throw IOException(uri.toString())
+            out.use { it.write(text.encodeToByteArray()) }
+            return CrashResult.Exported
+        } catch (e: AppException) {
+            e
+        } catch (e: IOException) {
+            e
+        } catch (e: SecurityException) {
+            // The provider withdrew the grant, or is gone.
+            e
+        } catch (e: IllegalArgumentException) {
+            e
+        }
+    try {
+        DocumentsContract.deleteDocument(resolver, uri)
+    } catch (_: Exception) {
+        // Best effort: the provider may not allow it.
+    }
+    return CrashResult.Failed(failure.message.orEmpty())
 }
 
 private const val CRASH_TYPE = "text/plain"
