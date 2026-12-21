@@ -376,7 +376,8 @@ private fun AlbumTileView(
     open: () -> Unit,
 ) {
     val caption = album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) } ?: album.artist
-    val label = listOf(album.title, caption).joinToString(", ")
+    val title = albumTitle(album.title)
+    val label = listOf(title, caption).joinToString(", ")
     Column(
         modifier
             .width(size)
@@ -390,10 +391,10 @@ private fun AlbumTileView(
             }.tiltPressable(onClick = open),
     ) {
         val bitmap = album.coverPath?.let { thumbnail(it) }
-        Art(album.title, bitmap, size)
-        Reflection(album.title, bitmap, size)
+        Art(title, bitmap, size)
+        Reflection(title, bitmap, size)
         BasicText(
-            album.title,
+            title,
             style = Type.body,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

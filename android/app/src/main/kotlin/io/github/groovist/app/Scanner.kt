@@ -95,6 +95,11 @@ class Scanner(
     /** The picked folders, oldest first; read again after every add, remove and scan. */
     val folders: StateFlow<List<MusicFolder>> = mutableFolders
 
+    private val mutableShowUnknown = MutableStateFlow(false)
+
+    /** Whether files with no album and no artist show, as one unknown album. */
+    val showUnknown: StateFlow<Boolean> = mutableShowUnknown
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(PARALLEL)
 
@@ -106,6 +111,7 @@ class Scanner(
     private fun reloadFolders() {
         try {
             mutableFolders.value = core.folders()
+            mutableShowUnknown.value = core.showUnknown()
         } catch (_: AppException) {
             // The scan or the action reports the failure.
         }
@@ -207,6 +213,22 @@ class Scanner(
                 reloadFolders()
             }
             release(folder)
+        }
+    }
+
+    /** Shows or hides the unknown album; after any running scan, then the lists reload. */
+    fun setShowUnknown(show: Boolean) {
+        mutableShowUnknown.value = show
+        scope.launch {
+            running.withLock {
+                try {
+                    core.setShowUnknown(show)
+                    val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
+                    mutableState.value = ScanState.Done(core.trackCount(), unreachable)
+                } catch (e: AppException) {
+                    mutableState.value = ScanState.Failed(e.message.orEmpty())
+                }
+            }
         }
     }
 

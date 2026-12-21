@@ -42,6 +42,10 @@
     <string name="jump_list">open the jump list</string>
     <string name="header_compilations">Various Artists</string>
     <string name="header_unknown_artist">unknown artist</string>
+    <string name="album_unknown">unknown album</string>
+    <string name="unknown_files">files with no tags</string>
+    <string name="unknown_hidden">hidden: files with no album or artist, like ones saved from messages</string>
+    <string name="unknown_shown">shown together as one album, unknown album</string>
     <string name="album_caption">%1$s · %2$d</string>
     <string name="albums_empty">no albums yet: add a folder in settings</string>
 

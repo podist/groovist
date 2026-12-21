@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -246,3 +247,7 @@ fun SearchButton(
     val rim = lens + Offset(r * 0.7071f, r * 0.7071f)
     drawLine(Palette.primary, rim, Offset(w * 0.95f, w * 0.95f), stroke.width, StrokeCap.Round)
 }
+
+/** An album's title for people: the unknown album (files with no album or artist) has none. */
+@Composable
+internal fun albumTitle(title: String): String = title.ifEmpty { stringResource(R.string.album_unknown) }

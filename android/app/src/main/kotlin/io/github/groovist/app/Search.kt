@@ -122,7 +122,7 @@ fun SearchScreen(
                         val caption =
                             album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) }
                                 ?: album.artist
-                        ResultRow(album.title, caption, album.coverPath) { leave { openAlbum(album.id) } }
+                        ResultRow(albumTitle(album.title), caption, album.coverPath) { leave { openAlbum(album.id) } }
                     }
                 }
             }
@@ -136,7 +136,12 @@ fun SearchScreen(
                 item(key = "h:tracks") { ResultHeader(stringResource(R.string.search_tracks)) }
                 for (track in found.tracks) {
                     item(key = "t:${track.id}") {
-                        val caption = stringResource(R.string.search_track_caption, track.artist, track.albumTitle)
+                        val caption =
+                            stringResource(
+                                R.string.search_track_caption,
+                                track.artist.ifEmpty { stringResource(R.string.header_unknown_artist) },
+                                albumTitle(track.albumTitle),
+                            )
                         ResultRow(track.title, caption, track.coverPath) { leave { openAlbum(track.albumId) } }
                     }
                 }
