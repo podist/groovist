@@ -38,6 +38,19 @@ impl TrackTags {
     fn first(&self, field: &str) -> Option<&str> {
         self.all(field).next()
     }
+
+    /// The release date: DATE, else YEAR.
+    fn date(&self) -> Option<String> {
+        date(self.first("DATE")).or_else(|| date(self.first("YEAR")))
+    }
+
+    /// Whether the tags mark a compilation: the flag, or a Various Artists album artist.
+    fn compilation(&self) -> bool {
+        self.first("COMPILATION").is_some_and(|v| v.trim() == "1")
+            || self
+                .all("ALBUMARTIST")
+                .any(|n| n.trim().eq_ignore_ascii_case(VARIOUS))
+    }
 }
 
 /// One album as grouping built it.
@@ -62,6 +75,8 @@ pub struct Album {
 pub struct Artist {
     pub name: String,
     pub sort_name: String,
+    /// Whether [`Self::sort_name`] came from a sort tag (it then wins over a derived one).
+    pub sort_tagged: bool,
 }
 
 /// The leading number of a "3", "03" or "3/12" tag.
@@ -118,13 +133,15 @@ struct Keyed<'a> {
 pub fn group(tracks: &[TrackTags]) -> Vec<Album> {
     let mut keyed: Vec<Keyed> = Vec::with_capacity(tracks.len());
     for t in tracks {
-        let album_artists: Vec<&str> = t.all("ALBUMARTIST").collect();
-        let artist = album_artists
-            .first()
-            .copied()
-            .or_else(|| t.first("ARTIST"))
-            .unwrap_or("")
-            .to_lowercase();
+        // A compilation's tracks have their own artists: they key on Various Artists.
+        let artist = if t.compilation() {
+            VARIOUS.to_owned()
+        } else {
+            t.first("ALBUMARTIST")
+                .or_else(|| t.first("ARTIST"))
+                .unwrap_or("")
+                .to_lowercase()
+        };
         let mb = t.first("MUSICBRAINZ_ALBUMID").map(str::to_lowercase);
         let key = match (mb, t.first("ALBUM")) {
             (Some(id), _) => ("mb".to_owned(), id, String::new()),
@@ -134,7 +151,7 @@ pub fn group(tracks: &[TrackTags]) -> Vec<Album> {
         let year = if key.0 == "mb" {
             None
         } else {
-            date(t.first("DATE")).map(|d| d[..4].to_owned())
+            t.date().map(|d| d[..4].to_owned())
         };
         keyed.push(Keyed {
             track: t,
@@ -200,29 +217,32 @@ fn album(tracks: &[&Keyed]) -> Album {
     // The first track by disc and number spells the title and album artists.
     let first = sorted[0].track;
     let any = |field: &str| tracks.iter().find_map(|k| k.track.first(field));
-    let names: Vec<&str> = {
+    // The album artists, else the first artist; each with its own sort tag.
+    let (names, sorts): (Vec<&str>, Vec<&str>) = {
         let tagged: Vec<&str> = first.all("ALBUMARTIST").collect();
         if tagged.is_empty() {
-            first.first("ARTIST").into_iter().collect()
+            (
+                first.first("ARTIST").into_iter().collect(),
+                first.first("ARTISTSORT").into_iter().collect(),
+            )
         } else {
-            tagged
+            (tagged, first.all("ALBUMARTISTSORT").collect())
         }
     };
-    let sorts: Vec<&str> = first.all("ALBUMARTISTSORT").collect();
-    let compilation = any("COMPILATION").is_some_and(|v| v.trim() == "1")
-        || names.iter().any(|n| n.trim().eq_ignore_ascii_case(VARIOUS));
+    let compilation = tracks.iter().any(|k| k.track.compilation());
     let artists = if compilation {
         Vec::new()
     } else {
         names
             .iter()
             .enumerate()
-            .map(|(i, n)| Artist {
-                name: n.trim().to_owned(),
-                sort_name: sort_name(
-                    n,
-                    sorts.get(i).copied().filter(|_| sorts.len() == names.len()),
-                ),
+            .map(|(i, n)| {
+                let tag = sorts.get(i).copied().filter(|_| sorts.len() == names.len());
+                Artist {
+                    name: n.trim().to_owned(),
+                    sort_name: sort_name(n, tag),
+                    sort_tagged: tag.is_some(),
+                }
             })
             .collect()
     };
@@ -243,7 +263,7 @@ fn album(tracks: &[&Keyed]) -> Album {
                 "album".to_owned()
             }
         });
-    let release_date = tracks.iter().find_map(|k| date(k.track.first("DATE")));
+    let release_date = tracks.iter().find_map(|k| k.track.date());
     Album {
         title,
         artist: names.join(", "),
@@ -270,48 +290,17 @@ impl Db {
     /// If SQLite fails.
     pub fn regroup(&mut self) -> Result<(), DbError> {
         let tx = self.conn.transaction()?;
-        let tracks = {
-            let mut by_id: HashMap<i64, TrackTags> = HashMap::new();
-            let mut ids = Vec::new();
-            let mut stmt = tx.prepare(
-                "SELECT t.id, t.folder, t.rel_path, g.field, g.value
-                 FROM library.track t LEFT JOIN library.tag g ON g.track_id = t.id
-                 ORDER BY t.folder, t.rel_path, g.field, g.ord",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let id: i64 = r.get(0)?;
-                let t = by_id.entry(id).or_insert_with(|| {
-                    ids.push(id);
-                    TrackTags {
-                        id,
-                        ..TrackTags::default()
-                    }
-                });
-                if t.dir.is_empty() {
-                    let folder: String = r.get(1)?;
-                    let path: String = r.get(2)?;
-                    let parent = path.rsplit_once('/').map_or("", |(d, _)| d);
-                    t.dir = format!("{folder}\u{0}{parent}");
-                }
-                if let (Some(field), Some(value)) = (
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ) {
-                    t.tags.push((field, value));
-                }
-            }
-            ids.into_iter()
-                .filter_map(|id| by_id.remove(&id))
-                .collect::<Vec<_>>()
-        };
+        let tracks = load(&tx)?;
         let albums = group(&tracks);
 
         tx.execute("DELETE FROM library.album_artist", [])?;
         tx.execute("DELETE FROM library.album", [])?;
         tx.execute("DELETE FROM library.artist", [])?;
         {
-            let mut artist_ids: HashMap<String, i64> = HashMap::new();
+            // Each artist's id, and whether its sort name came from a tag.
+            let mut artist_ids: HashMap<String, (i64, bool)> = HashMap::new();
+            let mut resort =
+                tx.prepare("UPDATE library.artist SET sort_name = ?1 WHERE id = ?2")?;
             let mut add_artist = tx.prepare(
                 "INSERT INTO library.artist (name, sort_name) VALUES (?1, ?2) RETURNING id",
             )?;
@@ -341,14 +330,19 @@ impl Db {
                     |r| r.get(0),
                 )?;
                 for (ord, artist) in a.artists.iter().enumerate() {
-                    // One artist per name, case ignored: the first spelling and sort name win.
+                    // One artist per name, case ignored: the first spelling wins, and the
+                    // first sort tag wins over a sort name made from the name (LIB-13).
                     let name_key = artist.name.to_lowercase();
-                    let artist_id = if let Some(&id) = artist_ids.get(&name_key) {
+                    let artist_id = if let Some(&(id, tagged)) = artist_ids.get(&name_key) {
+                        if artist.sort_tagged && !tagged {
+                            resort.execute(params![artist.sort_name, id])?;
+                            artist_ids.insert(name_key, (id, true));
+                        }
                         id
                     } else {
                         let id: i64 = add_artist
                             .query_row(params![artist.name, artist.sort_name], |r| r.get(0))?;
-                        artist_ids.insert(name_key, id);
+                        artist_ids.insert(name_key, (id, artist.sort_tagged));
                         id
                     };
                     link.execute(params![
@@ -370,6 +364,41 @@ impl Db {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// Every track's id, directory and tags, in folder and path order.
+fn load(tx: &rusqlite::Transaction) -> Result<Vec<TrackTags>, DbError> {
+    let mut by_id: HashMap<i64, TrackTags> = HashMap::new();
+    let mut ids = Vec::new();
+    let mut stmt = tx.prepare(
+        "SELECT t.id, t.folder, t.rel_path, g.field, g.value
+         FROM library.track t LEFT JOIN library.tag g ON g.track_id = t.id
+         ORDER BY t.folder, t.rel_path, g.field, g.ord",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let id: i64 = r.get(0)?;
+        let t = by_id.entry(id).or_insert_with(|| {
+            ids.push(id);
+            TrackTags {
+                id,
+                ..TrackTags::default()
+            }
+        });
+        if t.dir.is_empty() {
+            let folder: String = r.get(1)?;
+            let path: String = r.get(2)?;
+            let parent = path.rsplit_once('/').map_or("", |(d, _)| d);
+            t.dir = format!("{folder}\u{0}{parent}");
+        }
+        if let (Some(field), Some(value)) = (
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+        ) {
+            t.tags.push((field, value));
+        }
+    }
+    Ok(ids.into_iter().filter_map(|id| by_id.remove(&id)).collect())
 }
 
 #[cfg(test)]
@@ -555,6 +584,59 @@ mod tests {
     }
 
     #[test]
+    fn a_flagged_compilation_stays_one_album() {
+        let albums = group(&[
+            t(
+                1,
+                "a",
+                &[
+                    ("ALBUM", "Mix"),
+                    ("ARTIST", "A"),
+                    ("COMPILATION", "1"),
+                    ("TRACKNUMBER", "1"),
+                ],
+            ),
+            t(
+                2,
+                "a",
+                &[
+                    ("ALBUM", "Mix"),
+                    ("ARTIST", "B"),
+                    ("COMPILATION", "1"),
+                    ("TRACKNUMBER", "2"),
+                ],
+            ),
+        ]);
+        assert_eq!(albums.len(), 1);
+        assert!(albums[0].compilation);
+    }
+
+    #[test]
+    fn year_falls_back_to_the_year_tag() {
+        let albums = group(&[
+            t(1, "a", &[REC, BAND, ("YEAR", "1999"), ("TRACKNUMBER", "1")]),
+            t(2, "b", &[REC, BAND, ("YEAR", "2011"), ("TRACKNUMBER", "1")]),
+        ]);
+        assert_eq!(albums.len(), 2);
+        assert_eq!(albums[0].sort_date.as_deref(), Some("1999"));
+    }
+
+    #[test]
+    fn an_artist_fallback_uses_the_artist_sort_tag() {
+        let a = &group(&[t(
+            1,
+            "a",
+            &[
+                REC,
+                ("ARTIST", "Miles Davis"),
+                ("ARTISTSORT", "Davis, Miles"),
+            ],
+        )])[0];
+        assert_eq!(a.artists[0].sort_name, "davis, miles");
+        assert!(a.artists[0].sort_tagged);
+    }
+
+    #[test]
     fn a_track_with_no_album_is_its_own_single() {
         let albums = group(&[
             t(1, "a", &[("TITLE", "Song"), ("ARTIST", "Band")]),
@@ -603,11 +685,13 @@ mod tests {
             [
                 Artist {
                     name: "The Band".into(),
-                    sort_name: "band".into()
+                    sort_name: "band".into(),
+                    sort_tagged: false,
                 },
                 Artist {
                     name: "Two".into(),
-                    sort_name: "two".into()
+                    sort_name: "two".into(),
+                    sort_tagged: false,
                 },
             ]
         );
@@ -703,6 +787,27 @@ mod tests {
                 ["Band/Record/01.flac", "Band/Record/02.flac"]
             );
         }
+        // A sort tag wins over a derived sort name; the same artist is reused whatever
+        // the case, spelled as first seen ("Band/Later" comes before "Band/Record").
+        store(
+            &mut db,
+            "Band/Later/01.flac",
+            1,
+            &[
+                ("ALBUM", "Later"),
+                ("ALBUMARTIST", "BAND"),
+                ("ALBUMARTISTSORT", "Band, The"),
+            ],
+        );
+        db.regroup().unwrap();
+        assert_eq!(
+            rows(&db, "SELECT name || '|' || sort_name FROM library.artist"),
+            ["BAND|band, the"]
+        );
+        assert_eq!(
+            rows(&db, "SELECT count(*) || '' FROM library.album_artist"),
+            ["2"]
+        );
         // An untagged track still groups, as a single.
         store(&mut db, "loose.flac", 1, &[]);
         db.regroup().unwrap();
