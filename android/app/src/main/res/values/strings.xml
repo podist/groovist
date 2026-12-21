@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <resources>
     <string name="app_name">groovist</string>
+    <string name="startup_failed">groovist couldn’t open its library</string>
 
     <!-- The library pivot's pages: lowercase chrome. -->
     <string name="pivot_albums">albums</string>
