@@ -118,7 +118,7 @@ private fun LibrarySection(scanner: Scanner) {
     val unknownValue = stringResource(if (showUnknown) R.string.unknown_shown else R.string.unknown_hidden)
     SettingRow(stringResource(R.string.unknown_files), unknownValue) {
         removing = null
-        scanner.setShowUnknown(!showUnknown)
+        scanner.toggleShowUnknown()
     }
 }
 

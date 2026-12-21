@@ -375,7 +375,7 @@ private fun AlbumTileView(
     modifier: Modifier = Modifier,
     open: () -> Unit,
 ) {
-    val caption = album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) } ?: album.artist
+    val caption = albumCaption(album)
     val title = albumTitle(album.title)
     val label = listOf(title, caption).joinToString(", ")
     Column(

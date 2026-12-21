@@ -119,9 +119,7 @@ fun SearchScreen(
                 item(key = "h:albums") { ResultHeader(stringResource(R.string.search_albums)) }
                 for (album in found.albums) {
                     item(key = "a:${album.id}") {
-                        val caption =
-                            album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) }
-                                ?: album.artist
+                        val caption = albumCaption(album)
                         ResultRow(albumTitle(album.title), caption, album.coverPath) { leave { openAlbum(album.id) } }
                     }
                 }
