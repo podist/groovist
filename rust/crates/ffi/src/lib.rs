@@ -2,10 +2,14 @@
 //! The UniFFI surface Kotlin calls (the only bridge to Rust). Thin: each function hands
 //! straight to `groovist-core`.
 
+use std::fs::File;
+use std::os::fd::{BorrowedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use groovist_core::db::{Db, DbError};
+use groovist_core::folders::Folder;
+use groovist_core::scan;
 
 uniffi::setup_scaffolding!();
 
@@ -33,6 +37,38 @@ pub enum AppError {
     Db(#[from] DbError),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
+    #[error("reading a file: {0}")]
+    Read(String),
+}
+
+/// A music folder the user picked.
+#[derive(uniffi::Record)]
+pub struct MusicFolder {
+    /// The folder's key: the provider's authority, `/`, the tree's document ID
+    /// (`com.android.externalstorage.documents/primary:Music`).
+    pub doc_id: String,
+    /// The tree URI the folder picker returned.
+    pub tree_uri: String,
+}
+
+/// One file in a picked folder's listing, as the document provider reported it.
+#[derive(uniffi::Record)]
+pub struct ScanEntry {
+    /// The path below the picked folder, `/`-separated.
+    pub rel_path: String,
+    pub size: u64,
+    /// Last modified, in ms since 1970.
+    pub mtime_ms: i64,
+}
+
+impl From<ScanEntry> for scan::Entry {
+    fn from(e: ScanEntry) -> Self {
+        Self {
+            rel_path: e.rel_path,
+            size: e.size,
+            mtime_ms: e.mtime_ms,
+        }
+    }
 }
 
 /// Writes every later Rust panic to `dir` as a crash report (PRV-9). Call first thing, before
@@ -116,6 +152,109 @@ impl App {
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
         Ok(self.db().set_setting(key, value)?)
     }
+
+    /// Adds a picked folder, or updates its URI if it was picked before.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn add_folder(&self, folder: MusicFolder) -> Result<(), AppError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let folder = Folder {
+            doc_id: folder.doc_id,
+            tree_uri: folder.tree_uri,
+        };
+        Ok(self.db().add_folder(&folder, now)?)
+    }
+
+    /// The picked folders, oldest first.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn folders(&self) -> Result<Vec<MusicFolder>, AppError> {
+        Ok(self
+            .db()
+            .folders()?
+            .into_iter()
+            .map(|f| MusicFolder {
+                doc_id: f.doc_id,
+                tree_uri: f.tree_uri,
+            })
+            .collect())
+    }
+
+    /// Removes a folder and its tracks from the library.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn remove_folder(&self, doc_id: &str) -> Result<(), AppError> {
+        Ok(self.db().remove_folder(doc_id)?)
+    }
+
+    /// How many tracks the library holds.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_count(&self) -> Result<u64, AppError> {
+        Ok(self.db().track_count()?)
+    }
+
+    /// Takes the whole listing of the picked folder `folder` (its key): forgets
+    /// tracks no longer in it and returns the paths of the audio files to read, new or
+    /// changed (LIB-3). Pass each to [`App::scan_file`].
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn plan_scan(
+        &self,
+        folder: &str,
+        entries: Vec<ScanEntry>,
+    ) -> Result<Vec<String>, AppError> {
+        let entries: Vec<scan::Entry> = entries.into_iter().map(Into::into).collect();
+        Ok(self.db().plan_scan(folder, &entries)?)
+    }
+
+    /// Reads the file open as `fd` and stores it as `entry` of `folder`. Returns false if
+    /// it isn't readable audio (it's then skipped until it changes); fails, storing
+    /// nothing, if reading failed in a way that may pass (an I/O error). The caller keeps `fd`
+    /// open for the call and closes it after. Safe on several threads at once: the file is
+    /// read before the database is locked.
+    ///
+    /// # Errors
+    /// If `fd` isn't an open file, reading fails with an I/O error, or SQLite fails.
+    pub fn scan_file(&self, folder: &str, entry: ScanEntry, fd: RawFd) -> Result<bool, AppError> {
+        let entry = scan::Entry::from(entry);
+        let read = scan::read(borrow_file(fd)?);
+        let mut db = self.db();
+        match read {
+            Ok(track) => {
+                db.store_track(folder, &entry, &track)?;
+                Ok(true)
+            }
+            // Not stored: what was there stays, and the next scan tries again.
+            Err(e) if e.is_transient() => Err(AppError::Read(e.to_string())),
+            Err(_) => {
+                db.store_unreadable(folder, &entry)?;
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// A file of our own on the same open file as `fd`, which the caller keeps open and
+/// closes: closing ours leaves theirs open.
+fn borrow_file(fd: RawFd) -> std::io::Result<File> {
+    if fd < 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("not a file descriptor: {fd}"),
+        ));
+    }
+    // SAFETY: the caller keeps `fd` open for the whole call (see `App::scan_file`), and
+    // it isn't -1, so it may be borrowed for this statement; the duplicate is our own.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+    Ok(File::from(borrowed.try_clone_to_owned()?))
 }
 
 impl App {
@@ -130,6 +269,9 @@ impl App {
 mod tests {
     use super::*;
 
+    /// No paths.
+    const NONE: [&str; 0] = [];
+
     fn dirs(name: &str) -> AppConfig {
         let root = std::env::temp_dir().join(format!("groovist-ffi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -140,6 +282,97 @@ mod tests {
             userdata_dir: user.to_string_lossy().into_owned(),
             library_dir: lib.to_string_lossy().into_owned(),
         }
+    }
+
+    fn data(name: &str) -> File {
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data");
+        File::open(core.join(name)).unwrap()
+    }
+
+    fn entry(rel_path: &str) -> ScanEntry {
+        ScanEntry {
+            rel_path: rel_path.to_owned(),
+            size: 1,
+            mtime_ms: 1,
+        }
+    }
+
+    #[test]
+    fn scans_files_by_descriptor() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("scan")).unwrap();
+        let listing = vec![entry("a.flac"), entry("b.flac"), entry("notes.txt")];
+        assert_eq!(app.plan_scan("f", listing).unwrap(), ["a.flac", "b.flac"]);
+        let good = data("flac16.flac");
+        assert!(
+            app.scan_file("f", entry("a.flac"), good.as_raw_fd())
+                .unwrap()
+        );
+        let bad = data("broken.flac");
+        assert!(
+            !app.scan_file("f", entry("b.flac"), bad.as_raw_fd())
+                .unwrap()
+        );
+        // Both remembered: nothing to read until they change.
+        assert_eq!(
+            app.plan_scan("f", vec![entry("a.flac"), entry("b.flac")])
+                .unwrap(),
+            NONE
+        );
+        // The caller's descriptor is still open.
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut &good, &mut rest).unwrap();
+    }
+
+    #[test]
+    fn keeps_folders_and_counts_tracks() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("folders")).unwrap();
+        let music = || MusicFolder {
+            doc_id: "primary:Music".to_owned(),
+            tree_uri: "content://tree".to_owned(),
+        };
+        app.add_folder(music()).unwrap();
+        let folders = app.folders().unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].doc_id, "primary:Music");
+        assert_eq!(folders[0].tree_uri, "content://tree");
+        let file = data("mp3.mp3");
+        assert!(
+            app.scan_file("primary:Music", entry("a.mp3"), file.as_raw_fd())
+                .unwrap()
+        );
+        assert_eq!(app.track_count().unwrap(), 1);
+        app.remove_folder("primary:Music").unwrap();
+        assert!(app.folders().unwrap().is_empty());
+        assert_eq!(app.track_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn an_io_error_keeps_the_track_and_is_retried() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("ioerr")).unwrap();
+        let good = data("flac16.flac");
+        assert!(
+            app.scan_file("f", entry("a.flac"), good.as_raw_fd())
+                .unwrap()
+        );
+        // A directory reads with an I/O error, like a storage failure would.
+        let dir = File::open(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let Err(err) = app.scan_file("f", entry("a.flac"), dir.as_raw_fd()) else {
+            panic!("read a directory as audio");
+        };
+        assert!(err.to_string().starts_with("reading a file: "), "{err}");
+        assert_eq!(app.track_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_negative_descriptor_is_an_error() {
+        let app = App::new(dirs("badfd")).unwrap();
+        let Err(err) = app.scan_file("f", entry("a.flac"), -1) else {
+            panic!("read from fd -1");
+        };
+        assert!(err.to_string().starts_with("file: "), "{err}");
     }
 
     #[test]

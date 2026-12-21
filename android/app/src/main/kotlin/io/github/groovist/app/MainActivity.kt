@@ -36,7 +36,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as GroovistApplication
         val error = app.startupError
-        setContent { GroovistTheme { if (error != null) StartupError(error) else Home(app.crashDir) } }
+        val scanner = app.scanner
+        setContent {
+            GroovistTheme {
+                if (error != null || scanner == null) StartupError(error.orEmpty()) else Home(app.crashDir, scanner)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // On app open, at most every five minutes (LIB-3).
+        (application as GroovistApplication).scanner?.scanIfDue()
     }
 }
 
@@ -57,7 +68,10 @@ private fun StartupError(message: String) {
 
 /** The library, and settings one level over it; back returns. */
 @Composable
-private fun Home(crashDir: String) {
+private fun Home(
+    crashDir: String,
+    scanner: Scanner,
+) {
     var settings by rememberSaveable { mutableStateOf(false) }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
@@ -68,7 +82,7 @@ private fun Home(crashDir: String) {
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
-        if (settings) SettingsScreen(crashDir) else Library(pivot) { settings = true }
+        if (settings) SettingsScreen(crashDir, scanner) else Library(pivot) { settings = true }
     }
 }
 

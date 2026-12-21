@@ -20,6 +20,9 @@ ignore = [
     # basic-toml is unmaintained (not vulnerable). Reached only through uniffi_bindgen
     # (feature `bindgen`), a host build tool that is never shipped in the app.
     { id = "RUSTSEC-2026-0374", reason = "host-only bindgen tool dependency" },
+    # paste is unmaintained (archived, not vulnerable). Reached through lofty; a proc-macro,
+    # so it runs only at compile time and none of its code is in the app.
+    { id = "RUSTSEC-2024-0436", reason = "compile-time proc-macro via lofty" },
 ]
 
 [licenses]

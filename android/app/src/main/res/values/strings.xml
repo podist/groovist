@@ -11,6 +11,20 @@
 
     <!-- Settings. -->
     <string name="settings">settings</string>
+    <string name="settings_library">library</string>
+    <string name="folder_value">tap to remove it from the library</string>
+    <string name="folder_remove_confirm">tap again to remove it and its tracks</string>
+    <string name="folder_unreachable">groovist can’t open it: tap to pick it again</string>
+    <string name="folder_add">add a folder</string>
+    <string name="folder_add_value">groovist reads every folder inside it</string>
+    <string name="scan_rescan">rescan</string>
+    <string name="scan_idle">reads only what changed</string>
+    <string name="scan_listing">looking through your folders…</string>
+    <string name="scan_reading">reading %1$d of %2$d</string>
+    <plurals name="scan_done">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
     <string name="settings_crash">crash reports</string>
     <string name="crash_none">no crash reports</string>
     <string name="crash_none_value">groovist hasn’t crashed, or the reports were cleared</string>

@@ -154,6 +154,9 @@ The library is built from the folders the user picked, read tag by tag in the Ru
 - **Source.** Only folders picked through the system folder picker, held as persisted read (and, with file writing on, write) permissions. The scanner walks them, reads tags with lofty, and probes each file’s format.
 - **Rescans.** A rescan compares size and modified time and reads only what changed. It runs on app open (at most every 5 minutes, as in podist) and from settings.
 - **Cache.** Parsed tags and artwork thumbnails live in the no-backup and cache directories. They can always be rebuilt by a rescan.
+- **Who does what.** Kotlin lists each picked folder through the storage access framework (one query per directory) and hands the whole listing to the Rust core, which forgets what is gone and returns the new and changed audio files. Kotlin opens each of those and passes its file descriptor; Rust reads it with lofty and stores the result. Directories are listed, and files opened, 8 at a time: on the emulator (API 31, the test library), opening a file through the provider cost about 7 ms one at a time and about 1.5 ms with 8 threads, close to direct file access; a call between Kotlin and Rust costs 10 to 20 µs, so the number of calls doesn't matter.
+- **Field names.** Tags are stored under Vorbis comment names (`ALBUMARTIST`, `MUSICBRAINZ_ALBUMID`, …) whatever the format, so grouping reads one set of names. lofty's format-independent tag keeps only the fields it knows; fields it doesn't (such as `ITUNES_CDDB_1`) are not stored yet, which the details view's “every field” will need.
+- **Unreadable files.** A file with an audio extension that lofty can't read is remembered with its size and modified time and skipped until either changes.
 
 ### Identity
 
@@ -166,7 +169,7 @@ Two SQLite files on one connection, both in the Rust core:
 - **`userdata.db`** holds only what the user made: folders, track references, edits, playlists, the queue and settings. It is the one file backed up (BAK-1). It uses SQLite's rollback journal rather than WAL, so every committed write is in the file itself and a backup is consistent whenever it runs, including during background playback, with no log to checkpoint (BAK-3).
 - **`library.db`** holds what a scan rebuilds: tracks, their tags, albums and artists. It lives in the no-backup directory (BAK-2), uses WAL, and is recreated empty if it is missing, damaged or from a newer version.
 
-Everything in `userdata.db` points at tracks through one `track_ref` table (the folder's document ID, the relative path and the content hash), so rematching after a restore (BAK-4) updates one row per track. An album in a playlist or the queue is stored by its own identity (release ID, else title and album artist, as LIB-5 groups albums) plus one of its tracks as an anchor. The identity lets the entry follow the album when tracks are added, removed or edited into another album (PLS-2); the anchor finds it again after an album-wide edit changes its identity, and the app updates entries along with such edits.
+Everything in `userdata.db` points at tracks through one `track_ref` table (the folder's key, the relative path and the content hash). A folder's key is its document provider's authority plus the tree's document ID (`com.android.externalstorage.documents/primary:Music`): both survive a restore, and the authority keeps two providers' IDs apart, so rematching after a restore (BAK-4) updates one row per track. An album in a playlist or the queue is stored by its own identity (release ID, else title and album artist, as LIB-5 groups albums) plus one of its tracks as an anchor. The identity lets the entry follow the album when tracks are added, removed or edited into another album (PLS-2); the anchor finds it again after an album-wide edit changes its identity, and the app updates entries along with such edits.
 
 ### Grouping
 
@@ -312,6 +315,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Search is a button, not a pull-down gesture | The user’s choice |
 | Theme copied from podist, then groovist’s own | The app will differ enough that a shared library would only constrain both |
 | Shared audio crates in their own repository, as a git dependency | One engine for both apps; crates.io publishing can come later |
+| Kotlin lists and opens files; Rust decides what to read and reads it from a file descriptor | Measured: the provider's calls dominate and parallelise; Rust↔Kotlin calls are too cheap to matter. The user's choice after the check |
 | Tracks keyed by relative path plus a content hash | Folder permissions are not restored from a backup, so URIs can’t be keys |
 | Sort by original release date | A remaster otherwise lands in the wrong decade |
 | Queue of blocks; tapping an album replaces only the current block | The user’s rule: the rest of the queue is kept |

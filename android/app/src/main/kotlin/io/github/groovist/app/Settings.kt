@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,9 +36,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** Settings (design notes, "Settings"), in sections. Only crash reports so far. */
+/** Settings (design notes, "Settings"), in sections: library and crash reports so far. */
 @Composable
-fun SettingsScreen(crashDir: String) {
+fun SettingsScreen(
+    crashDir: String,
+    scanner: Scanner,
+) {
     Column(
         Modifier
             .fillMaxSize()
@@ -46,8 +50,71 @@ fun SettingsScreen(crashDir: String) {
     ) {
         BasicText(stringResource(R.string.settings), style = Type.title)
         Spacer(Modifier.height(Space.rowGap))
+        LibrarySection(scanner)
+        Spacer(Modifier.height(Space.sectionGap))
         CrashSection(crashDir)
     }
+}
+
+/**
+ * The music folders (LIB-1): each picked through the system's folder picker, removed with
+ * two taps; then a rescan (LIB-3) with what the scanner is doing.
+ */
+@Composable
+private fun LibrarySection(scanner: Scanner) {
+    val state by scanner.state.collectAsState()
+    val folders by scanner.folders.collectAsState()
+    var removing by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(scanner) { scanner.refreshFolders() }
+    val pick =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree != null) scanner.addFolder(tree)
+        }
+    val unreachable = (state as? ScanState.Done)?.unreachable.orEmpty()
+    SectionTitle(stringResource(R.string.settings_library))
+    for (folder in folders) {
+        val value =
+            when {
+                removing == folder.docId -> stringResource(R.string.folder_remove_confirm)
+                folder.docId in unreachable -> stringResource(R.string.folder_unreachable)
+                else -> stringResource(R.string.folder_value)
+            }
+        SettingRow(folderName(folder.docId), value) {
+            when {
+                removing == folder.docId -> {
+                    removing = null
+                    scanner.removeFolder(folder)
+                }
+                folder.docId in unreachable -> pick.launch(null)
+                else -> removing = folder.docId
+            }
+        }
+    }
+    SettingRow(stringResource(R.string.folder_add), stringResource(R.string.folder_add_value)) {
+        removing = null
+        pick.launch(null)
+    }
+    val scanValue =
+        when (val s = state) {
+            ScanState.Idle -> stringResource(R.string.scan_idle)
+            ScanState.Listing -> stringResource(R.string.scan_listing)
+            is ScanState.Reading -> stringResource(R.string.scan_reading, s.done, s.total)
+            is ScanState.Done -> pluralStringResource(R.plurals.scan_done, s.tracks.toInt(), s.tracks.toInt())
+            is ScanState.Failed -> stringResource(R.string.crash_failed, s.message)
+        }
+    SettingRow(stringResource(R.string.scan_rescan), scanValue) {
+        removing = null
+        scanner.scan()
+    }
+}
+
+/**
+ * A folder's name for people: its path on its volume ("Music/Rock"), from its key
+ * (`authority/documentId`, see [Scanner]).
+ */
+private fun folderName(key: String): String {
+    val id = key.substringAfter('/')
+    return id.substringAfter(':').ifEmpty { id }
 }
 
 /** What the crash rows last did, shown in place of their usual value. */
