@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT
+//! groovist's core: the library, metadata and app logic. Knows nothing of Android; the
+//! `groovist-ffi` crate exposes it to Kotlin.
+
+/// The app's version, from the workspace manifest.
+#[must_use]
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_is_the_manifest_version() {
+        assert_eq!(version(), "0.1.0");
+    }
+}
