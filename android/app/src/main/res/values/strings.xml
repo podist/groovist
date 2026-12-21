@@ -27,6 +27,19 @@
         <item quantity="one">%d track</item>
         <item quantity="other">%d tracks</item>
     </plurals>
+    <!-- albums: the list head's sorts, section headers, captions. -->
+    <string name="sort_year">year</string>
+    <string name="sort_title">A–Z</string>
+    <string name="sort_artist">artist</string>
+    <string name="sort_ascending">ascending</string>
+    <string name="sort_descending">descending</string>
+    <string name="header_undated">no year</string>
+    <string name="header_symbol">#</string>
+    <string name="header_compilations">Various Artists</string>
+    <string name="header_unknown_artist">unknown artist</string>
+    <string name="album_caption">%1$s · %2$d</string>
+    <string name="albums_empty">no albums yet: add a folder in settings</string>
+
     <string name="settings_crash">crash reports</string>
     <string name="crash_none">no crash reports</string>
     <string name="crash_none_value">groovist hasn’t crashed, or the reports were cleared</string>

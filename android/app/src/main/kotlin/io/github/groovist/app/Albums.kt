@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: MIT
+package io.github.groovist.app
+
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.groovist.app.core.AlbumHeader
+import io.github.groovist.app.core.AlbumSection
+import io.github.groovist.app.core.AlbumSort
+import io.github.groovist.app.core.AlbumTile
+import io.github.groovist.app.core.App
+import io.github.groovist.app.core.AppException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The grid's look (design notes "New tokens"); starting values for the design round. */
+private object Grid {
+    val left = 20.dp
+    val right = 12.dp
+    val gutter = 12.dp
+
+    /** The right column starts this fraction of a tile lower. */
+    const val OFFSET = 0.4f
+
+    /** From a caption to the next tile. */
+    val spacing = 24.dp
+    val reflectionGap = 2.dp
+    const val REFLECTION_ALPHA = 0.2f
+
+    /** The reflection fades out within this fraction of the tile's height. */
+    const val REFLECTION_DEPTH = 0.15f
+    val edgeLight = Color.White.copy(alpha = 0.06f)
+
+    /** The placeholder's outline and title. */
+    val outline = Color(0xFFBDBDBD)
+    val placeholderPad = 10.dp
+}
+
+/** The remembered sort, as settings keys and values. */
+private const val SORT_KEY = "album_sort"
+private const val ORDER_KEY = "album_order"
+
+/** `albums`: every album as a staggered grid, sorted from the list head (BRW-2 to BRW-4). */
+@Composable
+fun AlbumsPage(
+    core: App,
+    scanner: Scanner,
+) {
+    var sort by remember { mutableStateOf<AlbumSort?>(null) }
+    var ascending by remember { mutableStateOf(false) }
+    LaunchedEffect(core) {
+        withContext(Dispatchers.IO) {
+            val saved = runCatching { core.setting(SORT_KEY) }.getOrNull()
+            val s = AlbumSort.entries.firstOrNull { it.name == saved } ?: AlbumSort.YEAR
+            val order = runCatching { core.setting(ORDER_KEY) }.getOrNull()
+            ascending = order?.let { it == "asc" } ?: defaultAscending(s)
+            sort = s
+        }
+    }
+    val current = sort ?: return
+    val scan by scanner.state.collectAsState()
+    // Reloaded when a scan finishes, as well as when the sort changes.
+    val done = scan as? ScanState.Done
+    val sections by produceState<List<AlbumSection>?>(null, current, ascending, done) {
+        value =
+            withContext(Dispatchers.IO) {
+                try {
+                    core.albums(current, ascending)
+                } catch (_: AppException) {
+                    emptyList()
+                }
+            }
+    }
+
+    val scope = rememberCoroutineScope()
+
+    fun choose(s: AlbumSort) {
+        val asc = if (s == current) !ascending else defaultAscending(s)
+        sort = s
+        ascending = asc
+        // Off the main thread: a scan may hold the database for a while.
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                core.setSetting(SORT_KEY, s.name)
+                core.setSetting(ORDER_KEY, if (asc) "asc" else "desc")
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        ListHead(current, ascending, ::choose)
+        val list = sections ?: return@Column
+        if (list.isEmpty()) {
+            BasicText(
+                stringResource(R.string.albums_empty),
+                style = Type.body.copy(color = Palette.secondary),
+                modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
+            )
+        } else {
+            AlbumGrid(list)
+        }
+    }
+}
+
+/** Year starts newest first; A–Z and artist start A to Z. */
+private fun defaultAscending(sort: AlbumSort) = sort != AlbumSort.YEAR
+
+/** `year · A–Z · artist`: the current sort white with its arrow, the others grey. */
+@Composable
+private fun ListHead(
+    sort: AlbumSort,
+    ascending: Boolean,
+    choose: (AlbumSort) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(start = Grid.left, end = Grid.right),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val labels =
+            listOf(
+                AlbumSort.YEAR to stringResource(R.string.sort_year),
+                AlbumSort.TITLE to stringResource(R.string.sort_title),
+                AlbumSort.ARTIST to stringResource(R.string.sort_artist),
+            )
+        val direction = stringResource(if (ascending) R.string.sort_ascending else R.string.sort_descending)
+        for ((s, label) in labels) {
+            val on = s == sort
+            BasicText(
+                if (on) "$label ${if (ascending) "↑" else "↓"}" else label,
+                style = Type.item.copy(color = if (on) Palette.primary else Palette.secondary),
+                modifier =
+                    Modifier
+                        .heightIn(min = Space.touch)
+                        .padding(vertical = 11.dp)
+                        .semantics {
+                            role = Role.Tab
+                            selected = on
+                            contentDescription = label
+                            if (on) stateDescription = direction
+                        }.tiltPressable { choose(s) },
+            )
+        }
+    }
+}
+
+/**
+ * Sections of two staggered columns, each under a header spanning both. A staggered grid puts
+ * each item in the shorter column, so a spacer after a section's first album starts the right
+ * column lower, the albums then alternate, and the next header lands below the taller column.
+ */
+@Composable
+private fun AlbumGrid(sections: List<AlbumSection>) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tile = (maxWidth - Grid.left - Grid.right - Grid.gutter) / 2
+        // The item spacing comes on top of the spacer.
+        val stagger = (tile * Grid.OFFSET - Grid.spacing).coerceAtLeast(0.dp)
+        val headers =
+            HeaderWords(
+                undated = stringResource(R.string.header_undated),
+                symbol = stringResource(R.string.header_symbol),
+                compilations = stringResource(R.string.header_compilations),
+                unknownArtist = stringResource(R.string.header_unknown_artist),
+            )
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = Grid.left, end = Grid.right, bottom = Grid.spacing),
+            horizontalArrangement = Arrangement.spacedBy(Grid.gutter),
+            verticalItemSpacing = Grid.spacing,
+        ) {
+            sections.forEachIndexed { i, section ->
+                item(key = "h:$i", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
+                    SectionHeader(headers.text(section.header))
+                }
+                section.albums.forEachIndexed { n, album ->
+                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) }
+                    if (n == 0) item(key = "s:$i", contentType = "stagger") { Spacer(Modifier.height(stagger)) }
+                }
+            }
+        }
+    }
+}
+
+private class HeaderWords(
+    val undated: String,
+    val symbol: String,
+    val compilations: String,
+    val unknownArtist: String,
+) {
+    fun text(header: AlbumHeader): String =
+        when (header) {
+            is AlbumHeader.Year -> header.year.toString()
+            AlbumHeader.Undated -> undated
+            is AlbumHeader.Letter -> header.letter
+            AlbumHeader.Symbol -> symbol
+            is AlbumHeader.Artist -> header.name
+            AlbumHeader.Compilations -> compilations
+            AlbumHeader.UnknownArtist -> unknownArtist
+        }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    BasicText(
+        text,
+        style = Type.title,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            Modifier
+                .padding(top = 8.dp)
+                .semantics { heading() },
+    )
+}
+
+/** Square art (or the placeholder) on its reflection, then the two-line caption. */
+@Composable
+private fun AlbumTileView(
+    album: AlbumTile,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val caption = album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) } ?: album.artist
+    val label = listOf(album.title, caption).joinToString(", ")
+    Column(
+        modifier
+            .width(size)
+            .clearAndSetSemantics { contentDescription = label },
+    ) {
+        val bitmap = album.coverPath?.let { thumbnail(it) }
+        Art(album.title, bitmap, size)
+        Reflection(album.title, bitmap, size)
+        BasicText(
+            album.title,
+            style = Type.body,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        BasicText(caption, style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The cover with its edge light, or the outlined title when there's none. */
+@Composable
+private fun Art(
+    title: String,
+    bitmap: ImageBitmap?,
+    size: Dp,
+) {
+    if (bitmap == null) {
+        Box(
+            Modifier
+                .size(size)
+                .border(1.dp, Grid.outline)
+                .padding(Grid.placeholderPad),
+        ) {
+            BasicText(
+                title,
+                style = Type.body.copy(color = Grid.outline, fontSize = 15.sp),
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
+    Image(
+        bitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier =
+            Modifier.size(size).drawWithContent {
+                drawContent()
+                val edge = 1.dp.toPx()
+                drawRect(Grid.edgeLight, size = this.size.copy(height = edge))
+                drawRect(Grid.edgeLight, size = this.size.copy(width = edge))
+            },
+    )
+}
+
+/** The tile mirrored below it, faint and fading out. */
+@Composable
+private fun Reflection(
+    title: String,
+    bitmap: ImageBitmap?,
+    size: Dp,
+) {
+    val depth = size * Grid.REFLECTION_DEPTH
+    Box(
+        Modifier
+            .padding(top = Grid.reflectionGap)
+            .size(size, depth)
+            .clipToBounds()
+            .graphicsLayer {
+                alpha = Grid.REFLECTION_ALPHA
+                compositingStrategy = CompositingStrategy.Offscreen
+            }.drawWithContent {
+                drawContent()
+                drawRect(
+                    Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = 0f, endY = this.size.height),
+                    blendMode = BlendMode.DstIn,
+                    topLeft = Offset.Zero,
+                )
+            },
+    ) {
+        // The whole tile flipped, so its bottom edge meets the gap; the box shows its top.
+        Box(
+            Modifier
+                .wrapContentSize(Alignment.TopStart, unbounded = true)
+                .size(size)
+                .graphicsLayer { scaleY = -1f },
+        ) { Art(title, bitmap, size) }
+    }
+}
+
+/** Decoded thumbnails, kept while there's room (an eighth of the heap). */
+private val thumbnails =
+    object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(
+            key: String,
+            value: ImageBitmap,
+        ): Int = value.width * value.height * 4
+    }
+
+/** A thumbnail file as an image, decoded off the main thread; null until then, or if it can't be. */
+@Composable
+private fun thumbnail(path: String): ImageBitmap? {
+    val cached = thumbnails.get(path)
+    if (cached != null) return cached
+    val loaded by produceState<ImageBitmap?>(null, path) {
+        value =
+            withContext(Dispatchers.IO) {
+                BitmapFactory.decodeFile(path)?.asImageBitmap()?.also { thumbnails.put(path, it) }
+            }
+    }
+    return loaded
+}

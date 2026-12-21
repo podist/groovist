@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.groovist.app.core.App
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
@@ -39,7 +40,12 @@ class MainActivity : ComponentActivity() {
         val scanner = app.scanner
         setContent {
             GroovistTheme {
-                if (error != null || scanner == null) StartupError(error.orEmpty()) else Home(app.crashDir, scanner)
+                val core = app.core
+                if (error != null || scanner == null || core == null) {
+                    StartupError(error.orEmpty())
+                } else {
+                    Home(app.crashDir, core, scanner)
+                }
             }
         }
     }
@@ -70,6 +76,7 @@ private fun StartupError(message: String) {
 @Composable
 private fun Home(
     crashDir: String,
+    core: App,
     scanner: Scanner,
 ) {
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -82,18 +89,20 @@ private fun Home(
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
-        if (settings) SettingsScreen(crashDir, scanner) else Library(pivot) { settings = true }
+        if (settings) SettingsScreen(crashDir, scanner) else Library(pivot, core, scanner) { settings = true }
     }
 }
 
 /**
- * `albums · artists · playlists`. The pages are empty until the library lands (M1). The
+ * `albums · artists · playlists`. `artists` and `playlists` are empty until they land. The
  * `settings` action at the foot is provisional: where it sits is settled with `search` in
  * M1's design rounds.
  */
 @Composable
 private fun Library(
     state: PagerState,
+    core: App,
+    scanner: Scanner,
     openSettings: () -> Unit,
 ) {
     val labels =
@@ -103,8 +112,8 @@ private fun Library(
             stringResource(R.string.pivot_playlists),
         )
     Column(Modifier.fillMaxSize()) {
-        PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) {
-            Box(Modifier.fillMaxSize())
+        PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) { page ->
+            if (page.mod(PAGES) == 0) AlbumsPage(core, scanner) else Box(Modifier.fillMaxSize())
         }
         Action(stringResource(R.string.settings), Modifier.padding(horizontal = Space.margin), onClick = openSettings)
     }

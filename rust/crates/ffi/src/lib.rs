@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use groovist_core::art::{self, Art, ArtError};
 use groovist_core::db::{Db, DbError};
 use groovist_core::folders::Folder;
+use groovist_core::library;
 use groovist_core::scan;
 
 uniffi::setup_scaffolding!();
@@ -70,6 +71,55 @@ pub struct WantedImage {
     pub folder: String,
     /// The path below it.
     pub rel_path: String,
+}
+
+/// How the album grid is sorted (BRW-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AlbumSort {
+    Year,
+    Title,
+    Artist,
+}
+
+impl From<AlbumSort> for library::AlbumSort {
+    fn from(s: AlbumSort) -> Self {
+        match s {
+            AlbumSort::Year => Self::Year,
+            AlbumSort::Title => Self::Title,
+            AlbumSort::Artist => Self::Artist,
+        }
+    }
+}
+
+/// A section header in the album grid (BRW-4); Kotlin words `Undated`, `Symbol` and
+/// `Compilations`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum AlbumHeader {
+    Year { year: u32 },
+    Undated,
+    Letter { letter: String },
+    Symbol,
+    Artist { name: String },
+    Compilations,
+    UnknownArtist,
+}
+
+/// An album as a grid tile shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AlbumTile {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub year: Option<u32>,
+    /// The cover's thumbnail file; null for the placeholder.
+    pub cover_path: Option<String>,
+}
+
+/// One header and its albums.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AlbumSection {
+    pub header: AlbumHeader,
+    pub albums: Vec<AlbumTile>,
 }
 
 impl From<ScanEntry> for scan::Entry {
@@ -229,6 +279,42 @@ impl App {
             .wanted_art()?
             .into_iter()
             .map(|(folder, rel_path)| WantedImage { folder, rel_path })
+            .collect())
+    }
+
+    /// Every album in the grid's order, in sections. `ascending` is the arrow: ↑ oldest
+    /// first, A to Z; ↓ newest first, Z to A.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn albums(&self, sort: AlbumSort, ascending: bool) -> Result<Vec<AlbumSection>, AppError> {
+        let sections = self.db().albums(sort.into(), ascending)?;
+        Ok(sections
+            .into_iter()
+            .map(|s| AlbumSection {
+                header: match s.header {
+                    library::Header::Year(year) => AlbumHeader::Year { year },
+                    library::Header::Undated => AlbumHeader::Undated,
+                    library::Header::Letter(letter) => AlbumHeader::Letter { letter },
+                    library::Header::Symbol => AlbumHeader::Symbol,
+                    library::Header::Artist(name) => AlbumHeader::Artist { name },
+                    library::Header::Compilations => AlbumHeader::Compilations,
+                    library::Header::UnknownArtist => AlbumHeader::UnknownArtist,
+                },
+                albums: s
+                    .albums
+                    .into_iter()
+                    .map(|a| AlbumTile {
+                        id: a.id,
+                        title: a.title,
+                        artist: a.artist,
+                        year: a.year,
+                        cover_path: a
+                            .cover
+                            .map(|h| self.art.path(&h).to_string_lossy().into_owned()),
+                    })
+                    .collect(),
+            })
             .collect())
     }
 
@@ -498,6 +584,40 @@ mod tests {
         app.regroup().unwrap();
         assert_eq!(app.wanted_art().unwrap(), []);
         assert_eq!(app.plan_scan("f", listing()).unwrap(), NONE);
+    }
+
+    #[test]
+    fn lists_albums_in_sections_with_cover_files() {
+        use std::os::fd::AsRawFd;
+        let config = dirs("albums");
+        let art_dir = PathBuf::from(&config.library_dir).join("art");
+        let app = App::new(config).unwrap();
+        assert_eq!(app.albums(AlbumSort::Year, false).unwrap(), []);
+        app.plan_scan("f", vec![entry("A/1.flac")]).unwrap();
+        assert!(
+            app.scan_file("f", entry("A/1.flac"), data("art.flac").as_raw_fd())
+                .unwrap()
+        );
+        app.regroup().unwrap();
+        for (sort, header) in [
+            (AlbumSort::Year, AlbumHeader::Year { year: 1999 }),
+            (AlbumSort::Title, AlbumHeader::Letter { letter: "R".into() }),
+            (
+                AlbumSort::Artist,
+                AlbumHeader::Artist {
+                    name: "Band".into(),
+                },
+            ),
+        ] {
+            let sections = app.albums(sort, true).unwrap();
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].header, header);
+            let tile = &sections[0].albums[0];
+            assert_eq!((tile.title.as_str(), tile.year), ("Record", Some(1999)));
+            let cover = PathBuf::from(tile.cover_path.as_ref().unwrap());
+            assert_eq!(cover.parent(), Some(art_dir.as_path()));
+            assert!(cover.exists());
+        }
     }
 
     #[test]

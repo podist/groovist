@@ -57,12 +57,12 @@ The app reuses podist’s components as they are: pivot screen and header, tilt 
 | Component | What it is | Notes |
 | --- | --- | --- |
 | Album tile | Square artwork on its reflection, then a two-line caption | Tap opens the album. A long press selects it. |
-| Staggered grid | Two columns of album tiles, the right column offset by 0.4 of a tile | Scrolls as one list. Year headers span both columns when the list is chronological. |
+| Staggered grid | Two columns of album tiles, the right column offset by 0.4 of a tile | Scrolls as one list. Section headers (a year, a letter or an artist) span both columns. |
 | Artist row | 56 dp image on its reflection, the name at 24 sp, “N albums” at 12 sp grey | Name sorts by the artist sort tag (“Beatles, The”) but shows as tagged |
 | Album row | 56 dp art, title at 24 sp, then “year · N tracks · length” in grey | Artist pages, playlists and the queue |
 | Track row | Number, title at 19 sp, length right-aligned in grey | The track artist shows in grey under the title only when it differs from the album artist |
 | Disc header | “disc 2” at 12 sp grey, lowercase | Only on multi-disc albums |
-| List head | One 19 sp line at the top of a list: the sort toggle on the left, `shuffle albums · shuffle songs` on the right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
+| List head | One 19 sp line at the top of a list: the sort on the left (in `albums`, `year · A–Z · artist`, the current one white with ↓ for descending or ↑ for ascending, the others grey; on artist pages, the order toggle), `shuffle albums · shuffle songs` on the right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
 | Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. |
 | Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
 | Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
@@ -78,7 +78,11 @@ The library is home and everything else is one level deep, with predictive back.
 
 ### Library pivot: `albums · artists · playlists`
 
-- **albums.** The staggered grid of every album, oldest first by default, with year headers that open a decade jump list. The list head flips the order (`oldest first` ↔ `newest first`) and holds both shuffles. The chosen order is remembered.
+- **albums.** The staggered grid of every album, in one of three sorts picked from the list head, remembered:
+  - **year** (default ↓): newest first by sort date (LIB-9), headed by each year that has albums; ↑ is oldest first. Undated albums come last either way, under `no year`. A year header opens a decade jump list.
+  - **A–Z** (default ↑, A to Z; ↓ is Z to A): by title, case and accents ignored, headed by the title's first letter, with `#` (first in A to Z, last in Z to A) for every title starting with a digit or symbol. A letter header opens a letter jump list.
+  - **artist** (default ↑, A to Z): grouped by album artist sort name (LIB-13), each group headed by the artist's name as tagged, compilations under `Various Artists`, and albums with no artist tag at all last under `unknown artist`; within a group, albums oldest first (a discography). The arrow flips the artists' order only. An artist header opens a letter jump list.
+  Tapping the current sort flips its arrow; tapping another picks it in its default direction. The list head also holds both shuffles.
 - **artists.** Album artists in alphabetical order by sort name, with letter headers that open a letter jump list. Artists who only appear on tracks are left out here; they are reachable from a track’s artist line.
 - **playlists.** Each playlist as a row: a 2×2 mosaic of its first four covers, its name, and “N items · length”. `new playlist` sits 40 dp below the list.
 
