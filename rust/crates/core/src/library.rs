@@ -1050,6 +1050,66 @@ mod tests {
     }
 
     #[test]
+    fn files_with_no_tags_are_named_by_their_path() {
+        let mut db = Db::open_in_memory().unwrap();
+        let dir = "Heaven's Gate - Heaven's Gate 3-16/Heaven's Gate - Heaven's Gate 3-16";
+        album(
+            &mut db,
+            &format!("{dir} - 02 The Tomato Town Massacre.wav"),
+            &[],
+        );
+        album(&mut db, &format!("{dir} - 01 Sonic Drift '02.wav"), &[]);
+        album(&mut db, "Messages/20250607_190706.mp3", &[]);
+        // Its own tags win: nothing is taken from the path.
+        album(
+            &mut db,
+            "Other - Thing - 01 Named.flac",
+            &[("TITLE", "Tagged"), ("ARTIST", "Someone")],
+        );
+        db.regroup().unwrap();
+        let sections = db.albums(AlbumSort::Title, true).unwrap();
+        let tiles: Vec<(&str, &str, u32)> = sections
+            .iter()
+            .flat_map(|s| &s.albums)
+            .map(|a| (a.title.as_str(), a.artist.as_str(), a.track_count))
+            .collect();
+        assert_eq!(
+            tiles,
+            [
+                ("Heaven's Gate 3-16", "Heaven's Gate", 2),
+                ("Tagged", "Someone", 1)
+            ]
+        );
+        let id = sections
+            .iter()
+            .flat_map(|s| &s.albums)
+            .find(|a| a.title == "Heaven's Gate 3-16")
+            .unwrap()
+            .id;
+        let page = db.album_page(id).unwrap().unwrap();
+        let numbered: Vec<(Option<u32>, &str)> = page
+            .tracks
+            .iter()
+            .map(|t| (t.number, t.title.as_str()))
+            .collect();
+        assert_eq!(
+            numbered,
+            [
+                (Some(1), "Sonic Drift '02"),
+                (Some(2), "The Tomato Town Massacre")
+            ]
+        );
+        let inferred: i64 = db
+            .conn
+            .query_row("SELECT count(*) FROM library.tag WHERE inferred", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        // Title, artist, album and number for each of the two.
+        assert_eq!(inferred, 8);
+    }
+
+    #[test]
     fn search_keeps_the_best_few() {
         let entries: Vec<Indexed<usize>> = (0..SEARCH_LIMIT + 5)
             .map(|i| {
