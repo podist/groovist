@@ -245,6 +245,17 @@ impl Db {
         Ok(())
     }
 
+    /// How many tracks the library holds.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_count(&self) -> Result<u64, DbError> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM library.track", [], |r| r.get(0))?;
+        Ok(u64::try_from(n).unwrap_or(0))
+    }
+
     /// Records that `entry` isn't readable audio, so it isn't tried again until it changes.
     ///
     /// # Errors
@@ -443,6 +454,7 @@ mod tests {
         // Gone from the listing: forgotten, with its tags.
         db.plan_scan("f", &[entry("a/2.mp3", 20, 2)]).unwrap();
         assert_eq!(rows(&db, "SELECT rel_path FROM library.track"), ["a/2.mp3"]);
+        assert_eq!(db.track_count().unwrap(), 1);
         let tags: i64 = db
             .conn
             .query_row("SELECT count(*) FROM library.tag", [], |r| r.get(0))

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use groovist_core::db::{Db, DbError};
+use groovist_core::folders::Folder;
 use groovist_core::scan;
 
 uniffi::setup_scaffolding!();
@@ -36,6 +37,15 @@ pub enum AppError {
     Db(#[from] DbError),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// A music folder the user picked.
+#[derive(uniffi::Record)]
+pub struct MusicFolder {
+    /// The tree's document ID, e.g. `primary:Music`.
+    pub doc_id: String,
+    /// The tree URI the folder picker returned.
+    pub tree_uri: String,
 }
 
 /// One file in a picked folder's listing, as the document provider reported it.
@@ -138,6 +148,53 @@ impl App {
     /// If SQLite fails.
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
         Ok(self.db().set_setting(key, value)?)
+    }
+
+    /// Adds a picked folder, or updates its URI if it was picked before.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn add_folder(&self, folder: MusicFolder) -> Result<(), AppError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let folder = Folder {
+            doc_id: folder.doc_id,
+            tree_uri: folder.tree_uri,
+        };
+        Ok(self.db().add_folder(&folder, now)?)
+    }
+
+    /// The picked folders, oldest first.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn folders(&self) -> Result<Vec<MusicFolder>, AppError> {
+        Ok(self
+            .db()
+            .folders()?
+            .into_iter()
+            .map(|f| MusicFolder {
+                doc_id: f.doc_id,
+                tree_uri: f.tree_uri,
+            })
+            .collect())
+    }
+
+    /// Removes a folder and its tracks from the library.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn remove_folder(&self, doc_id: &str) -> Result<(), AppError> {
+        Ok(self.db().remove_folder(doc_id)?)
+    }
+
+    /// How many tracks the library holds.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_count(&self) -> Result<u64, AppError> {
+        Ok(self.db().track_count()?)
     }
 
     /// Takes the whole listing of the picked folder `folder` (its document ID): forgets
@@ -256,6 +313,30 @@ mod tests {
         // The caller's descriptor is still open.
         let mut rest = Vec::new();
         std::io::Read::read_to_end(&mut &good, &mut rest).unwrap();
+    }
+
+    #[test]
+    fn keeps_folders_and_counts_tracks() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("folders")).unwrap();
+        let music = || MusicFolder {
+            doc_id: "primary:Music".to_owned(),
+            tree_uri: "content://tree".to_owned(),
+        };
+        app.add_folder(music()).unwrap();
+        let folders = app.folders().unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].doc_id, "primary:Music");
+        assert_eq!(folders[0].tree_uri, "content://tree");
+        let file = data("mp3.mp3");
+        assert!(
+            app.scan_file("primary:Music", entry("a.mp3"), file.as_raw_fd())
+                .unwrap()
+        );
+        assert_eq!(app.track_count().unwrap(), 1);
+        app.remove_folder("primary:Music").unwrap();
+        assert!(app.folders().unwrap().is_empty());
+        assert_eq!(app.track_count().unwrap(), 0);
     }
 
     #[test]

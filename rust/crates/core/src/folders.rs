@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+//! The music folders the user picked (LIB-1). Each is kept by its tree document ID, which
+//! a restore keeps, with the tree URI to open it, which needs the user's permission again
+//! after a restore.
+
+use rusqlite::params;
+
+use crate::db::{Db, DbError};
+
+/// A picked folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// The tree's document ID, e.g. `primary:Music`: the key of its tracks.
+    pub doc_id: String,
+    /// The `content://` tree URI the folder picker returned.
+    pub tree_uri: String,
+}
+
+impl Db {
+    /// Adds a picked folder, or updates its URI if it was picked before (after a restore,
+    /// the same folder comes back with a new grant).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn add_folder(&self, folder: &Folder, now: i64) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO folder (doc_id, tree_uri, added_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (doc_id) DO UPDATE SET tree_uri = excluded.tree_uri",
+            params![folder.doc_id, folder.tree_uri, now],
+        )?;
+        Ok(())
+    }
+
+    /// The picked folders, oldest first.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn folders(&self) -> Result<Vec<Folder>, DbError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT doc_id, tree_uri FROM folder ORDER BY added_at, doc_id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Folder {
+                doc_id: r.get(0)?,
+                tree_uri: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Removes a folder and its tracks from the library. What the user made that points at
+    /// them (playlist entries, edits) stays, shown as missing (PLS-4).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn remove_folder(&mut self, doc_id: &str) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM library.track WHERE folder = ?1", [doc_id])?;
+        tx.execute("DELETE FROM library.unreadable WHERE folder = ?1", [doc_id])?;
+        tx.execute("DELETE FROM folder WHERE doc_id = ?1", [doc_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::{self, Entry};
+
+    fn folder(doc_id: &str, tree_uri: &str) -> Folder {
+        Folder {
+            doc_id: doc_id.to_owned(),
+            tree_uri: tree_uri.to_owned(),
+        }
+    }
+
+    #[test]
+    fn adds_lists_and_repicks() {
+        let db = Db::open_in_memory().unwrap();
+        db.add_folder(&folder("primary:Music", "content://a"), 2)
+            .unwrap();
+        db.add_folder(&folder("primary:More", "content://b"), 1)
+            .unwrap();
+        // Picked again (after a restore): a new URI, the same place in the list.
+        db.add_folder(&folder("primary:Music", "content://c"), 3)
+            .unwrap();
+        assert_eq!(
+            db.folders().unwrap(),
+            [
+                folder("primary:More", "content://b"),
+                folder("primary:Music", "content://c")
+            ]
+        );
+    }
+
+    #[test]
+    fn removing_a_folder_forgets_its_tracks_only() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.add_folder(&folder("f", "content://f"), 1).unwrap();
+        db.add_folder(&folder("g", "content://g"), 1).unwrap();
+        let track = scan::Track {
+            codec: "flac".into(),
+            duration_ms: 1,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            bitrate: None,
+            tags: vec![("TITLE".into(), "x".into())],
+        };
+        let e = Entry {
+            rel_path: "1.flac".into(),
+            size: 1,
+            mtime_ms: 1,
+        };
+        db.store_track("f", &e, &track).unwrap();
+        db.store_track("g", &e, &track).unwrap();
+        db.store_unreadable(
+            "f",
+            &Entry {
+                rel_path: "2.flac".into(),
+                ..e.clone()
+            },
+        )
+        .unwrap();
+        db.remove_folder("f").unwrap();
+        assert_eq!(db.folders().unwrap(), [folder("g", "content://g")]);
+        let left: Vec<String> = db
+            .conn
+            .prepare(
+                "SELECT folder FROM library.track UNION ALL SELECT folder FROM library.unreadable",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(left, ["g"]);
+    }
+}

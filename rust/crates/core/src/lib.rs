@@ -4,6 +4,7 @@
 
 pub mod crash;
 pub mod db;
+pub mod folders;
 pub mod scan;
 
 /// The app's version, from the workspace manifest.
