@@ -57,7 +57,7 @@ M1 turns the user’s folders into a browsable album-first library, with no play
 - The `artists` list with images and “N albums”, the letter jump list, and the artist page with release-type sections. List, images, artist page with its sections, order toggle, offline `about` and the letter jump list done 2026-12-21.
 - The album page, the list head with the order toggle, and the `search` button. Album page done 2026-12-21 (art, facts, format line, tracks with disc headers; the artist line opens the artist; its actions wait for their milestones); `search` still to do.
 - Accessibility from the first screen: TalkBack labels, 48 dp targets, sp text at the largest font size, and “remove animations”. Every later milestone’s screens must meet them too.
-- Design rounds on the grid offset, reflection and edge light values, and where the `search` button sits.
+- Design rounds on the grid offset, reflection and edge light values, and where the `search` button sits. Round 1 done 2026-12-21: bigger section headers, the sort reduced to the current one on the right, bigger covers on artist pages, settings as a bottom-left cog, `search` to sit top left.
 
 Closes: LIB-1 to LIB-14, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
 

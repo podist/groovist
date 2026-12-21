@@ -54,6 +54,9 @@ import kotlinx.coroutines.withContext
 /** The artist row's image (design notes "Artist row image"). */
 private val ROW_IMAGE = 56.dp
 
+/** An album row's cover on the artist page. */
+private val ALBUM_ROW_ART = 112.dp
+
 /** The remembered order of artist pages. */
 private const val ARTIST_ORDER_KEY = "artist_order"
 
@@ -280,20 +283,22 @@ private fun ArtistAlbums(
             }
         }
         item(key = "order") {
-            BasicText(
-                "$order ${if (ascending) "↑" else "↓"}",
-                style = Type.item,
-                modifier =
-                    Modifier
-                        .padding(horizontal = Space.margin)
-                        .heightIn(min = Space.touch)
-                        .padding(vertical = 11.dp)
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = order
-                            stateDescription = order
-                        }.tiltPressable(onClick = flip),
-            )
+            // On the right, as the albums view's sort.
+            Box(Modifier.fillMaxWidth().padding(end = Space.margin), contentAlignment = Alignment.CenterEnd) {
+                BasicText(
+                    "$order ${if (ascending) "↑" else "↓"}",
+                    style = Type.item,
+                    modifier =
+                        Modifier
+                            .heightIn(min = Space.touch)
+                            .padding(vertical = 11.dp)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = order
+                                stateDescription = order
+                            }.tiltPressable(onClick = flip),
+                )
+            }
         }
         for (section in page.sections) {
             item(key = "g:${section.group}") { GroupHeader(section.group) }
@@ -328,7 +333,7 @@ private fun GroupHeader(group: ReleaseGroup) {
     )
 }
 
-/** 56 dp art, the title at 24 sp, then “year · N tracks · length” in grey. */
+/** 112 dp art, the title at 24 sp, then “year · N tracks · length” in grey. */
 @Composable
 private fun AlbumRow(
     album: AlbumTile,
@@ -351,10 +356,10 @@ private fun AlbumRow(
             }.tiltPressable(onClick = open),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Art(album.title, album.coverPath?.let { thumbnail(it) }, ROW_IMAGE)
+        Art(album.title, album.coverPath?.let { thumbnail(it) }, ALBUM_ROW_ART)
         Column(Modifier.padding(start = Space.rowGap)) {
-            BasicText(album.title, style = Type.listTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicText(facts, style = Type.meta, maxLines = 1)
+            BasicText(album.title, style = Type.listTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            BasicText(facts, style = Type.meta, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

@@ -62,7 +62,7 @@ The app reuses podist’s components as they are: pivot screen and header, tilt 
 | Album row | 56 dp art, title at 24 sp, then “year · N tracks · length” in grey | Artist pages, playlists and the queue |
 | Track row | Number, title at 19 sp, length right-aligned in grey | The track artist shows in grey under the title only when it differs from the album artist |
 | Disc header | “disc 2” at 12 sp grey, lowercase | Only on multi-disc albums |
-| List head | One 19 sp line at the top of a list: the sort on the left (in `albums`, `year · A–Z · artist`, the current one white with ↓ for descending or ↑ for ascending, the others grey; on artist pages, the order toggle), `shuffle albums · shuffle songs` on the right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
+| List head | One 19 sp line at the top of a list: `shuffle albums · shuffle songs` on the left, the sort on the right (in `albums`, only the current sort and its arrow, ↓ for descending or ↑ for ascending; on artist pages, the order toggle) | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
 | Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. Letters: `#`, A to Z, then any other letter the list has, four across. Decades: every decade from the oldest to the newest, then `no year` if there are undated albums, two across. A cell goes to the first header that files under it; an artist header files under its sort name’s letter, and `Various Artists` and `unknown artist` open no jump list. |
 | Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
 | Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
@@ -82,20 +82,20 @@ The library is home and everything else is one level deep, with predictive back.
   - **year** (default ↓): newest first by sort date (LIB-9), headed by each year that has albums; ↑ is oldest first. Undated albums come last either way, under `no year`. A year header opens a decade jump list.
   - **A–Z** (default ↑, A to Z; ↓ is Z to A): by title, case and accents ignored, headed by the title's first letter, with `#` (first in A to Z, last in Z to A) for every title starting with a digit or symbol. A letter header opens a letter jump list.
   - **artist** (default ↑, A to Z): grouped by album artist sort name (LIB-13), each group headed by the artist's name as tagged, compilations under `Various Artists`, and albums with no artist tag at all last under `unknown artist`; within a group, albums oldest first (a discography). The arrow flips the artists' order only. An artist header opens a letter jump list.
-  Tapping the current sort flips its arrow; tapping another picks it in its default direction. The list head also holds both shuffles.
+  The list head shows only the current sort, on the right. Tapping its name steps to the next (year → A–Z → artist → year), in that sort's default direction; tapping the arrow flips the direction. The list head also holds both shuffles. Section headers are 34 sp Light.
 - **artists.** Album artists in alphabetical order by sort name, with letter headers that open a letter jump list. Artists who only appear on tracks are left out here; they are reachable from a track’s artist line.
 - **playlists.** Each playlist as a row: a 2×2 mosaic of its first four covers, its name, and “N items · length”. `new playlist` sits 40 dp below the list.
 
 The page last open is kept while an album, artist or now playing is over it.
 
-A `search` button opens a search line field; results come as you type, grouped as albums, artists, then tracks. Where the button sits is settled in M1’s design rounds: a long album grid puts podist’s bottom actions out of reach.
+A `search` icon, pinned at the top left of the library, opens a search line field; results come as you type, grouped as albums, artists, then tracks. Settings is a thin outlined cog at the bottom left of the library pages, in a 48 dp target, rather than podist's `settings` action: a full-width action at the foot of every page looked plastered on.
 
 ### Artist
 
 The artist’s name as a ghost title, then the artist image, over an `albums · about` pivot.
 
 - **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
-- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists) and both shuffles, which apply to this artist only. Each album is a row: its 56 dp cover, the title at 24 sp, and “year · N tracks · length”.
+- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists) and both shuffles, which apply to this artist only. Each album is a row: its 112 dp cover, the title at 24 sp (up to two lines), and “year · N tracks · length”. The order toggle sits on the right, as in `albums`.
 - **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the bio, related artists and official links (see Online features).
 
 ### Album
@@ -322,6 +322,8 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | No companion desktop app | MusicBrainz Picard already does desktop tagging well; a second app adds a sync problem |
 | Files are the truth; edits go to the library first | Non-destructive, and works on read-only storage |
 | Writing to files is a user setting, off by default | Writing changes the user’s files; the user decides |
+| Settings is a cog at the bottom left of the library; `search` an icon pinned top left | The user's call in the first design round: a `settings` action across the foot of every page looked plastered on, and the grid is long |
+| The albums sort shows only the current sort, on the right: its name cycles, its arrow flips | The user's call in the first design round: all three options at once looked odd |
 | Library only from folders the user picks | Predictable scope, no surprise podcasts or voice notes, no media index quirks |
 | No assumed folder layout; albums group by tags | Users organise music many ways; the user gives folders and the app does the traversal |
 | Search is a button, not a pull-down gesture | The user’s choice |

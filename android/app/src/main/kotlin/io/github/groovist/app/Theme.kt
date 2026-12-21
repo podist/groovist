@@ -70,6 +70,9 @@ object Type {
     /** Album and artist names in lists. */
     val listTitle = base.copy(fontSize = 24.sp, fontWeight = FontWeight.Normal)
 
+    /** Section headers in long lists (years, letters, artists): jump list targets. */
+    val header = base.copy(fontSize = 34.sp, fontWeight = FontWeight.Light)
+
     /** Screen titles, the now-playing title. */
     val title = base.copy(fontSize = 28.sp, fontWeight = FontWeight.Light)
 

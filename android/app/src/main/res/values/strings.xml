@@ -31,6 +31,9 @@
     <string name="sort_year">year</string>
     <string name="sort_title">A–Z</string>
     <string name="sort_artist">artist</string>
+    <string name="sort_by">sorted by %1$s</string>
+    <string name="sort_next">change the sort</string>
+    <string name="sort_flip">reverse the order</string>
     <string name="sort_ascending">ascending</string>
     <string name="sort_descending">descending</string>
     <string name="header_undated">no year</string>
