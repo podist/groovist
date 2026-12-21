@@ -108,6 +108,7 @@ mod tests {
             channels: None,
             bitrate: None,
             tags: vec![("TITLE".into(), "x".into())],
+            content_hash: Vec::new(),
         };
         let e = Entry {
             rel_path: "1.flac".into(),

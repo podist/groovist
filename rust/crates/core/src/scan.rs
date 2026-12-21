@@ -48,6 +48,8 @@ pub struct Track {
     /// Every tag field, upper case, in the file's order; a multi-value field is several
     /// pairs with the same name.
     pub tags: Vec<(String, String)>,
+    /// The content hash (LIB-4): core tags, duration and the first audio bytes.
+    pub content_hash: Vec<u8>,
 }
 
 /// A file that couldn't be read as audio.
@@ -103,9 +105,9 @@ pub fn is_audio(rel_path: &str) -> bool {
 ///
 /// # Errors
 /// If the file isn't audio lofty recognises, or is damaged.
-pub fn read(file: File) -> Result<Track, ReadError> {
+pub fn read(mut file: File) -> Result<Track, ReadError> {
     let options = ParseOptions::new().read_cover_art(false);
-    let probe = Probe::new(BufReader::new(file))
+    let probe = Probe::new(BufReader::new(&mut file))
         .options(options)
         .guess_file_type()?;
     let (tagged, codec) = if probe.file_type() == Some(FileType::Mp4) {
@@ -137,14 +139,18 @@ pub fn read(file: File) -> Result<Track, ReadError> {
         (tagged, codec)
     };
     let p = tagged.properties();
+    let tags = tags(&tagged);
+    let duration_ms = u64::try_from(p.duration().as_millis()).unwrap_or(u64::MAX);
+    let content_hash = crate::hash::content_hash(&mut file, &tags, duration_ms)?;
     Ok(Track {
         codec: codec.to_owned(),
-        duration_ms: u64::try_from(p.duration().as_millis()).unwrap_or(u64::MAX),
+        duration_ms,
         sample_rate: p.sample_rate(),
         bit_depth: p.bit_depth(),
         channels: p.channels(),
         bitrate: p.audio_bitrate().map(|kbps| kbps.saturating_mul(1000)),
-        tags: tags(&tagged),
+        tags,
+        content_hash,
     })
 }
 
@@ -177,14 +183,20 @@ impl Db {
     /// If SQLite fails.
     pub fn plan_scan(&mut self, folder: &str, entries: &[Entry]) -> Result<Vec<String>, DbError> {
         let tx = self.conn.transaction()?;
-        let mut known: HashMap<String, (i64, i64)> = HashMap::new();
+        // Size and mtime of what's stored; none for a track stored before it had a content
+        // hash, so it's read again.
+        let mut known: HashMap<String, Option<(i64, i64)>> = HashMap::new();
         {
             let mut stmt = tx.prepare(
-                "SELECT rel_path, size, mtime_ms FROM library.track WHERE folder = ?1
+                "SELECT rel_path, size, mtime_ms, content_hash IS NULL
+                 FROM library.track WHERE folder = ?1
                  UNION ALL
-                 SELECT rel_path, size, mtime_ms FROM library.unreadable WHERE folder = ?1",
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.unreadable WHERE folder = ?1",
             )?;
-            let rows = stmt.query_map([folder], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+            let rows = stmt.query_map([folder], |r| {
+                let unhashed: bool = r.get(3)?;
+                Ok((r.get(0)?, (!unhashed).then_some((r.get(1)?, r.get(2)?))))
+            })?;
             for row in rows {
                 let (path, stamp) = row?;
                 known.insert(path, stamp);
@@ -193,7 +205,7 @@ impl Db {
         let mut read = Vec::new();
         for e in entries.iter().filter(|e| is_audio(&e.rel_path)) {
             let stamp = (i64::try_from(e.size).unwrap_or(i64::MAX), e.mtime_ms);
-            if known.remove(&e.rel_path) != Some(stamp) {
+            if known.remove(&e.rel_path) != Some(Some(stamp)) {
                 read.push(e.rel_path.clone());
             }
         }
@@ -230,13 +242,14 @@ impl Db {
         let id: i64 = tx.query_row(
             "INSERT INTO library.track
                (folder, rel_path, size, mtime_ms, duration_ms, codec, sample_rate, bit_depth,
-                channels, bitrate)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                channels, bitrate, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT (folder, rel_path) DO UPDATE SET
                size = excluded.size, mtime_ms = excluded.mtime_ms,
                duration_ms = excluded.duration_ms, codec = excluded.codec,
                sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
-               channels = excluded.channels, bitrate = excluded.bitrate
+               channels = excluded.channels, bitrate = excluded.bitrate,
+               content_hash = excluded.content_hash
              RETURNING id",
             params![
                 folder,
@@ -249,6 +262,7 @@ impl Db {
                 track.bit_depth,
                 track.channels,
                 track.bitrate,
+                track.content_hash,
             ],
             |r| r.get(0),
         )?;
@@ -497,6 +511,17 @@ mod tests {
         assert_eq!(db.plan_scan("f", &later).unwrap(), ["a/1.flac", "b/3.opus"]);
         let touched = [entry("a/1.flac", 10, 9), entry("a/2.mp3", 20, 2)];
         assert_eq!(db.plan_scan("f", &touched).unwrap(), ["a/1.flac"]);
+        // Stored before content hashes: read again.
+        db.conn
+            .execute(
+                "UPDATE library.track SET content_hash = NULL WHERE rel_path = 'a/2.mp3'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            db.plan_scan("f", &touched).unwrap(),
+            ["a/1.flac", "a/2.mp3"]
+        );
         // Gone from the listing: forgotten, with its tags.
         db.plan_scan("f", &[entry("a/2.mp3", 20, 2)]).unwrap();
         assert_eq!(rows(&db, "SELECT rel_path FROM library.track"), ["a/2.mp3"]);
@@ -588,10 +613,17 @@ mod tests {
             .collect();
         let start = std::time::Instant::now();
         let mut failed = 0;
+        let mut hashes = std::collections::HashMap::new();
         for p in &audio {
             match read(File::open(p).unwrap()) {
-                Ok(t) if t.tags.is_empty() => println!("no tags: {}", p.display()),
-                Ok(_) => {}
+                Ok(t) => {
+                    if t.tags.is_empty() {
+                        println!("no tags: {}", p.display());
+                    }
+                    if let Some(other) = hashes.insert(t.content_hash, p) {
+                        println!("same hash: {} and {}", other.display(), p.display());
+                    }
+                }
                 Err(e) => {
                     failed += 1;
                     println!("failed: {}: {e}", p.display());
@@ -599,9 +631,10 @@ mod tests {
             }
         }
         println!(
-            "{} files, {} audio, {failed} failed, {:?}",
+            "{} files, {} audio, {failed} failed, {} distinct hashes, {:?}",
             files.len(),
             audio.len(),
+            hashes.len(),
             start.elapsed()
         );
         assert_eq!(failed, 0);
