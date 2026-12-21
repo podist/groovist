@@ -95,11 +95,19 @@ impl From<AlbumSort> for library::AlbumSort {
 /// `Compilations`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum AlbumHeader {
-    Year { year: u32 },
+    Year {
+        year: u32,
+    },
     Undated,
-    Letter { letter: String },
+    Letter {
+        letter: String,
+    },
     Symbol,
-    Artist { name: String },
+    /// `letter`: the letter its sort name files under, for the jump list; null for `#`.
+    Artist {
+        name: String,
+        letter: Option<String>,
+    },
     Compilations,
     UnknownArtist,
 }
@@ -113,6 +121,8 @@ pub struct AlbumTile {
     pub year: Option<u32>,
     /// The cover's thumbnail file; null for the placeholder.
     pub cover_path: Option<String>,
+    pub track_count: u32,
+    pub duration_ms: u64,
 }
 
 /// One header and its albums.
@@ -120,6 +130,90 @@ pub struct AlbumTile {
 pub struct AlbumSection {
     pub header: AlbumHeader,
     pub albums: Vec<AlbumTile>,
+}
+
+/// One track on an album page.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrackRow {
+    pub id: i64,
+    pub disc: u32,
+    pub number: Option<u32>,
+    pub title: String,
+    /// Set only when it differs from the album's artist.
+    pub artist: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// An album page (BRW-7, BRW-8).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AlbumPage {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    /// The first album artist; null for a compilation.
+    pub artist_id: Option<i64>,
+    /// A compilation: its artist line reads “Various Artists”.
+    pub compilation: bool,
+    pub year: Option<u32>,
+    /// This release's year, when it differs from [`Self::year`] (a reissue).
+    pub release_year: Option<u32>,
+    pub release_type: String,
+    pub duration_ms: u64,
+    pub cover_path: Option<String>,
+    /// The codec, bit depth and sample rate every track shares; null where they differ.
+    pub codec: Option<String>,
+    pub bit_depth: Option<u32>,
+    pub sample_rate: Option<u32>,
+    /// Whether the tracks span more than one disc (disc headers show).
+    pub multi_disc: bool,
+    pub tracks: Vec<TrackRow>,
+}
+
+/// One row of the artists list (BRW-5).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ArtistRow {
+    pub id: i64,
+    pub name: String,
+    /// A letter header, or the `#` one ([`AlbumHeader::Letter`] or [`AlbumHeader::Symbol`]).
+    pub header: AlbumHeader,
+    pub album_count: u32,
+    /// Its `artist` image; null for the cover mosaic.
+    pub image_path: Option<String>,
+    /// Up to four covers, newest first, for the mosaic.
+    pub cover_paths: Vec<String>,
+}
+
+/// A section of an artist page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ReleaseGroup {
+    Albums,
+    Eps,
+    Singles,
+    Live,
+    Compilations,
+    AppearsOn,
+}
+
+/// One release group on an artist page and its albums.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReleaseSection {
+    pub group: ReleaseGroup,
+    pub albums: Vec<AlbumTile>,
+}
+
+/// An artist page (BRW-6).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ArtistPage {
+    pub id: i64,
+    pub name: String,
+    pub image_path: Option<String>,
+    pub cover_paths: Vec<String>,
+    pub sections: Vec<ReleaseSection>,
+    /// `about`, offline: its own albums, their first and last years and total length.
+    pub album_count: u32,
+    pub first_year: Option<u32>,
+    pub last_year: Option<u32>,
+    pub duration_ms: u64,
 }
 
 impl From<ScanEntry> for scan::Entry {
@@ -292,30 +386,105 @@ impl App {
         Ok(sections
             .into_iter()
             .map(|s| AlbumSection {
-                header: match s.header {
-                    library::Header::Year(year) => AlbumHeader::Year { year },
-                    library::Header::Undated => AlbumHeader::Undated,
-                    library::Header::Letter(letter) => AlbumHeader::Letter { letter },
-                    library::Header::Symbol => AlbumHeader::Symbol,
-                    library::Header::Artist(name) => AlbumHeader::Artist { name },
-                    library::Header::Compilations => AlbumHeader::Compilations,
-                    library::Header::UnknownArtist => AlbumHeader::UnknownArtist,
-                },
-                albums: s
-                    .albums
-                    .into_iter()
-                    .map(|a| AlbumTile {
-                        id: a.id,
-                        title: a.title,
-                        artist: a.artist,
-                        year: a.year,
-                        cover_path: a
-                            .cover
-                            .map(|h| self.art.path(&h).to_string_lossy().into_owned()),
-                    })
-                    .collect(),
+                header: header(s.header),
+                albums: s.albums.into_iter().map(|a| self.tile(a)).collect(),
             })
             .collect())
+    }
+
+    /// An album's page; null if it's gone (a rescan removed it).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn album_page(&self, id: i64) -> Result<Option<AlbumPage>, AppError> {
+        let Some(p) = self.db().album_page(id)? else {
+            return Ok(None);
+        };
+        let multi_disc = p.tracks.iter().any(|t| t.disc != 1);
+        Ok(Some(AlbumPage {
+            id: p.id,
+            title: p.title,
+            artist: p.artist,
+            artist_id: p.artist_id,
+            compilation: p.compilation,
+            year: p.year,
+            release_year: p.release_year,
+            release_type: p.release_type,
+            duration_ms: p.duration_ms,
+            cover_path: p
+                .cover
+                .map(|h| self.art.path(&h).to_string_lossy().into_owned()),
+            codec: p.format.codec,
+            bit_depth: p.format.bit_depth,
+            sample_rate: p.format.sample_rate,
+            multi_disc,
+            tracks: p
+                .tracks
+                .into_iter()
+                .map(|t| TrackRow {
+                    id: t.id,
+                    disc: t.disc,
+                    number: t.number,
+                    title: t.title,
+                    artist: t.artist,
+                    duration_ms: t.duration_ms,
+                })
+                .collect(),
+        }))
+    }
+
+    /// Every album artist, by sort name, with letter headers.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn artists(&self) -> Result<Vec<ArtistRow>, AppError> {
+        let rows = self.db().artists()?;
+        Ok(rows
+            .into_iter()
+            .map(|a| ArtistRow {
+                id: a.id,
+                name: a.name,
+                header: header(a.header),
+                album_count: a.album_count,
+                image_path: a.image.map(|h| self.art_file(&h)),
+                cover_paths: a.covers.iter().map(|h| self.art_file(h)).collect(),
+            })
+            .collect())
+    }
+
+    /// An artist's page; null if it's gone. `ascending`: oldest first, else newest first.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn artist_page(&self, id: i64, ascending: bool) -> Result<Option<ArtistPage>, AppError> {
+        let Some(p) = self.db().artist_page(id, ascending)? else {
+            return Ok(None);
+        };
+        Ok(Some(ArtistPage {
+            id: p.id,
+            name: p.name,
+            image_path: p.image.map(|h| self.art_file(&h)),
+            cover_paths: p.covers.iter().map(|h| self.art_file(h)).collect(),
+            sections: p
+                .sections
+                .into_iter()
+                .map(|(group, albums)| ReleaseSection {
+                    group: match group {
+                        library::ReleaseGroup::Albums => ReleaseGroup::Albums,
+                        library::ReleaseGroup::Eps => ReleaseGroup::Eps,
+                        library::ReleaseGroup::Singles => ReleaseGroup::Singles,
+                        library::ReleaseGroup::Live => ReleaseGroup::Live,
+                        library::ReleaseGroup::Compilations => ReleaseGroup::Compilations,
+                        library::ReleaseGroup::AppearsOn => ReleaseGroup::AppearsOn,
+                    },
+                    albums: albums.into_iter().map(|a| self.tile(a)).collect(),
+                })
+                .collect(),
+            album_count: p.album_count,
+            first_year: p.first_year,
+            last_year: p.last_year,
+            duration_ms: p.duration_ms,
+        }))
     }
 
     /// How many tracks the library holds.
@@ -381,6 +550,23 @@ impl App {
 }
 
 impl App {
+    /// A thumbnail's file path.
+    fn art_file(&self, hash: &[u8]) -> String {
+        self.art.path(hash).to_string_lossy().into_owned()
+    }
+
+    fn tile(&self, a: library::AlbumTile) -> AlbumTile {
+        AlbumTile {
+            id: a.id,
+            title: a.title,
+            artist: a.artist,
+            year: a.year,
+            cover_path: a.cover.map(|h| self.art_file(&h)),
+            track_count: a.track_count,
+            duration_ms: a.duration_ms,
+        }
+    }
+
     /// [`App::scan_file`] for a folder image: its thumbnail is made, then its hash stored.
     fn scan_image(&self, folder: &str, entry: &scan::Entry, file: File) -> Result<bool, AppError> {
         /// Larger than any real cover: past it, the file isn't read.
@@ -406,6 +592,18 @@ impl App {
             db.store_unreadable(folder, entry)?;
             Ok(false)
         }
+    }
+}
+
+fn header(h: library::Header) -> AlbumHeader {
+    match h {
+        library::Header::Year(year) => AlbumHeader::Year { year },
+        library::Header::Undated => AlbumHeader::Undated,
+        library::Header::Letter(letter) => AlbumHeader::Letter { letter },
+        library::Header::Symbol => AlbumHeader::Symbol,
+        library::Header::Artist(name, letter) => AlbumHeader::Artist { name, letter },
+        library::Header::Compilations => AlbumHeader::Compilations,
+        library::Header::UnknownArtist => AlbumHeader::UnknownArtist,
     }
 }
 
@@ -606,6 +804,7 @@ mod tests {
                 AlbumSort::Artist,
                 AlbumHeader::Artist {
                     name: "Band".into(),
+                    letter: Some("B".into()),
                 },
             ),
         ] {
@@ -618,6 +817,31 @@ mod tests {
             assert_eq!(cover.parent(), Some(art_dir.as_path()));
             assert!(cover.exists());
         }
+        let id = app.albums(AlbumSort::Year, true).unwrap()[0].albums[0].id;
+        let page = app.album_page(id).unwrap().unwrap();
+        assert_eq!(
+            (page.title.as_str(), page.codec.as_deref(), page.bit_depth),
+            ("Record", Some("flac"), Some(16))
+        );
+        assert!(!page.multi_disc);
+        assert_eq!(page.tracks.len(), 1);
+        assert!(page.cover_path.is_some());
+        assert_eq!(app.album_page(id + 1).unwrap(), None);
+        let artists = app.artists().unwrap();
+        assert_eq!(artists.len(), 1);
+        assert_eq!(
+            (artists[0].name.as_str(), artists[0].album_count),
+            ("Band", 1)
+        );
+        assert_eq!(
+            artists[0].header,
+            AlbumHeader::Letter { letter: "B".into() }
+        );
+        assert_eq!(artists[0].cover_paths.len(), 1);
+        let page = app.artist_page(artists[0].id, true).unwrap().unwrap();
+        assert_eq!(page.sections[0].group, ReleaseGroup::Albums);
+        assert_eq!(page.sections[0].albums[0].title, "Record");
+        assert_eq!(app.artist_page(artists[0].id + 1, true).unwrap(), None);
     }
 
     #[test]

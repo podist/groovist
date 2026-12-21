@@ -105,7 +105,7 @@ fn date(value: Option<&str>) -> Option<String> {
 /// An artist without its featured guests: "Band feat. Guest", "Band (ft. Guest)" and
 /// "Band featuring Guest" are all "Band". Featured artists belong to the track; they don't
 /// change which artist an album or single is filed under.
-fn main_artist(name: &str) -> &str {
+pub(crate) fn main_artist(name: &str) -> &str {
     const MARKS: &[&str] = &[
         " feat. ",
         " feat ",
@@ -241,7 +241,6 @@ fn album(tracks: &[&Keyed]) -> Album {
     sorted.sort_by_key(|k| (k.disc, k.number.unwrap_or(u32::MAX), k.track.id));
     // The first track by disc and number spells the title and album artists.
     let first = sorted[0].track;
-    let any = |field: &str| tracks.iter().find_map(|k| k.track.first(field));
     // The album artists, else the first artist; each with its own sort tag.
     let (names, sorts): (Vec<&str>, Vec<&str>) = {
         let tagged: Vec<&str> = first.all("ALBUMARTIST").map(main_artist).collect();
@@ -277,9 +276,30 @@ fn album(tracks: &[&Keyed]) -> Album {
         .unwrap_or("")
         .trim()
         .to_owned();
-    let release_type = any("RELEASETYPE")
-        .and_then(|v| v.split([';', '/', ',']).next())
-        .map(|v| v.trim().to_lowercase())
+    // The primary type, unless a secondary type says what kind of album it is ("album;
+    // live" is a live album).
+    // Picard writes several types as separate values in Vorbis comments, or as one value
+    // joined with ";" or "/" in ID3: take them all from the first track that has the tag.
+    let types = tracks
+        .iter()
+        .map(|k| k.track.all("RELEASETYPE").collect::<Vec<_>>().join(";"))
+        .find(|v| !v.is_empty());
+    let release_type = types
+        .map(|v| {
+            let tokens: Vec<String> = v
+                .split([';', '/', ','])
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+            let secondary = ["live", "compilation"]
+                .into_iter()
+                .find(|s| tokens.iter().skip(1).any(|t| t == s));
+            match (tokens.first(), secondary) {
+                (Some(p), Some(s)) if p == "album" => s.to_owned(),
+                (Some(p), _) => p.clone(),
+                (None, _) => String::new(),
+            }
+        })
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| {
             if first.first("ALBUM").is_none() && first.first("MUSICBRAINZ_ALBUMID").is_none() {
@@ -318,6 +338,31 @@ impl Db {
         let tracks = load(&tx)?;
         let albums = group(&tracks);
 
+        // Albums and artists keep their ids across a regroup, so a page or a saved reference
+        // still names the same one: an album keeps its first track's old album, an artist its
+        // name's. New ones get ids above every old one.
+        let old_album: HashMap<i64, i64> = tx
+            .prepare("SELECT id, album_id FROM library.track WHERE album_id IS NOT NULL")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let old_artist: HashMap<String, i64> = tx
+            .prepare("SELECT name, id FROM library.artist")?
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?.to_lowercase(), r.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut next_album: i64 = tx.query_row(
+            "SELECT coalesce(max(id), 0) + 1 FROM library.album",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut next_artist: i64 = tx.query_row(
+            "SELECT coalesce(max(id), 0) + 1 FROM library.artist",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut taken = std::collections::HashSet::new();
+
         tx.execute("DELETE FROM library.album_artist", [])?;
         tx.execute("DELETE FROM library.album", [])?;
         tx.execute("DELETE FROM library.artist", [])?;
@@ -326,13 +371,12 @@ impl Db {
             let mut artist_ids: HashMap<String, (i64, bool)> = HashMap::new();
             let mut resort =
                 tx.prepare("UPDATE library.artist SET sort_name = ?1 WHERE id = ?2")?;
-            let mut add_artist = tx.prepare(
-                "INSERT INTO library.artist (name, sort_name) VALUES (?1, ?2) RETURNING id",
-            )?;
+            let mut add_artist =
+                tx.prepare("INSERT INTO library.artist (id, name, sort_name) VALUES (?1, ?2, ?3)")?;
             let mut add_album = tx.prepare(
-                "INSERT INTO library.album (title, artist, mb_release_id, compilation, sort_date,
-                   release_date, release_type, track_count, duration_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0) RETURNING id",
+                "INSERT INTO library.album (id, title, artist, mb_release_id, compilation,
+                   sort_date, release_date, release_type, track_count, duration_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
             )?;
             let mut link = tx.prepare(
                 "INSERT INTO library.album_artist (album_id, artist_id, ord) VALUES (?1, ?2, ?3)",
@@ -341,19 +385,24 @@ impl Db {
                 "UPDATE library.track SET album_id = ?1, disc = ?2, number = ?3 WHERE id = ?4",
             )?;
             for a in &albums {
-                let album_id: i64 = add_album.query_row(
-                    params![
-                        a.title,
-                        a.artist,
-                        a.mb_release_id,
-                        a.compilation,
-                        a.sort_date,
-                        a.release_date,
-                        a.release_type,
-                        i64::try_from(a.tracks.len()).unwrap_or(i64::MAX),
-                    ],
-                    |r| r.get(0),
-                )?;
+                let album_id = match a.tracks.first().and_then(|t| old_album.get(&t.0)) {
+                    Some(&id) if taken.insert(id) => id,
+                    _ => {
+                        next_album += 1;
+                        next_album - 1
+                    }
+                };
+                add_album.execute(params![
+                    album_id,
+                    a.title,
+                    a.artist,
+                    a.mb_release_id,
+                    a.compilation,
+                    a.sort_date,
+                    a.release_date,
+                    a.release_type,
+                    i64::try_from(a.tracks.len()).unwrap_or(i64::MAX),
+                ])?;
                 for (ord, artist) in a.artists.iter().enumerate() {
                     // One artist per name, case ignored: the first spelling wins, and the
                     // first sort tag wins over a sort name made from the name (LIB-13).
@@ -365,8 +414,11 @@ impl Db {
                         }
                         id
                     } else {
-                        let id: i64 = add_artist
-                            .query_row(params![artist.name, artist.sort_name], |r| r.get(0))?;
+                        let id = old_artist.get(&name_key).copied().unwrap_or_else(|| {
+                            next_artist += 1;
+                            next_artist - 1
+                        });
+                        add_artist.execute(params![id, artist.name, artist.sort_name])?;
                         artist_ids.insert(name_key, (id, artist.sort_tagged));
                         id
                     };
@@ -722,8 +774,22 @@ mod tests {
     fn release_type_from_its_tag_else_album() {
         let ty = |tags: &[(&str, &str)]| group(&[t(1, "a", tags)])[0].release_type.clone();
         assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "EP")]), "ep");
-        assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "album; live")]), "album");
+        assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "album; live")]), "live");
+        assert_eq!(
+            ty(&[REC, BAND, ("RELEASETYPE", "album/compilation")]),
+            "compilation"
+        );
+        assert_eq!(ty(&[REC, BAND, ("RELEASETYPE", "ep; live")]), "ep");
+        assert_eq!(
+            ty(&[REC, BAND, ("RELEASETYPE", "album; soundtrack")]),
+            "album"
+        );
         assert_eq!(ty(&[REC, BAND]), "album");
+        // Vorbis comments: one value per type.
+        assert_eq!(
+            ty(&[REC, BAND, ("RELEASETYPE", "album"), ("RELEASETYPE", "live")]),
+            "live"
+        );
     }
 
     #[test]
@@ -799,6 +865,50 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()
+    }
+
+    #[test]
+    fn albums_and_artists_keep_their_ids_across_a_regroup() {
+        let mut db = Db::open_in_memory().unwrap();
+        store(
+            &mut db,
+            "Z/1.flac",
+            1,
+            &[("ALBUM", "Zed"), ("ALBUMARTIST", "Zee")],
+        );
+        db.regroup().unwrap();
+        let before = rows(
+            &db,
+            "SELECT a.id || '|' || r.id FROM library.album a
+                                JOIN library.album_artist aa ON aa.album_id = a.id
+                                JOIN library.artist r ON r.id = aa.artist_id",
+        );
+        // An album and artist that group first now, then one removed.
+        store(
+            &mut db,
+            "A/1.flac",
+            1,
+            &[("ALBUM", "Alpha"), ("ALBUMARTIST", "Ace")],
+        );
+        store(
+            &mut db,
+            "B/1.flac",
+            1,
+            &[("ALBUM", "Beta"), ("ALBUMARTIST", "Bee")],
+        );
+        db.regroup().unwrap();
+        let ids = |db: &Db, title: &str| {
+            rows(db, &format!("SELECT a.id || '|' || r.id FROM library.album a
+                               JOIN library.album_artist aa ON aa.album_id = a.id
+                               JOIN library.artist r ON r.id = aa.artist_id WHERE a.title = '{title}'"))
+        };
+        assert_eq!(ids(&db, "Zed"), before);
+        let beta = ids(&db, "Beta");
+        db.conn
+            .execute("DELETE FROM library.track WHERE rel_path = 'A/1.flac'", [])
+            .unwrap();
+        db.regroup().unwrap();
+        assert_eq!((ids(&db, "Zed"), ids(&db, "Beta")), (before, beta));
     }
 
     #[test]

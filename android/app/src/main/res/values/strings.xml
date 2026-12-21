@@ -35,10 +35,51 @@
     <string name="sort_descending">descending</string>
     <string name="header_undated">no year</string>
     <string name="header_symbol">#</string>
+    <string name="header_decade">%1$ds</string>
+    <string name="jump_list">open the jump list</string>
     <string name="header_compilations">Various Artists</string>
     <string name="header_unknown_artist">unknown artist</string>
     <string name="album_caption">%1$s · %2$d</string>
     <string name="albums_empty">no albums yet: add a folder in settings</string>
+
+    <!-- The album page. -->
+    <string name="album_gone">this album isn’t in the library any more</string>
+    <string name="album_this_release">this release %1$d</string>
+    <plurals name="album_tracks">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <string name="album_disc">disc %1$d</string>
+
+    <!-- Artists. -->
+    <plurals name="artist_albums">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <string name="artist_gone">this artist isn’t in the library any more</string>
+    <string name="artist_albums_page">albums</string>
+    <string name="artist_about_page">about</string>
+    <string name="artist_years">%1$d–%2$d</string>
+    <string name="order_oldest">oldest first</string>
+    <string name="order_newest">newest first</string>
+    <string name="group_albums">albums</string>
+    <string name="group_eps">eps</string>
+    <string name="group_singles">singles</string>
+    <string name="group_live">live</string>
+    <string name="group_compilations">compilations</string>
+    <string name="group_appears_on">appears on</string>
+    <string name="length_minutes">%1$d min</string>
+    <string name="length_hours">%1$d h %2$d min</string>
+    <string name="length_track">%1$d:%2$02d</string>
+    <string name="format_bits">%1$d-bit</string>
+    <string name="format_khz">%1$s kHz</string>
+    <string name="codec_flac" translatable="false">FLAC</string>
+    <string name="codec_alac" translatable="false">ALAC</string>
+    <string name="codec_pcm" translatable="false">PCM</string>
+    <string name="codec_mp3" translatable="false">MP3</string>
+    <string name="codec_aac" translatable="false">AAC</string>
+    <string name="codec_opus" translatable="false">Opus</string>
+    <string name="codec_vorbis" translatable="false">Vorbis</string>
 
     <string name="settings_crash">crash reports</string>
     <string name="crash_none">no crash reports</string>

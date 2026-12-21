@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -101,6 +104,7 @@ private const val ORDER_KEY = "album_order"
 fun AlbumsPage(
     core: App,
     scanner: Scanner,
+    openAlbum: (Long) -> Unit,
 ) {
     var sort by remember { mutableStateOf<AlbumSort?>(null) }
     var ascending by remember { mutableStateOf(false) }
@@ -152,7 +156,8 @@ fun AlbumsPage(
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
             )
         } else {
-            AlbumGrid(list)
+            // A new sort starts at the top.
+            key(current, ascending) { AlbumGrid(list, openAlbum) }
         }
     }
 }
@@ -208,7 +213,10 @@ private fun ListHead(
  * column lower, the albums then alternate, and the next header lands below the taller column.
  */
 @Composable
-private fun AlbumGrid(sections: List<AlbumSection>) {
+private fun AlbumGrid(
+    sections: List<AlbumSection>,
+    openAlbum: (Long) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tile = (maxWidth - Grid.left - Grid.right - Grid.gutter) / 2
         // The item spacing comes on top of the spacer.
@@ -220,19 +228,45 @@ private fun AlbumGrid(sections: List<AlbumSection>) {
                 compilations = stringResource(R.string.header_compilations),
                 unknownArtist = stringResource(R.string.header_unknown_artist),
             )
+        val decade = stringResource(R.string.header_decade)
+        // Each section's jump cell, and where its header sits in the grid.
+        val keys = sections.map { headers.jumpKey(it.header) { y -> decade.format(y) } }
+        val at =
+            sections.runningFold(0) { i, s -> i + 1 + s.albums.size + if (s.albums.isEmpty()) 0 else 1 }
+        val byYear = sections.any { it.header is AlbumHeader.Year || it.header == AlbumHeader.Undated }
+        val cells =
+            if (byYear) {
+                decadeCells(
+                    sections.mapNotNull { (it.header as? AlbumHeader.Year)?.year?.toInt() },
+                    headers.undated.takeIf { sections.any { it.header == AlbumHeader.Undated } },
+                ) { y -> decade.format(y) }
+            } else {
+                letterCells(headers.symbol, keys.filterNotNull())
+            }
+        val state = rememberLazyStaggeredGridState()
+        val scope = rememberCoroutineScope()
+        var jumping by remember { mutableStateOf(false) }
+        if (jumping) {
+            JumpList(cells, keys.filterNotNull().toSet(), if (byYear) 2 else 4, { jumping = false }) { cell ->
+                jumping = false
+                val i = keys.indexOf(cell)
+                if (i >= 0) scope.launch { state.scrollToItem(at[i]) }
+            }
+        }
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
+            state = state,
             contentPadding = PaddingValues(start = Grid.left, end = Grid.right, bottom = Grid.spacing),
             horizontalArrangement = Arrangement.spacedBy(Grid.gutter),
             verticalItemSpacing = Grid.spacing,
         ) {
             sections.forEachIndexed { i, section ->
                 item(key = "h:$i", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
-                    SectionHeader(headers.text(section.header))
+                    SectionHeader(headers.text(section.header), keys[i] != null) { jumping = true }
                 }
                 section.albums.forEachIndexed { n, album ->
-                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) }
+                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) { openAlbum(album.id) } }
                     if (n == 0) item(key = "s:$i", contentType = "stagger") { Spacer(Modifier.height(stagger)) }
                 }
             }
@@ -256,19 +290,44 @@ private class HeaderWords(
             AlbumHeader.Compilations -> compilations
             AlbumHeader.UnknownArtist -> unknownArtist
         }
+
+    /**
+     * The jump list cell a header goes to: its decade, letter, or its artist's letter. The
+     * `Various Artists` and `unknown artist` groups have none.
+     */
+    fun jumpKey(
+        header: AlbumHeader,
+        decade: (Int) -> String,
+    ): String? =
+        when (header) {
+            is AlbumHeader.Year -> decade(header.year.toInt() / 10 * 10)
+            AlbumHeader.Undated -> undated
+            is AlbumHeader.Letter -> header.letter
+            AlbumHeader.Symbol -> symbol
+            is AlbumHeader.Artist -> header.letter ?: symbol
+            AlbumHeader.Compilations, AlbumHeader.UnknownArtist -> null
+        }
 }
 
+/** A section header; one with a jump cell opens the jump list. */
 @Composable
-private fun SectionHeader(text: String) {
+internal fun SectionHeader(
+    text: String,
+    jumps: Boolean,
+    modifier: Modifier = Modifier,
+    jump: () -> Unit,
+) {
+    val label = stringResource(R.string.jump_list)
     BasicText(
         text,
         style = Type.title,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier =
-            Modifier
+            modifier
                 .padding(top = 8.dp)
-                .semantics { heading() },
+                .semantics { heading() }
+                .then(if (jumps) Modifier.tiltPressable(onClickLabel = label, onClick = jump) else Modifier),
     )
 }
 
@@ -278,13 +337,21 @@ private fun AlbumTileView(
     album: AlbumTile,
     size: Dp,
     modifier: Modifier = Modifier,
+    open: () -> Unit,
 ) {
     val caption = album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) } ?: album.artist
     val label = listOf(album.title, caption).joinToString(", ")
     Column(
         modifier
             .width(size)
-            .clearAndSetSemantics { contentDescription = label },
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                onClick {
+                    open()
+                    true
+                }
+            }.tiltPressable(onClick = open),
     ) {
         val bitmap = album.coverPath?.let { thumbnail(it) }
         Art(album.title, bitmap, size)
@@ -302,7 +369,7 @@ private fun AlbumTileView(
 
 /** The cover with its edge light, or the outlined title when there's none. */
 @Composable
-private fun Art(
+internal fun Art(
     title: String,
     bitmap: ImageBitmap?,
     size: Dp,
@@ -338,10 +405,11 @@ private fun Art(
 
 /** The tile mirrored below it, faint and fading out. */
 @Composable
-private fun Reflection(
+internal fun Reflection(
     title: String,
     bitmap: ImageBitmap?,
     size: Dp,
+    strength: Float = Grid.REFLECTION_ALPHA,
 ) {
     val depth = size * Grid.REFLECTION_DEPTH
     Box(
@@ -350,7 +418,7 @@ private fun Reflection(
             .size(size, depth)
             .clipToBounds()
             .graphicsLayer {
-                alpha = Grid.REFLECTION_ALPHA
+                alpha = strength
                 compositingStrategy = CompositingStrategy.Offscreen
             }.drawWithContent {
                 drawContent()
@@ -382,7 +450,7 @@ private val thumbnails =
 
 /** A thumbnail file as an image, decoded off the main thread; null until then, or if it can't be. */
 @Composable
-private fun thumbnail(path: String): ImageBitmap? {
+internal fun thumbnail(path: String): ImageBitmap? {
     val cached = thumbnails.get(path)
     if (cached != null) return cached
     val loaded by produceState<ImageBitmap?>(null, path) {

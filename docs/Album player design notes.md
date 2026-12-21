@@ -63,7 +63,7 @@ The app reuses podist’s components as they are: pivot screen and header, tilt 
 | Track row | Number, title at 19 sp, length right-aligned in grey | The track artist shows in grey under the title only when it differs from the album artist |
 | Disc header | “disc 2” at 12 sp grey, lowercase | Only on multi-disc albums |
 | List head | One 19 sp line at the top of a list: the sort on the left (in `albums`, `year · A–Z · artist`, the current one white with ↓ for descending or ↑ for ascending, the others grey; on artist pages, the order toggle), `shuffle albums · shuffle songs` on the right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
-| Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. |
+| Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. Letters: `#`, A to Z, then any other letter the list has, four across. Decades: every decade from the oldest to the newest, then `no year` if there are undated albums, two across. A cell goes to the first header that files under it; an artist header files under its sort name’s letter, and `Various Artists` and `unknown artist` open no jump list. |
 | Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
 | Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
 | Queue block row | Album row with a block label: “album”, “playlist” or “shuffle” | The current block is expanded and its title is in the accent |
@@ -94,9 +94,9 @@ A `search` button opens a search line field; results come as you type, grouped a
 
 The artist’s name as a ghost title, then the artist image, over an `albums · about` pivot.
 
-- **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s covers.
-- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle and both shuffles, which apply to this artist only.
-- **about.** Offline, it shows what the library knows: album count, years active in the library, total length. With online artist info on, it adds the bio, related artists and official links (see Online features).
+- **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
+- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists) and both shuffles, which apply to this artist only. Each album is a row: its 56 dp cover, the title at 24 sp, and “year · N tracks · length”.
+- **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the bio, related artists and official links (see Online features).
 
 ### Album
 
@@ -158,6 +158,7 @@ The library is built from the folders the user picked, read tag by tag in the Ru
 - **Source.** Only folders picked through the system folder picker, held as persisted read (and, with file writing on, write) permissions. The scanner walks them, reads tags with lofty, and probes each file’s format.
 - **Rescans.** A rescan compares size and modified time and reads only what changed. It runs on app open (at most every 5 minutes, as in podist) and from settings.
 - **Cache.** Parsed tags and artwork thumbnails live in the no-backup directory (not the cache directory, which Android may clear while the library still points at them). They can always be rebuilt by a rescan.
+- **Stable ids.** Grouping rebuilds albums and artists after every scan, but each keeps its id: an album keeps the id its first track's album had, an artist the id of its name (case ignored). New ones get ids above every old one. Open pages, and later playlists and the queue, keep naming the same album or artist.
 - **Who does what.** Kotlin lists each picked folder through the storage access framework (one query per directory) and hands the whole listing to the Rust core, which forgets what is gone and returns the new and changed audio files. Kotlin opens each of those and passes its file descriptor; Rust reads it with lofty and stores the result. Directories are listed, and files opened, 8 at a time: on the emulator (API 31, the test library), opening a file through the provider cost about 7 ms one at a time and about 1.5 ms with 8 threads, close to direct file access; a call between Kotlin and Rust costs 10 to 20 µs, so the number of calls doesn't matter.
 - **Field names.** Tags are stored under Vorbis comment names (`ALBUMARTIST`, `MUSICBRAINZ_ALBUMID`, …) whatever the format, so grouping reads one set of names. lofty's format-independent tag keeps only the fields it knows; fields it doesn't (such as `ITUNES_CDDB_1`) are not stored yet, which the details view's “every field” will need.
 - **Folders don't nest.** A folder picked inside one already picked is not added, and settings says why (“not added: Music/Rock is inside Music, so groovist already reads it”). A folder picked around ones already picked replaces them, and settings says so. Either way each file is read once.
@@ -191,7 +192,7 @@ The sort key is, in order: ORIGINALDATE (or ORIGINALYEAR, or ID3’s TDOR), then
 
 ### Release types
 
-The RELEASETYPE tag (MusicBrainz style: album, ep, single, live, compilation) decides an album’s section on the artist page. Untagged albums count as albums. A `fix this album` match fills the type in.
+The RELEASETYPE tag (MusicBrainz style: album, ep, single, live, compilation) decides an album’s section on the artist page. Untagged albums count as albums. A tag holding several types (Picard writes “album; live” in ID3, or one value per type in Vorbis comments) takes the first, except that a `live` or `compilation` after `album` wins, so a live album lists under `live`. Types without a section of their own (broadcast, other, soundtrack…) list under `albums`; the album page still shows the tagged type. A `fix this album` match fills the type in.
 
 ### Artwork
 

@@ -18,10 +18,12 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.App
@@ -72,7 +74,40 @@ private fun StartupError(message: String) {
     }
 }
 
-/** The library, and settings one level over it; back returns. */
+/** A screen opened over the library: an album or an artist. */
+private sealed interface Screen {
+    data class Album(
+        val id: Long,
+    ) : Screen
+
+    data class Artist(
+        val id: Long,
+    ) : Screen
+}
+
+/** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
+private fun Modifier.onlyIf(shown: Boolean): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { if (shown) placeable.place(0, 0) }
+    }
+
+/** The open screens, saved as `a12 r4` (album 12, then artist 4 over it). */
+private fun parseStack(saved: String): List<Screen> =
+    saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
+        val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
+        if (s[0] == 'a') Screen.Album(id) else Screen.Artist(id)
+    }
+
+private fun saveStack(stack: List<Screen>): String =
+    stack.joinToString(" ") {
+        when (it) {
+            is Screen.Album -> "a${it.id}"
+            is Screen.Artist -> "r${it.id}"
+        }
+    }
+
+/** The library, with albums, artists and settings opened over it; back returns. */
 @Composable
 private fun Home(
     crashDir: String,
@@ -80,21 +115,42 @@ private fun Home(
     scanner: Scanner,
 ) {
     var settings by rememberSaveable { mutableStateOf(false) }
+    // Albums and artists opened over the library, last on top.
+    var saved by rememberSaveable { mutableStateOf("") }
+    val stack = parseStack(saved)
+    val push = { s: Screen -> saved = saveStack(stack + s) }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
+    BackHandler(enabled = !settings && stack.isNotEmpty()) { saved = saveStack(stack.dropLast(1)) }
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
-        if (settings) SettingsScreen(crashDir, scanner) else Library(pivot, core, scanner) { settings = true }
+        val openAlbum = { id: Long -> push(Screen.Album(id)) }
+        val openArtist = { id: Long -> push(Screen.Artist(id)) }
+        // Every layer stays composed, so the ones under the top keep their place (scroll,
+        // sort, loaded lists); only the top one is placed.
+        val covered = settings || stack.isNotEmpty()
+        Box(Modifier.onlyIf(!covered)) { Library(pivot, core, scanner, openAlbum, openArtist) { settings = true } }
+        stack.forEachIndexed { i, screen ->
+            key(i, screen) {
+                Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
+                    when (screen) {
+                        is Screen.Album -> AlbumScreen(core, screen.id, openArtist)
+                        is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
+                    }
+                }
+            }
+        }
+        if (settings) SettingsScreen(crashDir, scanner)
     }
 }
 
 /**
- * `albums · artists · playlists`. `artists` and `playlists` are empty until they land. The
+ * `albums · artists · playlists`. `playlists` is empty until it lands. The
  * `settings` action at the foot is provisional: where it sits is settled with `search` in
  * M1's design rounds.
  */
@@ -103,6 +159,8 @@ private fun Library(
     state: PagerState,
     core: App,
     scanner: Scanner,
+    openAlbum: (Long) -> Unit,
+    openArtist: (Long) -> Unit,
     openSettings: () -> Unit,
 ) {
     val labels =
@@ -113,7 +171,11 @@ private fun Library(
         )
     Column(Modifier.fillMaxSize()) {
         PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) { page ->
-            if (page.mod(PAGES) == 0) AlbumsPage(core, scanner) else Box(Modifier.fillMaxSize())
+            when (page.mod(PAGES)) {
+                0 -> AlbumsPage(core, scanner, openAlbum)
+                1 -> ArtistsPage(core, scanner, openArtist)
+                else -> Box(Modifier.fillMaxSize())
+            }
         }
         Action(stringResource(R.string.settings), Modifier.padding(horizontal = Space.margin), onClick = openSettings)
     }
