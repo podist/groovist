@@ -382,25 +382,31 @@ fn cover<'a>(album: &AlbumArt, images: &'a Images) -> Option<Cover<'a>> {
     let named = COVER_NAMES
         .iter()
         .find_map(|n| found.iter().find(|i| i.stem == *n));
+    // Artist photos and back or disc scans are never taken for the front.
+    let fronts: Vec<&Img> = found
+        .iter()
+        .filter(|i| i.stem != ARTIST_NAME && !is_scan(&i.stem))
+        .collect();
     let title = plain(&album.title);
     let after_album = || {
-        found.iter().find(|i| {
-            let stem = plain(&i.stem);
-            !title.is_empty() && (stem == title || stem.ends_with(&title))
+        fronts.iter().copied().find(|i| {
+            // The whole name, or what follows "Artist - ".
+            let last = i.stem.rsplit(" - ").next().unwrap_or(&i.stem);
+            !title.is_empty() && (plain(&i.stem) == title || plain(last) == title)
         })
     };
-    let only = || match found.as_slice() {
-        [one]
-            if !one
-                .stem
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|w| NOT_FRONT.contains(&w)) =>
-        {
-            Some(one)
-        }
+    let only = || match (found.as_slice(), fronts.as_slice()) {
+        ([_], [one]) => Some(*one),
         _ => None,
     };
     named.or_else(after_album).or_else(only).map(Cover::File)
+}
+
+/// Whether an image's name marks a back, disc or booklet scan: a word starting with one
+/// of [`NOT_FRONT`] (`CD1`, `Disc2`, `BackCover`).
+fn is_scan(stem: &str) -> bool {
+    stem.split(|c: char| !c.is_alphanumeric())
+        .any(|w| NOT_FRONT.iter().any(|n| w.starts_with(n)))
 }
 
 /// Artist images: each `artist` image goes to the one first album artist of every album
@@ -723,7 +729,18 @@ mod tests {
         track(&mut db, "P/1.flac", "Pea", "A", "1", None);
         unread_at(&mut db, "P/Pea.jpg");
         image_at(&mut db, "P/folder.jpg", 6);
+        // Short titles don't match scans; back and disc scans and artist photos never count.
+        track(&mut db, "Q/1.flac", "1", "A", "1", None);
+        unread_at(&mut db, "Q/scan001.jpg");
+        unread_at(&mut db, "Q/x.jpg");
+        track(&mut db, "R/1.flac", "Are", "A", "1", None);
+        unread_at(&mut db, "R/Back - Are.jpg");
+        track(&mut db, "S/1.flac", "Es", "A", "1", None);
+        unread_at(&mut db, "S/CD1.jpg");
+        track(&mut db, "T/1.flac", "Tee", "A", "1", None);
+        image_at(&mut db, "T/artist.jpg", 9);
         db.regroup().unwrap();
+        assert_eq!(album_cover(&db, "Tee"), None);
         assert_eq!(album_cover(&db, "Kintsugi"), None);
         assert_eq!(album_cover(&db, "Pea"), Some(6));
         let wanted = db.wanted_art().unwrap();
