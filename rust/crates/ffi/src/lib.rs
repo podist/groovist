@@ -122,6 +122,41 @@ pub struct AlbumSection {
     pub albums: Vec<AlbumTile>,
 }
 
+/// One track on an album page.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrackRow {
+    pub id: i64,
+    pub disc: u32,
+    pub number: Option<u32>,
+    pub title: String,
+    /// Set only when it differs from the album's artist.
+    pub artist: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// An album page (BRW-7, BRW-8).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AlbumPage {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    /// The first album artist; null for a compilation.
+    pub artist_id: Option<i64>,
+    pub year: Option<u32>,
+    /// This release's year, when it differs from [`Self::year`] (a reissue).
+    pub release_year: Option<u32>,
+    pub release_type: String,
+    pub duration_ms: u64,
+    pub cover_path: Option<String>,
+    /// The codec, bit depth and sample rate every track shares; null where they differ.
+    pub codec: Option<String>,
+    pub bit_depth: Option<u32>,
+    pub sample_rate: Option<u32>,
+    /// Whether the tracks span more than one disc (disc headers show).
+    pub multi_disc: bool,
+    pub tracks: Vec<TrackRow>,
+}
+
 impl From<ScanEntry> for scan::Entry {
     fn from(e: ScanEntry) -> Self {
         Self {
@@ -316,6 +351,46 @@ impl App {
                     .collect(),
             })
             .collect())
+    }
+
+    /// An album's page; null if it's gone (a rescan removed it).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn album_page(&self, id: i64) -> Result<Option<AlbumPage>, AppError> {
+        let Some(p) = self.db().album_page(id)? else {
+            return Ok(None);
+        };
+        let multi_disc = p.tracks.iter().any(|t| t.disc != 1);
+        Ok(Some(AlbumPage {
+            id: p.id,
+            title: p.title,
+            artist: p.artist,
+            artist_id: p.artist_id,
+            year: p.year,
+            release_year: p.release_year,
+            release_type: p.release_type,
+            duration_ms: p.duration_ms,
+            cover_path: p
+                .cover
+                .map(|h| self.art.path(&h).to_string_lossy().into_owned()),
+            codec: p.format.codec,
+            bit_depth: p.format.bit_depth,
+            sample_rate: p.format.sample_rate,
+            multi_disc,
+            tracks: p
+                .tracks
+                .into_iter()
+                .map(|t| TrackRow {
+                    id: t.id,
+                    disc: t.disc,
+                    number: t.number,
+                    title: t.title,
+                    artist: t.artist,
+                    duration_ms: t.duration_ms,
+                })
+                .collect(),
+        }))
     }
 
     /// How many tracks the library holds.
@@ -618,6 +693,16 @@ mod tests {
             assert_eq!(cover.parent(), Some(art_dir.as_path()));
             assert!(cover.exists());
         }
+        let id = app.albums(AlbumSort::Year, true).unwrap()[0].albums[0].id;
+        let page = app.album_page(id).unwrap().unwrap();
+        assert_eq!(
+            (page.title.as_str(), page.codec.as_deref(), page.bit_depth),
+            ("Record", Some("flac"), Some(16))
+        );
+        assert!(!page.multi_disc);
+        assert_eq!(page.tracks.len(), 1);
+        assert!(page.cover_path.is_some());
+        assert_eq!(app.album_page(id + 1).unwrap(), None);
     }
 
     #[test]

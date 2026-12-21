@@ -40,6 +40,27 @@
     <string name="album_caption">%1$s · %2$d</string>
     <string name="albums_empty">no albums yet: add a folder in settings</string>
 
+    <!-- The album page. -->
+    <string name="album_gone">this album isn’t in the library any more</string>
+    <string name="album_this_release">this release %1$d</string>
+    <plurals name="album_tracks">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <string name="album_disc">disc %1$d</string>
+    <string name="length_minutes">%1$d min</string>
+    <string name="length_hours">%1$d h %2$d min</string>
+    <string name="length_track">%1$d:%2$02d</string>
+    <string name="format_bits">%1$d-bit</string>
+    <string name="format_khz">%1$s kHz</string>
+    <string name="codec_flac" translatable="false">FLAC</string>
+    <string name="codec_alac" translatable="false">ALAC</string>
+    <string name="codec_pcm" translatable="false">PCM</string>
+    <string name="codec_mp3" translatable="false">MP3</string>
+    <string name="codec_aac" translatable="false">AAC</string>
+    <string name="codec_opus" translatable="false">Opus</string>
+    <string name="codec_vorbis" translatable="false">Vorbis</string>
+
     <string name="settings_crash">crash reports</string>
     <string name="crash_none">no crash reports</string>
     <string name="crash_none_value">groovist hasn’t crashed, or the reports were cleared</string>

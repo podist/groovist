@@ -80,16 +80,24 @@ private fun Home(
     scanner: Scanner,
 ) {
     var settings by rememberSaveable { mutableStateOf(false) }
+    // The album open over the library, if any.
+    var album by rememberSaveable { mutableStateOf<Long?>(null) }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
+    BackHandler(enabled = !settings && album != null) { album = null }
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
-        if (settings) SettingsScreen(crashDir, scanner) else Library(pivot, core, scanner) { settings = true }
+        val open = album
+        when {
+            settings -> SettingsScreen(crashDir, scanner)
+            open != null -> AlbumScreen(core, open)
+            else -> Library(pivot, core, scanner, openAlbum = { album = it }) { settings = true }
+        }
     }
 }
 
@@ -103,6 +111,7 @@ private fun Library(
     state: PagerState,
     core: App,
     scanner: Scanner,
+    openAlbum: (Long) -> Unit,
     openSettings: () -> Unit,
 ) {
     val labels =
@@ -113,7 +122,7 @@ private fun Library(
         )
     Column(Modifier.fillMaxSize()) {
         PivotScreen(labels, state, Modifier.weight(1f).padding(top = 8.dp)) { page ->
-            if (page.mod(PAGES) == 0) AlbumsPage(core, scanner) else Box(Modifier.fillMaxSize())
+            if (page.mod(PAGES) == 0) AlbumsPage(core, scanner, openAlbum) else Box(Modifier.fillMaxSize())
         }
         Action(stringResource(R.string.settings), Modifier.padding(horizontal = Space.margin), onClick = openSettings)
     }

@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: MIT
+package io.github.groovist.app
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.groovist.app.core.AlbumPage
+import io.github.groovist.app.core.App
+import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.TrackRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** How strong the album page's reflection is (design notes "Album art"). */
+private const val PAGE_REFLECTION = 0.3f
+
+/** The album page reads, until it loads; or the album is gone. */
+private sealed interface Loaded {
+    data object Loading : Loaded
+
+    data object Gone : Loaded
+
+    data class Page(
+        val page: AlbumPage,
+    ) : Loaded
+}
+
+/** An album: art on its reflection, title, artist, facts, format line and tracks (BRW-7, BRW-8). */
+@Composable
+fun AlbumScreen(
+    core: App,
+    id: Long,
+) {
+    val loaded by produceState<Loaded>(Loaded.Loading, id) {
+        value =
+            withContext(Dispatchers.IO) {
+                try {
+                    core.albumPage(id)?.let { Loaded.Page(it) } ?: Loaded.Gone
+                } catch (_: AppException) {
+                    Loaded.Gone
+                }
+            }
+    }
+    when (val l = loaded) {
+        Loaded.Loading -> Unit
+        Loaded.Gone ->
+            BasicText(
+                stringResource(R.string.album_gone),
+                style = Type.body.copy(color = Palette.secondary),
+                modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
+            )
+        is Loaded.Page -> Album(l.page)
+    }
+}
+
+@Composable
+private fun Album(page: AlbumPage) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val art = maxWidth - Space.margin * 2
+        LazyColumn(Modifier.fillMaxSize()) {
+            item(key = "art") {
+                Column(Modifier.padding(start = Space.margin, end = Space.margin, top = Space.margin)) {
+                    val bitmap = page.coverPath?.let { thumbnail(it) }
+                    Column(Modifier.clearAndSetSemantics {}) {
+                        Art(page.title, bitmap, art)
+                        Reflection(page.title, bitmap, art, PAGE_REFLECTION)
+                    }
+                    BasicText(page.title, style = Type.title, modifier = Modifier.semantics { heading() })
+                    BasicText(page.artist, style = Type.item, modifier = Modifier.padding(top = 4.dp))
+                    BasicText(facts(page), style = Type.meta, modifier = Modifier.padding(top = 8.dp))
+                    formatLine(page)?.let { BasicText(it, style = Type.meta) }
+                    Spacer(Modifier.height(Space.rowGap))
+                }
+            }
+            var disc = 0u
+            for (track in page.tracks) {
+                if (page.multiDisc && track.disc != disc) {
+                    disc = track.disc
+                    val d = disc
+                    item(key = "d$d") { DiscHeader(d.toInt()) }
+                }
+                item(key = track.id) { TrackRowView(track) }
+            }
+        }
+    }
+}
+
+/** “1973 · this release 2011 · album · 11 tracks · 45 min”. */
+@Composable
+private fun facts(page: AlbumPage): String {
+    val parts = mutableListOf<String>()
+    page.year?.let { parts += it.toString() }
+    page.releaseYear?.let { parts += stringResource(R.string.album_this_release, it.toInt()) }
+    parts += page.releaseType
+    parts += pluralStringResource(R.plurals.album_tracks, page.tracks.size, page.tracks.size)
+    parts += length(page.durationMs)
+    return parts.joinToString(" · ")
+}
+
+/** “45 min”, or “1 h 12 min”. */
+@Composable
+private fun length(ms: ULong): String {
+    val minutes = ((ms.toLong() + 30_000) / 60_000).toInt()
+    return if (minutes < 60) {
+        stringResource(R.string.length_minutes, minutes)
+    } else {
+        stringResource(R.string.length_hours, minutes / 60, minutes % 60)
+    }
+}
+
+/** “FLAC · 24-bit · 96 kHz”: only what every track shares; null if nothing is. */
+@Composable
+private fun formatLine(page: AlbumPage): String? {
+    val parts = mutableListOf<String>()
+    page.codec?.let { parts += codecName(it) }
+    page.bitDepth?.let { parts += stringResource(R.string.format_bits, it.toInt()) }
+    page.sampleRate?.let { hz ->
+        val khz = hz.toInt() / 1000.0
+        val text = if (khz % 1.0 == 0.0) khz.toInt().toString() else khz.toString()
+        parts += stringResource(R.string.format_khz, text)
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+@Composable
+private fun codecName(codec: String): String =
+    when (codec) {
+        "flac" -> stringResource(R.string.codec_flac)
+        "alac" -> stringResource(R.string.codec_alac)
+        "pcm" -> stringResource(R.string.codec_pcm)
+        "mp3" -> stringResource(R.string.codec_mp3)
+        "aac" -> stringResource(R.string.codec_aac)
+        "opus" -> stringResource(R.string.codec_opus)
+        "vorbis" -> stringResource(R.string.codec_vorbis)
+        else -> codec
+    }
+
+/** “disc 2”, only on multi-disc albums. */
+@Composable
+private fun DiscHeader(disc: Int) {
+    BasicText(
+        stringResource(R.string.album_disc, disc),
+        style = Type.meta,
+        modifier =
+            Modifier
+                .padding(start = Space.margin, end = Space.margin, top = Space.rowGap)
+                .semantics { heading() },
+    )
+}
+
+/** Number, title (and the track's artist when it differs), length. */
+@Composable
+private fun TrackRowView(track: TrackRow) {
+    val length = trackLength(track.durationMs)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Space.touch)
+            .padding(horizontal = Space.margin, vertical = 6.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.Top,
+    ) {
+        BasicText(
+            track.number?.toString().orEmpty(),
+            style = Type.item.copy(color = Palette.secondary),
+            modifier = Modifier.width(36.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            BasicText(track.title, style = Type.item, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            track.artist?.let { BasicText(it, style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        BasicText(length, style = Type.item.copy(color = Palette.secondary), modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+/** “3:07”. */
+@Composable
+private fun trackLength(ms: ULong): String {
+    val seconds = ((ms.toLong() + 500) / 1000).toInt()
+    return stringResource(R.string.length_track, seconds / 60, seconds % 60)
+}

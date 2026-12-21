@@ -174,7 +174,7 @@ impl Db {
                     id: r.get(0)?,
                     title,
                     artist: r.get(2)?,
-                    year: date.as_deref().and_then(|d| d.get(..4)?.parse().ok()),
+                    year: year_of(date.as_deref()),
                     cover: r.get(4)?,
                 },
                 date,
@@ -183,6 +183,140 @@ impl Db {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+/// One track on an album page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackRow {
+    pub id: i64,
+    /// The disc (1 when untagged) and the track number, if tagged.
+    pub disc: u32,
+    pub number: Option<u32>,
+    /// TITLE, else the file name without its extension.
+    pub title: String,
+    /// The track's ARTIST values joined, when they differ from the album's artist.
+    pub artist: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// The audio format the album's tracks share, for the format line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Format {
+    /// The codec (`flac`, `mp3`, …), if every track has the same one.
+    pub codec: Option<String>,
+    /// Bit depth and sample rate, each if every track has the same.
+    pub bit_depth: Option<u32>,
+    pub sample_rate: Option<u32>,
+}
+
+/// An album page (BRW-7, BRW-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumPage {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    /// The first album artist, to open from the page; none for a compilation.
+    pub artist_id: Option<i64>,
+    /// The original year (the sort date's) and, for a reissue, this release's year.
+    pub year: Option<u32>,
+    pub release_year: Option<u32>,
+    pub release_type: String,
+    pub duration_ms: u64,
+    pub cover: Option<Vec<u8>>,
+    pub format: Format,
+    /// In disc and track order.
+    pub tracks: Vec<TrackRow>,
+}
+
+/// The year of a date (`1999`, `1999-05-01`).
+fn year_of(date: Option<&str>) -> Option<u32> {
+    date.and_then(|d| d.get(..4)?.parse().ok())
+}
+
+/// The value every item shares, if they all have the same one.
+fn shared<T: PartialEq + Clone>(mut items: impl Iterator<Item = Option<T>>) -> Option<T> {
+    let first = items.next()??;
+    items.all(|x| x.as_ref() == Some(&first)).then_some(first)
+}
+
+impl Db {
+    /// An album's page, or none if there's no such album (a rescan removed it).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn album_page(&self, id: i64) -> Result<Option<AlbumPage>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.title, a.artist, a.sort_date, a.release_date, a.release_type,
+                    a.duration_ms, a.cover,
+                    (SELECT artist_id FROM library.album_artist WHERE album_id = a.id AND ord = 0)
+             FROM library.album a WHERE a.id = ?1",
+        )?;
+        let mut rows = stmt.query([id])?;
+        let Some(r) = rows.next()? else {
+            return Ok(None);
+        };
+        let sort_date: Option<String> = r.get(2)?;
+        let release_date: Option<String> = r.get(3)?;
+        let year = year_of(sort_date.as_deref());
+        let release_year = year_of(release_date.as_deref()).filter(|y| Some(*y) != year);
+        let artist: String = r.get(1)?;
+        let mut page = AlbumPage {
+            id,
+            title: r.get(0)?,
+            artist_id: r.get(7)?,
+            year,
+            release_year,
+            release_type: r.get(4)?,
+            duration_ms: u64::try_from(r.get::<_, i64>(5)?).unwrap_or(0),
+            cover: r.get(6)?,
+            format: Format {
+                codec: None,
+                bit_depth: None,
+                sample_rate: None,
+            },
+            tracks: Vec::new(),
+            artist,
+        };
+        let mut formats = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.disc, t.number, t.rel_path, t.duration_ms, t.codec, t.bit_depth,
+                    t.sample_rate,
+                    (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'TITLE'
+                     ORDER BY ord LIMIT 1),
+                    (SELECT group_concat(value, ', ') FROM
+                       (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'ARTIST'
+                        ORDER BY ord))
+             FROM library.track t WHERE t.album_id = ?1
+             ORDER BY coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path",
+        )?;
+        let mut rows = stmt.query([id])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(3)?;
+            let file = path.rsplit('/').next().unwrap_or(&path);
+            let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+            let title: Option<String> = r.get(8)?;
+            let artist: Option<String> = r.get(9)?;
+            formats.push((
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<u32>>(6)?,
+                r.get::<_, Option<u32>>(7)?,
+            ));
+            page.tracks.push(TrackRow {
+                id: r.get(0)?,
+                disc: r.get::<_, Option<u32>>(1)?.unwrap_or(1),
+                number: r.get(2)?,
+                title: title.unwrap_or_else(|| stem.to_owned()),
+                artist: artist.filter(|a| fold(a) != fold(&page.artist)),
+                duration_ms: u64::try_from(r.get::<_, Option<i64>>(4)?.unwrap_or(0)).unwrap_or(0),
+            });
+        }
+        page.format = Format {
+            codec: shared(formats.iter().map(|f| f.0.clone())),
+            bit_depth: shared(formats.iter().map(|f| f.1)),
+            sample_rate: shared(formats.iter().map(|f| f.2)),
+        };
+        Ok(Some(page))
     }
 }
 
@@ -326,6 +460,88 @@ mod tests {
             down[0],
             (Header::Artist("Zed".into()), vec!["alpha", "1999 Mix"])
         );
+    }
+
+    #[test]
+    fn an_album_page_has_its_tracks_in_order_and_a_shared_format() {
+        let mut db = Db::open_in_memory().unwrap();
+        let t = |db: &mut Db, path: &str, extra: &[(&str, &str)]| {
+            let mut tags = vec![
+                ("ALBUM", "Live"),
+                ("ALBUMARTIST", "Band"),
+                ("DATE", "2011"),
+                ("ORIGINALDATE", "1973"),
+            ];
+            tags.extend_from_slice(extra);
+            album(db, path, &tags);
+        };
+        t(
+            &mut db,
+            "a/2-01 x.flac",
+            &[
+                ("DISCNUMBER", "2"),
+                ("TRACKNUMBER", "1"),
+                ("TITLE", "Encore"),
+            ],
+        );
+        t(
+            &mut db,
+            "a/1-02.flac",
+            &[
+                ("TRACKNUMBER", "2"),
+                ("ARTIST", "band"),
+                ("TITLE", "Second"),
+            ],
+        );
+        t(
+            &mut db,
+            "a/1-01 Opener.flac",
+            &[
+                ("TRACKNUMBER", "1"),
+                ("ARTIST", "Band"),
+                ("ARTIST", "Guest"),
+            ],
+        );
+        db.regroup().unwrap();
+        let id = db.albums(AlbumSort::Year, true).unwrap()[0].albums[0].id;
+        let page = db.album_page(id).unwrap().unwrap();
+        assert_eq!(
+            (page.title.as_str(), page.artist.as_str()),
+            ("Live", "Band")
+        );
+        assert!(page.artist_id.is_some());
+        assert_eq!((page.year, page.release_year), (Some(1973), Some(2011)));
+        assert_eq!(page.duration_ms, 3);
+        let rows: Vec<(u32, Option<u32>, &str, Option<&str>)> = page
+            .tracks
+            .iter()
+            .map(|t| (t.disc, t.number, t.title.as_str(), t.artist.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, Some(1), "1-01 Opener", Some("Band, Guest")),
+                (1, Some(2), "Second", None),
+                (2, Some(1), "Encore", None),
+            ]
+        );
+        assert_eq!(
+            page.format,
+            Format {
+                codec: Some("flac".into()),
+                bit_depth: None,
+                sample_rate: None
+            }
+        );
+        assert_eq!(db.album_page(id + 100).unwrap(), None);
+    }
+
+    #[test]
+    fn shared_needs_every_value_equal() {
+        assert_eq!(shared([Some(1), Some(1)].into_iter()), Some(1));
+        assert_eq!(shared([Some(1), Some(2)].into_iter()), None);
+        assert_eq!(shared([Some(1), None].into_iter()), None);
+        assert_eq!(shared(std::iter::empty::<Option<u8>>()), None);
     }
 
     #[test]

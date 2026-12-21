@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -101,6 +102,7 @@ private const val ORDER_KEY = "album_order"
 fun AlbumsPage(
     core: App,
     scanner: Scanner,
+    openAlbum: (Long) -> Unit,
 ) {
     var sort by remember { mutableStateOf<AlbumSort?>(null) }
     var ascending by remember { mutableStateOf(false) }
@@ -152,7 +154,7 @@ fun AlbumsPage(
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
             )
         } else {
-            AlbumGrid(list)
+            AlbumGrid(list, openAlbum)
         }
     }
 }
@@ -208,7 +210,10 @@ private fun ListHead(
  * column lower, the albums then alternate, and the next header lands below the taller column.
  */
 @Composable
-private fun AlbumGrid(sections: List<AlbumSection>) {
+private fun AlbumGrid(
+    sections: List<AlbumSection>,
+    openAlbum: (Long) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tile = (maxWidth - Grid.left - Grid.right - Grid.gutter) / 2
         // The item spacing comes on top of the spacer.
@@ -232,7 +237,7 @@ private fun AlbumGrid(sections: List<AlbumSection>) {
                     SectionHeader(headers.text(section.header))
                 }
                 section.albums.forEachIndexed { n, album ->
-                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) }
+                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) { openAlbum(album.id) } }
                     if (n == 0) item(key = "s:$i", contentType = "stagger") { Spacer(Modifier.height(stagger)) }
                 }
             }
@@ -278,13 +283,21 @@ private fun AlbumTileView(
     album: AlbumTile,
     size: Dp,
     modifier: Modifier = Modifier,
+    open: () -> Unit,
 ) {
     val caption = album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) } ?: album.artist
     val label = listOf(album.title, caption).joinToString(", ")
     Column(
         modifier
             .width(size)
-            .clearAndSetSemantics { contentDescription = label },
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                onClick {
+                    open()
+                    true
+                }
+            }.tiltPressable(onClick = open),
     ) {
         val bitmap = album.coverPath?.let { thumbnail(it) }
         Art(album.title, bitmap, size)
@@ -302,7 +315,7 @@ private fun AlbumTileView(
 
 /** The cover with its edge light, or the outlined title when there's none. */
 @Composable
-private fun Art(
+internal fun Art(
     title: String,
     bitmap: ImageBitmap?,
     size: Dp,
@@ -338,10 +351,11 @@ private fun Art(
 
 /** The tile mirrored below it, faint and fading out. */
 @Composable
-private fun Reflection(
+internal fun Reflection(
     title: String,
     bitmap: ImageBitmap?,
     size: Dp,
+    strength: Float = Grid.REFLECTION_ALPHA,
 ) {
     val depth = size * Grid.REFLECTION_DEPTH
     Box(
@@ -350,7 +364,7 @@ private fun Reflection(
             .size(size, depth)
             .clipToBounds()
             .graphicsLayer {
-                alpha = Grid.REFLECTION_ALPHA
+                alpha = strength
                 compositingStrategy = CompositingStrategy.Offscreen
             }.drawWithContent {
                 drawContent()
@@ -382,7 +396,7 @@ private val thumbnails =
 
 /** A thumbnail file as an image, decoded off the main thread; null until then, or if it can't be. */
 @Composable
-private fun thumbnail(path: String): ImageBitmap? {
+internal fun thumbnail(path: String): ImageBitmap? {
     val cached = thumbnails.get(path)
     if (cached != null) return cached
     val loaded by produceState<ImageBitmap?>(null, path) {
