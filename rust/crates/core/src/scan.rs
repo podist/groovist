@@ -96,6 +96,9 @@ const AUDIO: &[&str] = &[
     "flac", "wav", "aif", "aiff", "aifc", "m4a", "mp3", "aac", "ogg", "oga", "opus",
 ];
 
+/// The tags that say what a file is: with none of them, its path is asked (LIB-16).
+pub(crate) const NAMING: &[&str] = &["TITLE", "ARTIST", "ALBUMARTIST", "ALBUM"];
+
 /// Whether the scanner reads this file, by its extension.
 #[must_use]
 pub fn is_audio(rel_path: &str) -> bool {
@@ -327,13 +330,23 @@ impl Db {
         tx.execute("DELETE FROM library.tag WHERE track_id = ?1", [id])?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO library.tag (track_id, field, ord, value) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO library.tag (track_id, field, ord, value, inferred)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             let mut ords: HashMap<&str, i64> = HashMap::new();
             for (field, value) in &track.tags {
                 let ord = ords.entry(field).or_insert(0);
-                insert.execute(params![id, field, *ord, value])?;
+                insert.execute(params![id, field, *ord, value, false])?;
                 *ord += 1;
+            }
+            // A file with none of the tags that say what it is: what its path says (LIB-16).
+            // Only fields the file lacks: its own TRACKNUMBER or DATE stays.
+            if !track.tags.iter().any(|(f, _)| NAMING.contains(&f.as_str())) {
+                for (field, value) in crate::from_path::tags(&entry.rel_path) {
+                    if !ords.contains_key(field.as_str()) {
+                        insert.execute(params![id, field, 0, value, true])?;
+                    }
+                }
             }
         }
         tx.commit()?;

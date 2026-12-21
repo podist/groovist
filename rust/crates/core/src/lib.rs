@@ -6,6 +6,7 @@ pub mod art;
 pub mod crash;
 pub mod db;
 pub mod folders;
+pub mod from_path;
 pub mod group;
 pub mod hash;
 pub mod library;

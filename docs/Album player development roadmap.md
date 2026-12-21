@@ -59,7 +59,7 @@ M1 turns the user’s folders into a browsable album-first library, with no play
 - Accessibility from the first screen: TalkBack labels, 48 dp targets, sp text at the largest font size, and “remove animations”. Every later milestone’s screens must meet them too. Checked 2026-12-21 on the emulator (API 31) on every M1 screen: every clickable element has a label (its own or merged from its text) and is at least 48 dp; the list head and the album page's track numbers were fixed to hold font scale 2.0 (Android 14's largest) without clipping; every animation goes through "remove animations". Compose scales text above about 24 sp less than smaller text at large font sizes (nonlinear font scaling), so headers barely grow; that is Android's intended behaviour. TalkBack itself is on the physical-device checklist: the emulator image has no TalkBack.
 - Design rounds on the grid offset, reflection and edge light values, and where the `search` button sits. Round 1 done 2026-12-21: bigger section headers, the sort reduced to the current one on the right, bigger covers on artist pages, settings as a bottom-left cog, `search` to sit top left (done with search).
 
-Closes: LIB-1 to LIB-15, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
+Closes: LIB-1 to LIB-16, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
 
 **Exit criteria**
 
