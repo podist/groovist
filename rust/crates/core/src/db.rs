@@ -35,6 +35,7 @@ const USERDATA: &[&str] = &[include_str!("db/userdata_v1.sql")];
 const LIBRARY: &[&str] = &[
     include_str!("db/library_v1.sql"),
     include_str!("db/library_v2.sql"),
+    include_str!("db/library_v3.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -205,10 +206,17 @@ mod tests {
         );
         assert_eq!(
             tables(&db, "library"),
-            ["album", "artist", "tag", "track", "unreadable"]
+            [
+                "album",
+                "album_artist",
+                "artist",
+                "tag",
+                "track",
+                "unreadable"
+            ]
         );
         assert_eq!(version(&db, "main"), 1);
-        assert_eq!(version(&db, "library"), 2);
+        assert_eq!(version(&db, "library"), 3);
     }
 
     #[test]
@@ -331,7 +339,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 2);
+        assert_eq!(version(&db, "library"), 3);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
@@ -340,7 +348,14 @@ mod tests {
         let db = Db::open(&user, &lib).unwrap();
         assert_eq!(
             tables(&db, "library"),
-            ["album", "artist", "tag", "track", "unreadable"]
+            [
+                "album",
+                "album_artist",
+                "artist",
+                "tag",
+                "track",
+                "unreadable"
+            ]
         );
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
     }

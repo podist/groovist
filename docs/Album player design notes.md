@@ -177,7 +177,8 @@ Everything in `userdata.db` points at tracks through one `track_ref` table (the 
 - **Folders don’t decide.** The scanner walks every subfolder and assumes no layout: artist/album, flat, label/year/album or a mix all work, and the user is never asked how the library is organised. Folders matter only to tell apart albums whose tags look the same.
 - **Multi-disc and split albums.** Tracks with the same album key merge into one album wherever they sit (disc subfolders such as “CD1” and “Disc 2”, or one flat folder), as long as their disc and track numbers don’t collide. They are ordered by disc then track number.
 - **Compilations.** An album artist of “Various Artists” or the compilation flag makes a compilation. It lists under `compilations` and on each track artist’s page under `appears on`.
-- **Artists.** The album artist is the unit of the artist list. Multi-value artist tags are kept as separate artists; “feat.” in a single string is left as written.
+- **Artists.** The album artist is the unit of the artist list. Multi-value artist tags are kept as separate artists. Featured artists belong to the track: “Band feat. Guest” (also “ft.”, “featuring”, in brackets or not) files the album or single under Band, and the track keeps its artist as written.
+- **Details settled in M1.** A track with no year (DATE) never splits an album: it joins whichever edition it fits. An album's first track by disc and number spells its title and album artists. Artist names that differ only in case are one artist, spelled as first seen; a sort tag (ALBUMARTISTSORT, or ARTISTSORT when the artist stands in for a missing album artist) wins over a sort name made from the name. A compilation flag keys the album on Various Artists, so its tracks stay together whatever their artists. DATE falls back to YEAR. An untagged disc number counts as disc 1, and unnumbered tracks come after numbered ones. A track with no album tag is a single of its own, titled by its title, wherever it sits (the user's choice: loose files beside an artist's albums are usually singles; the online lookup can identify them later).
 
 ### Chronological order
 
@@ -315,6 +316,8 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Search is a button, not a pull-down gesture | The user’s choice |
 | Theme copied from podist, then groovist’s own | The app will differ enough that a shared library would only constrain both |
 | Shared audio crates in their own repository, as a git dependency | One engine for both apps; crates.io publishing can come later |
+| A track with no album tag is a single | The user's choice: offline, nothing better identifies it; an online lookup can later |
+| Featured artists don't change an album's artist | The user's choice: they're shown per track |
 | Kotlin lists and opens files; Rust decides what to read and reads it from a file descriptor | Measured: the provider's calls dominate and parallelise; Rust↔Kotlin calls are too cheap to matter. The user's choice after the check |
 | Tracks keyed by relative path plus a content hash | Folder permissions are not restored from a backup, so URIs can’t be keys |
 | Sort by original release date | A remaster otherwise lands in the wrong decade |
