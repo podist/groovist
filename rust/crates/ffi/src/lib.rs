@@ -206,8 +206,6 @@ pub struct ReleaseSection {
 pub struct ArtistPage {
     pub id: i64,
     pub name: String,
-    pub image_path: Option<String>,
-    pub cover_paths: Vec<String>,
     pub sections: Vec<ReleaseSection>,
     /// `about`, offline: its own albums, their first and last years and total length.
     pub album_count: u32,
@@ -463,8 +461,6 @@ impl App {
         Ok(Some(ArtistPage {
             id: p.id,
             name: p.name,
-            image_path: p.image.map(|h| self.art_file(&h)),
-            cover_paths: p.covers.iter().map(|h| self.art_file(h)).collect(),
             sections: p
                 .sections
                 .into_iter()

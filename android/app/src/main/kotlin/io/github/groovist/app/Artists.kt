@@ -272,7 +272,7 @@ private fun Artist(
 
 private const val ARTIST_PAGES = 2
 
-/** The artist image, the order toggle, then releases by type. */
+/** The order toggle, then releases by type. */
 @Composable
 private fun ArtistAlbums(
     page: ArtistPage,
@@ -282,11 +282,6 @@ private fun ArtistAlbums(
 ) {
     val order = stringResource(if (ascending) R.string.order_oldest else R.string.order_newest)
     LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "image") {
-            Box(Modifier.padding(horizontal = Space.margin).clearAndSetSemantics {}) {
-                ArtistImage(page.name, page.imagePath, page.coverPaths, 120.dp)
-            }
-        }
         item(key = "order") {
             // On the right, as the albums view's sort.
             Box(Modifier.fillMaxWidth().padding(end = Space.margin), contentAlignment = Alignment.CenterEnd) {

@@ -92,9 +92,9 @@ A `search` icon, pinned at the top left of the library, opens a search line fiel
 
 ### Artist
 
-The artist’s name as a ghost title, then the artist image, over an `albums · about` pivot.
+The artist’s name as a ghost title over an `albums · about` pivot. The page shows no artist image: the album covers carry it.
 
-- **Artist image.** In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
+- **Artist image** (in the `artists` list). In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
 - **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists) and both shuffles, which apply to this artist only. Each album is a row: its 140 dp cover, the title at 24 sp (up to two lines), and “year · N tracks · length”. The order toggle sits on the right, as in `albums`.
 - **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the bio, related artists and official links (see Online features).
 
@@ -323,6 +323,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Files are the truth; edits go to the library first | Non-destructive, and works on read-only storage |
 | Writing to files is a user setting, off by default | Writing changes the user’s files; the user decides |
 | Settings is a cog at the bottom left of the library; `search` an icon pinned top left | The user's call in the first design round: a `settings` action across the foot of every page looked plastered on, and the grid is long |
+| The artist page has no artist image | The user's call in design round 3: the album covers under it are the bigger, better picture |
 | The albums sort shows only the current sort, on the right: its name cycles, its arrow flips | The user's call in the first design round: all three options at once looked odd |
 | Library only from folders the user picks | Predictable scope, no surprise podcasts or voice notes, no media index quirks |
 | No assumed folder layout; albums group by tags | Users organise music many ways; the user gives folders and the app does the traversal |
