@@ -340,9 +340,12 @@ impl Db {
                 *ord += 1;
             }
             // A file with none of the tags that say what it is: what its path says (LIB-16).
+            // Only fields the file lacks: its own TRACKNUMBER or DATE stays.
             if !track.tags.iter().any(|(f, _)| NAMING.contains(&f.as_str())) {
                 for (field, value) in crate::from_path::tags(&entry.rel_path) {
-                    insert.execute(params![id, field, 0, value, true])?;
+                    if !ords.contains_key(field.as_str()) {
+                        insert.execute(params![id, field, 0, value, true])?;
+                    }
                 }
             }
         }

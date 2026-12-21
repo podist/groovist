@@ -1060,6 +1060,12 @@ mod tests {
         );
         album(&mut db, &format!("{dir} - 01 Sonic Drift '02.wav"), &[]);
         album(&mut db, "Messages/20250607_190706.mp3", &[]);
+        // Only a track number of its own: it keeps it, and the path gives the rest.
+        album(
+            &mut db,
+            "Band - Record/07 Song.wav",
+            &[("TRACKNUMBER", "3")],
+        );
         // Its own tags win: nothing is taken from the path.
         album(
             &mut db,
@@ -1077,6 +1083,7 @@ mod tests {
             tiles,
             [
                 ("Heaven's Gate 3-16", "Heaven's Gate", 2),
+                ("Record", "Band", 1),
                 ("Tagged", "Someone", 1)
             ]
         );
@@ -1105,8 +1112,17 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        // Title, artist, album and number for each of the two.
-        assert_eq!(inferred, 8);
+        // Title, artist, album and number for each of the two; the third, all but its number.
+        assert_eq!(inferred, 11);
+        let numbers: Vec<u32> = db
+            .conn
+            .prepare("SELECT number FROM library.track WHERE rel_path LIKE 'Band - Record/%'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(numbers, [3]);
     }
 
     #[test]

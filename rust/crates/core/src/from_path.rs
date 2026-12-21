@@ -9,7 +9,9 @@
 //! - **Folders**, below the picked folder only. A `CD1` or `Disc 2` folder gives the disc and
 //!   is passed over. The album's folder, cleaned of `[FLAC]`-style notes, with a `(2015)`
 //!   taken as the year, reads as `Year - Artist - Album`, `Artist - Album`, `Artist--Album`
-//!   or `Album`; the folder above it can give the artist.
+//!   or `Album`; the folder above it gives the artist only when the album's folder is dated or
+//!   holds disc folders. When the folders and the name give different artists, the folders'
+//!   is the album artist (a compilation stays one album).
 //! - A folder gives the album only when the folders also give an artist, so a loose file in
 //!   `Messages` or `Downloads` doesn't become an album of that name. With no artist from any
 //!   source nothing is taken: such a file stays one with no tags (LIB-15).
@@ -29,7 +31,14 @@ pub fn tags(rel_path: &str) -> Vec<(String, String)> {
 
     let name = name(stem);
     let folder = dirs.last().map(|d| folder(d));
-    let above = (dirs.len() >= 2).then(|| clean(dirs[dirs.len() - 2]).0);
+    // The folder above names the artist only under what is plainly an album's folder: a
+    // dated one, or one holding disc folders. Otherwise it's just where things were put
+    // (`WhatsApp/WhatsApp Voice Notes`, `Recordings/2025`).
+    let albumish = disc.is_some()
+        || folder
+            .as_ref()
+            .is_some_and(|f| f.year.is_some() && !f.album.is_empty());
+    let above = (albumish && dirs.len() >= 2).then(|| clean(dirs[dirs.len() - 2]).0);
     let folder_artist = folder
         .as_ref()
         .and_then(|f| f.artist.clone())
@@ -50,8 +59,15 @@ pub fn tags(rel_path: &str) -> Vec<(String, String)> {
 
     let mut out = vec![
         ("TITLE".to_owned(), name.title),
-        ("ARTIST".to_owned(), artist),
+        ("ARTIST".to_owned(), artist.clone()),
     ];
+    // The folders name one artist and the file another (`VA - Summer Hits/01 Band - Song`):
+    // the folder's is the album's, so the tracks stay one album.
+    if let Some(album_artist) =
+        folder_artist.filter(|a| name.artist.is_some() && a.to_lowercase() != artist.to_lowercase())
+    {
+        out.push(("ALBUMARTIST".to_owned(), album_artist));
+    }
     if let Some(album) = album {
         out.push(("ALBUM".to_owned(), album));
     }
@@ -201,9 +217,9 @@ fn folder(dir: &str) -> Folder {
             album: (*album).to_owned(),
             year,
         },
-        [artist, album, ..] => Folder {
+        [artist, album @ ..] => Folder {
             artist: Some((*artist).to_owned()),
-            album: (*album).to_owned(),
+            album: album.join(" - "),
             year,
         },
     }
@@ -235,9 +251,12 @@ fn clean(dir: &str) -> (String, Option<String>) {
         text = text.trim_end().trim_end_matches(['-', ' ']).to_owned();
     }
     // `Band Discography`: the folder holds the band's albums.
-    let len = text.len();
-    if len > 12 && text[len - 12..].eq_ignore_ascii_case(" discography") {
-        text.truncate(len - 12);
+    let cut = text.len().saturating_sub(12);
+    if text
+        .get(cut..)
+        .is_some_and(|end| end.eq_ignore_ascii_case(" discography"))
+    {
+        text.truncate(cut);
     }
     (text, year)
 }
@@ -396,7 +415,31 @@ mod tests {
     }
 
     #[test]
+    fn compilations_keep_together_and_long_folders_keep_their_ends() {
+        let t = tags("VA - Summer Hits/01 Band A - Song.mp3");
+        assert_eq!(tag(&t, "ALBUMARTIST"), Some("VA"));
+        assert_eq!(tag(&t, "ARTIST"), Some("Band A"));
+        assert_eq!(tag(&t, "ALBUM"), Some("Summer Hits"));
+        // The same artist twice is no compilation.
+        assert_eq!(
+            tag(&tags("Band - Album/01 Band - Song.mp3"), "ALBUMARTIST"),
+            None
+        );
+        assert_eq!(folder("Band - A Record - Live").album, "A Record - Live");
+        // Not on a character's middle.
+        assert_eq!(clean("東京事変!").0, "東京事変!");
+        assert_eq!(clean("Sigur Rós Discography").0, "Sigur Rós");
+    }
+
+    #[test]
     fn a_folder_alone_is_no_album() {
+        // Folders above loose files name nothing.
+        assert_eq!(tags("WhatsApp/WhatsApp Voice Notes/PTT-20250607.opus"), []);
+        assert_eq!(tags("Recordings/2025/memo.m4a"), []);
+        assert_eq!(
+            read("Music/Downloads/Some Band - 04 Song.mp3"),
+            some([Some("Some Band"), None, Some("4"), Some("Song"), None, None])
+        );
         // No artist anywhere: a voice note, a recording. Nothing is taken.
         assert_eq!(tags("Messages/20250607_190706.mp3"), []);
         assert_eq!(tags("christmas somewhere.wav"), []);
