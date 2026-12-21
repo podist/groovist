@@ -4,13 +4,13 @@
 //! what they are: `Artist - Album - 01 Title.wav`, or `01 Title.mp3` in an
 //! `Artist - Album` folder.
 //!
-//! - **File name.** `Artist - Album - 01 Title`, `Artist - 01 Title`, `01 Title`,
-//!   `01 - Title`, `1. Title`.
+//! - **File name.** `Artist - Album - 01 Title`, `Artist - 01 Title`, `01 Artist - Title`,
+//!   `01 Title`, `01 - Title`, `1. Title`; ` _ ` reads as ` - `.
 //! - **Folders**, below the picked folder only. A `CD1` or `Disc 2` folder gives the disc and
 //!   is passed over. The album's folder, cleaned of `[FLAC]`-style notes, with a `(2015)`
 //!   taken as the year, reads as `Year - Artist - Album`, `Artist - Album`, `Artist--Album`
-//!   or `Album`; the folder above it gives the artist only when the album's folder is dated or
-//!   holds disc folders. When the folders and the name give different artists, the folders'
+//!   or `Album`; the folder above it gives the artist only when the album's folder is dated,
+//!   holds disc folders, or its files name that artist. When the folders and the name give different artists, the folders'
 //!   is the album artist (a compilation stays one album).
 //! - A folder gives the album only when the folders also give an artist, so a loose file in
 //!   `Messages` or `Downloads` doesn't become an album of that name. With no artist from any
@@ -32,13 +32,22 @@ pub fn tags(rel_path: &str) -> Vec<(String, String)> {
     let name = name(stem);
     let folder = dirs.last().map(|d| folder(d));
     // The folder above names the artist only under what is plainly an album's folder: a
-    // dated one, or one holding disc folders. Otherwise it's just where things were put
-    // (`WhatsApp/WhatsApp Voice Notes`, `Recordings/2025`).
+    // dated one, or one holding disc folders; or when the file names that same artist
+    // (`The Danger O's/Play Their Hits/01-The Danger O's _ Song`). Otherwise it's just where
+    // things were put (`WhatsApp/WhatsApp Voice Notes`, `Recordings/2025`).
     let albumish = disc.is_some()
         || folder
             .as_ref()
             .is_some_and(|f| f.year.is_some() && !f.album.is_empty());
-    let above = (albumish && dirs.len() >= 2).then(|| clean(dirs[dirs.len() - 2]).0);
+    let above = (dirs.len() >= 2)
+        .then(|| clean(dirs[dirs.len() - 2]).0)
+        .filter(|a| {
+            albumish
+                || name
+                    .artist
+                    .as_ref()
+                    .is_some_and(|n| n.to_lowercase() == a.to_lowercase())
+        });
     let folder_artist = folder
         .as_ref()
         .and_then(|f| f.artist.clone())
@@ -93,6 +102,8 @@ struct Name {
 }
 
 fn name(stem: &str) -> Name {
+    // ` _ ` stands for a separator a file system wouldn't take (`Artist / Title`).
+    let stem = stem.replace(" _ ", " - ");
     let parts: Vec<&str> = stem.split(" - ").map(str::trim).collect();
     match parts.as_slice() {
         // `01 - Title`
@@ -410,6 +421,34 @@ mod tests {
                 Some("Odessa"),
                 None,
                 Some("2011")
+            ])
+        );
+    }
+
+    #[test]
+    fn underscores_separate_and_an_artist_folder_named_in_the_file_counts() {
+        assert_eq!(
+            read("The Danger O's/Play Their Hits/01-The Danger O's _ Birthday Shoes.wav"),
+            some([
+                Some("The Danger O's"),
+                Some("Play Their Hits"),
+                Some("1"),
+                Some("Birthday Shoes"),
+                None,
+                None
+            ])
+        );
+        assert_eq!(
+            read(
+                "The Danger O's/The Danger O's - Present A Sequence/05-The Danger O's _ Linolium Mile.wav"
+            ),
+            some([
+                Some("The Danger O's"),
+                Some("Present A Sequence"),
+                Some("5"),
+                Some("Linolium Mile"),
+                None,
+                None
             ])
         );
     }
