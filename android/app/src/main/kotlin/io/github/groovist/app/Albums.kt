@@ -3,6 +3,7 @@ package io.github.groovist.app
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -131,6 +132,10 @@ fun AlbumsPage(
                 }
             }
     }
+
+    // The library is usable once the grid has its albums: Android reports the time from launch
+    // ("Fully drawn" in logcat), which is how the cold start target is measured (PRF-2).
+    ReportDrawnWhen { sections != null }
 
     val scope = rememberCoroutineScope()
 

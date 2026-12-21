@@ -4,8 +4,10 @@ package io.github.groovist.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.util.Log
 import androidx.core.net.toUri
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
@@ -257,6 +259,14 @@ class Scanner(
     }
 
     private suspend fun scanAll(): ScanState {
+        // Each phase's time goes to logcat, to check the scan targets (PRF-1).
+        var mark = SystemClock.elapsedRealtime()
+
+        fun phase(what: String) {
+            val now = SystemClock.elapsedRealtime()
+            Log.i(TAG, "scan: $what in ${now - mark} ms")
+            mark = now
+        }
         mutableState.value = ScanState.Listing
         val folders = withContext(Dispatchers.IO) { core.folders() }
         val unreachable = mutableListOf<String>()
@@ -277,6 +287,7 @@ class Scanner(
                     Triple(folder, listing, core.planScan(folder.docId, entries))
                 }
             }
+        phase("listed ${work.sumOf { it.second.size }} files and planned")
         val total = plans.sumOf { it.third.size }
         val done = AtomicInteger()
         mutableState.value = ScanState.Reading(0, total)
@@ -292,7 +303,9 @@ class Scanner(
                     }
                 }.awaitAll()
         }
+        phase("read $total files")
         withContext(Dispatchers.IO) { core.regroup() }
+        phase("grouped")
         // Albums still without a cover may use an image the scan only noted: read those, then
         // group again so they get it.
         val wanted = withContext(Dispatchers.IO) { core.wantedArt() }
@@ -306,6 +319,7 @@ class Scanner(
                     .awaitAll()
             }
             withContext(Dispatchers.IO) { core.regroup() }
+            phase("read ${wanted.size} images and grouped again")
         }
         return withContext(Dispatchers.IO) { ScanState.Done(core.trackCount(), unreachable) }
     }
@@ -428,6 +442,7 @@ class Scanner(
          */
         fun folderKey(tree: Uri): String = "${tree.authority}/${DocumentsContract.getTreeDocumentId(tree)}"
 
+        const val TAG = "groovist"
         const val PARALLEL = 8
         const val DUE_MS = 5 * 60 * 1000L
         const val LAST_SCAN = "last_scan_ms"
