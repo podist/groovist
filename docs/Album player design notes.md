@@ -63,7 +63,7 @@ The app reuses podist’s components as they are: pivot screen and header, tilt 
 | Track row | Number, title at 19 sp, length right-aligned in grey | The track artist shows in grey under the title only when it differs from the album artist |
 | Disc header | “disc 2” at 12 sp grey, lowercase | Only on multi-disc albums |
 | List head | One 19 sp line at the top of a list: the sort on the left (in `albums`, `year · A–Z · artist`, the current one white with ↓ for descending or ↑ for ascending, the others grey; on artist pages, the order toggle), `shuffle albums · shuffle songs` on the right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
-| Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. |
+| Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. Letters: `#`, A to Z, then any other letter the list has, four across. Decades: every decade from the oldest to the newest, then `no year` if there are undated albums, two across. A cell goes to the first header that files under it; an artist header files under its sort name’s letter, and `Various Artists` and `unknown artist` open no jump list. |
 | Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
 | Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
 | Queue block row | Album row with a block label: “album”, “playlist” or “shuffle” | The current block is expanded and its title is in the accent |

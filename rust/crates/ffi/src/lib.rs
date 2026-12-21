@@ -95,11 +95,19 @@ impl From<AlbumSort> for library::AlbumSort {
 /// `Compilations`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum AlbumHeader {
-    Year { year: u32 },
+    Year {
+        year: u32,
+    },
     Undated,
-    Letter { letter: String },
+    Letter {
+        letter: String,
+    },
     Symbol,
-    Artist { name: String },
+    /// `letter`: the letter its sort name files under, for the jump list; null for `#`.
+    Artist {
+        name: String,
+        letter: Option<String>,
+    },
     Compilations,
     UnknownArtist,
 }
@@ -590,7 +598,7 @@ fn header(h: library::Header) -> AlbumHeader {
         library::Header::Undated => AlbumHeader::Undated,
         library::Header::Letter(letter) => AlbumHeader::Letter { letter },
         library::Header::Symbol => AlbumHeader::Symbol,
-        library::Header::Artist(name) => AlbumHeader::Artist { name },
+        library::Header::Artist(name, letter) => AlbumHeader::Artist { name, letter },
         library::Header::Compilations => AlbumHeader::Compilations,
         library::Header::UnknownArtist => AlbumHeader::UnknownArtist,
     }
@@ -793,6 +801,7 @@ mod tests {
                 AlbumSort::Artist,
                 AlbumHeader::Artist {
                     name: "Band".into(),
+                    letter: Some("B".into()),
                 },
             ),
         ] {

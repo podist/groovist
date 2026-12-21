@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,21 +86,33 @@ fun ArtistsPage(
         return
     }
     val symbol = stringResource(R.string.header_symbol)
-    LazyColumn(Modifier.fillMaxSize()) {
-        var last: AlbumHeader? = null
+    val letterOf = { a: ArtistRow -> (a.header as? AlbumHeader.Letter)?.letter ?: symbol }
+    // Where each letter's header sits in the list.
+    val at = mutableMapOf<String, Int>()
+    var index = 0
+    for (artist in list) {
+        if (at.putIfAbsent(letterOf(artist), index) == null) index++
+        index++
+    }
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var jumping by remember { mutableStateOf(false) }
+    if (jumping) {
+        JumpList(letterCells(symbol, at.keys), at.keys, 4, { jumping = false }) { cell ->
+            jumping = false
+            at[cell]?.let { scope.launch { state.scrollToItem(it) } }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = state) {
+        var last: String? = null
         for (artist in list) {
-            if (artist.header != last) {
-                last = artist.header
-                val text = (artist.header as? AlbumHeader.Letter)?.letter ?: symbol
-                item(key = "h:$text") {
-                    BasicText(
-                        text,
-                        style = Type.title,
-                        modifier =
-                            Modifier
-                                .padding(start = Space.margin, top = 12.dp, bottom = 8.dp)
-                                .semantics { heading() },
-                    )
+            val letter = letterOf(artist)
+            if (letter != last) {
+                last = letter
+                item(key = "h:$letter") {
+                    SectionHeader(letter, true, Modifier.padding(start = Space.margin, top = 4.dp, bottom = 8.dp)) {
+                        jumping = true
+                    }
                 }
             }
             item(key = artist.id) { ArtistRowView(artist) { openArtist(artist.id) } }

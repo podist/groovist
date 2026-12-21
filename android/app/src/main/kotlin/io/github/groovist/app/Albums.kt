@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -154,7 +156,8 @@ fun AlbumsPage(
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
             )
         } else {
-            AlbumGrid(list, openAlbum)
+            // A new sort starts at the top.
+            key(current, ascending) { AlbumGrid(list, openAlbum) }
         }
     }
 }
@@ -225,16 +228,42 @@ private fun AlbumGrid(
                 compilations = stringResource(R.string.header_compilations),
                 unknownArtist = stringResource(R.string.header_unknown_artist),
             )
+        val decade = stringResource(R.string.header_decade)
+        // Each section's jump cell, and where its header sits in the grid.
+        val keys = sections.map { headers.jumpKey(it.header) { y -> decade.format(y) } }
+        val at =
+            sections.runningFold(0) { i, s -> i + 1 + s.albums.size + if (s.albums.isEmpty()) 0 else 1 }
+        val byYear = sections.any { it.header is AlbumHeader.Year || it.header == AlbumHeader.Undated }
+        val cells =
+            if (byYear) {
+                decadeCells(
+                    sections.mapNotNull { (it.header as? AlbumHeader.Year)?.year?.toInt() },
+                    headers.undated.takeIf { sections.any { it.header == AlbumHeader.Undated } },
+                ) { y -> decade.format(y) }
+            } else {
+                letterCells(headers.symbol, keys.filterNotNull())
+            }
+        val state = rememberLazyStaggeredGridState()
+        val scope = rememberCoroutineScope()
+        var jumping by remember { mutableStateOf(false) }
+        if (jumping) {
+            JumpList(cells, keys.filterNotNull().toSet(), if (byYear) 2 else 4, { jumping = false }) { cell ->
+                jumping = false
+                val i = keys.indexOf(cell)
+                if (i >= 0) scope.launch { state.scrollToItem(at[i]) }
+            }
+        }
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
+            state = state,
             contentPadding = PaddingValues(start = Grid.left, end = Grid.right, bottom = Grid.spacing),
             horizontalArrangement = Arrangement.spacedBy(Grid.gutter),
             verticalItemSpacing = Grid.spacing,
         ) {
             sections.forEachIndexed { i, section ->
                 item(key = "h:$i", span = StaggeredGridItemSpan.FullLine, contentType = "header") {
-                    SectionHeader(headers.text(section.header))
+                    SectionHeader(headers.text(section.header), keys[i] != null) { jumping = true }
                 }
                 section.albums.forEachIndexed { n, album ->
                     item(key = album.id, contentType = "album") { AlbumTileView(album, tile) { openAlbum(album.id) } }
@@ -261,19 +290,44 @@ private class HeaderWords(
             AlbumHeader.Compilations -> compilations
             AlbumHeader.UnknownArtist -> unknownArtist
         }
+
+    /**
+     * The jump list cell a header goes to: its decade, letter, or its artist's letter. The
+     * `Various Artists` and `unknown artist` groups have none.
+     */
+    fun jumpKey(
+        header: AlbumHeader,
+        decade: (Int) -> String,
+    ): String? =
+        when (header) {
+            is AlbumHeader.Year -> decade(header.year.toInt() / 10 * 10)
+            AlbumHeader.Undated -> undated
+            is AlbumHeader.Letter -> header.letter
+            AlbumHeader.Symbol -> symbol
+            is AlbumHeader.Artist -> header.letter ?: symbol
+            AlbumHeader.Compilations, AlbumHeader.UnknownArtist -> null
+        }
 }
 
+/** A section header; one with a jump cell opens the jump list. */
 @Composable
-private fun SectionHeader(text: String) {
+internal fun SectionHeader(
+    text: String,
+    jumps: Boolean,
+    modifier: Modifier = Modifier,
+    jump: () -> Unit,
+) {
+    val label = stringResource(R.string.jump_list)
     BasicText(
         text,
         style = Type.title,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier =
-            Modifier
+            modifier
                 .padding(top = 8.dp)
-                .semantics { heading() },
+                .semantics { heading() }
+                .then(if (jumps) Modifier.tiltPressable(onClickLabel = label, onClick = jump) else Modifier),
     )
 }
 

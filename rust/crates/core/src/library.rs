@@ -31,8 +31,9 @@ pub enum Header {
     Letter(String),
     /// Titles starting with a digit or a symbol (“#”).
     Symbol,
-    /// An album artist's name as tagged.
-    Artist(String),
+    /// An album artist's name as tagged, and the letter its sort name files under for the
+    /// jump list (none for `#`).
+    Artist(String, Option<String>),
     /// Compilations, which have no album artist (“Various Artists”).
     Compilations,
     /// Albums that aren't compilations but have no artist tag at all (“unknown artist”).
@@ -139,7 +140,13 @@ impl Db {
                 AlbumSort::Year => row.tile.year.map_or(Header::Undated, Header::Year),
                 AlbumSort::Title => letter(&row.title_key),
                 AlbumSort::Artist => match &row.artist {
-                    Some((_, name, _)) => Header::Artist(name.clone()),
+                    Some((_, name, key)) => Header::Artist(
+                        name.clone(),
+                        match letter(key) {
+                            Header::Letter(l) => Some(l),
+                            _ => None,
+                        },
+                    ),
                     None if row.compilation => Header::Compilations,
                     None => Header::UnknownArtist,
                 },
@@ -675,11 +682,20 @@ mod tests {
         assert_eq!(
             shape(&db.albums(AlbumSort::Artist, true).unwrap()),
             [
-                (Header::Artist("Ace".into()), vec!["Undated"]),
+                (
+                    Header::Artist("Ace".into(), Some("A".into())),
+                    vec!["Undated"]
+                ),
                 // "The Band" sorts as "band".
-                (Header::Artist("The Band".into()), vec!["Beta", "Échos"]),
+                (
+                    Header::Artist("The Band".into(), Some("B".into())),
+                    vec!["Beta", "Échos"]
+                ),
                 (Header::Compilations, vec!["Hits"]),
-                (Header::Artist("Zed".into()), vec!["alpha", "1999 Mix"]),
+                (
+                    Header::Artist("Zed".into(), Some("Z".into())),
+                    vec!["alpha", "1999 Mix"]
+                ),
                 (Header::UnknownArtist, vec!["“Heroes”"]),
             ]
         );
@@ -687,7 +703,10 @@ mod tests {
         let down = shape(&down);
         assert_eq!(
             down[0],
-            (Header::Artist("Zed".into()), vec!["alpha", "1999 Mix"])
+            (
+                Header::Artist("Zed".into(), Some("Z".into())),
+                vec!["alpha", "1999 Mix"]
+            )
         );
     }
 

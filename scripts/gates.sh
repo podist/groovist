@@ -36,7 +36,8 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
 done
 gate android-deps . ./scripts/check-android-deps.sh
 # Release too: it's what F-Droid ships, and only it runs R8 with the JNA/UniFFI keep rules.
-gate gradle android ./gradlew ktlintCheck lint testDebugUnitTest assembleDebug assembleRelease
+# The app has flavors, so its unit tests are per flavor; testDebugUnitTest only reaches bindings.
+gate gradle android ./gradlew ktlintCheck lint testDebugUnitTest testStandardDebugUnitTest testOfflineDebugUnitTest assembleDebug assembleRelease
 # Inside rust/, so the pinned toolchain (and its llvm-tools) reads the profile.
 gate uncovered rust cargo llvm-cov report --show-missing-lines
 
