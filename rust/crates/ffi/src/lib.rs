@@ -2,10 +2,13 @@
 //! The UniFFI surface Kotlin calls (the only bridge to Rust). Thin: each function hands
 //! straight to `groovist-core`.
 
+use std::fs::File;
+use std::os::fd::{BorrowedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use groovist_core::db::{Db, DbError};
+use groovist_core::scan;
 
 uniffi::setup_scaffolding!();
 
@@ -33,6 +36,26 @@ pub enum AppError {
     Db(#[from] DbError),
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// One file in a picked folder's listing, as the document provider reported it.
+#[derive(uniffi::Record)]
+pub struct ScanEntry {
+    /// The path below the picked folder, `/`-separated.
+    pub rel_path: String,
+    pub size: u64,
+    /// Last modified, in ms since 1970.
+    pub mtime_ms: i64,
+}
+
+impl From<ScanEntry> for scan::Entry {
+    fn from(e: ScanEntry) -> Self {
+        Self {
+            rel_path: e.rel_path,
+            size: e.size,
+            mtime_ms: e.mtime_ms,
+        }
+    }
 }
 
 /// Writes every later Rust panic to `dir` as a crash report (PRV-9). Call first thing, before
@@ -116,6 +139,56 @@ impl App {
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
         Ok(self.db().set_setting(key, value)?)
     }
+
+    /// Takes the whole listing of the picked folder `folder` (its document ID): forgets
+    /// tracks no longer in it and returns the paths of the audio files to read, new or
+    /// changed (LIB-3). Pass each to [`App::scan_file`].
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn plan_scan(
+        &self,
+        folder: &str,
+        entries: Vec<ScanEntry>,
+    ) -> Result<Vec<String>, AppError> {
+        let entries: Vec<scan::Entry> = entries.into_iter().map(Into::into).collect();
+        Ok(self.db().plan_scan(folder, &entries)?)
+    }
+
+    /// Reads the file open as `fd` and stores it as `entry` of `folder`. Returns false if
+    /// it isn't readable audio (it's then skipped until it changes). The caller keeps `fd`
+    /// open for the call and closes it after. Safe on several threads at once: the file is
+    /// read before the database is locked.
+    ///
+    /// # Errors
+    /// If `fd` isn't an open file, or SQLite fails.
+    pub fn scan_file(&self, folder: &str, entry: ScanEntry, fd: RawFd) -> Result<bool, AppError> {
+        let entry = scan::Entry::from(entry);
+        let read = scan::read(borrow_file(fd)?);
+        let mut db = self.db();
+        if let Ok(track) = read {
+            db.store_track(folder, &entry, &track)?;
+            Ok(true)
+        } else {
+            db.store_unreadable(folder, &entry)?;
+            Ok(false)
+        }
+    }
+}
+
+/// A file of our own on the same open file as `fd`, which the caller keeps open and
+/// closes: closing ours leaves theirs open.
+fn borrow_file(fd: RawFd) -> std::io::Result<File> {
+    if fd < 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("not a file descriptor: {fd}"),
+        ));
+    }
+    // SAFETY: the caller keeps `fd` open for the whole call (see `App::scan_file`), and
+    // it isn't -1, so it may be borrowed for this statement; the duplicate is our own.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+    Ok(File::from(borrowed.try_clone_to_owned()?))
 }
 
 impl App {
@@ -130,6 +203,9 @@ impl App {
 mod tests {
     use super::*;
 
+    /// No paths.
+    const NONE: [&str; 0] = [];
+
     fn dirs(name: &str) -> AppConfig {
         let root = std::env::temp_dir().join(format!("groovist-ffi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -140,6 +216,55 @@ mod tests {
             userdata_dir: user.to_string_lossy().into_owned(),
             library_dir: lib.to_string_lossy().into_owned(),
         }
+    }
+
+    fn data(name: &str) -> File {
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data");
+        File::open(core.join(name)).unwrap()
+    }
+
+    fn entry(rel_path: &str) -> ScanEntry {
+        ScanEntry {
+            rel_path: rel_path.to_owned(),
+            size: 1,
+            mtime_ms: 1,
+        }
+    }
+
+    #[test]
+    fn scans_files_by_descriptor() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("scan")).unwrap();
+        let listing = vec![entry("a.flac"), entry("b.flac"), entry("notes.txt")];
+        assert_eq!(app.plan_scan("f", listing).unwrap(), ["a.flac", "b.flac"]);
+        let good = data("flac16.flac");
+        assert!(
+            app.scan_file("f", entry("a.flac"), good.as_raw_fd())
+                .unwrap()
+        );
+        let bad = data("broken.flac");
+        assert!(
+            !app.scan_file("f", entry("b.flac"), bad.as_raw_fd())
+                .unwrap()
+        );
+        // Both remembered: nothing to read until they change.
+        assert_eq!(
+            app.plan_scan("f", vec![entry("a.flac"), entry("b.flac")])
+                .unwrap(),
+            NONE
+        );
+        // The caller's descriptor is still open.
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut &good, &mut rest).unwrap();
+    }
+
+    #[test]
+    fn a_negative_descriptor_is_an_error() {
+        let app = App::new(dirs("badfd")).unwrap();
+        let Err(err) = app.scan_file("f", entry("a.flac"), -1) else {
+            panic!("read from fd -1");
+        };
+        assert!(err.to_string().starts_with("file: "), "{err}");
     }
 
     #[test]

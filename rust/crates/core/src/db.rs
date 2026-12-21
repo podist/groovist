@@ -32,12 +32,15 @@ pub enum DbError {
 const USERDATA: &[&str] = &[include_str!("db/userdata_v1.sql")];
 
 /// `library.db` migrations (table names qualified with `library.`).
-const LIBRARY: &[&str] = &[include_str!("db/library_v1.sql")];
+const LIBRARY: &[&str] = &[
+    include_str!("db/library_v1.sql"),
+    include_str!("db/library_v2.sql"),
+];
 
 /// The app's databases on one connection.
 #[derive(Debug)]
 pub struct Db {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Db {
@@ -200,9 +203,12 @@ mod tests {
                 "track_ref"
             ]
         );
-        assert_eq!(tables(&db, "library"), ["album", "artist", "tag", "track"]);
+        assert_eq!(
+            tables(&db, "library"),
+            ["album", "artist", "tag", "track", "unreadable"]
+        );
         assert_eq!(version(&db, "main"), 1);
-        assert_eq!(version(&db, "library"), 1);
+        assert_eq!(version(&db, "library"), 2);
     }
 
     #[test]
@@ -325,14 +331,17 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 1);
+        assert_eq!(version(&db, "library"), 2);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
 
         std::fs::write(&file, b"this is not a database, just bytes, enough of them").unwrap();
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(tables(&db, "library"), ["album", "artist", "tag", "track"]);
+        assert_eq!(
+            tables(&db, "library"),
+            ["album", "artist", "tag", "track", "unreadable"]
+        );
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
     }
 

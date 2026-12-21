@@ -12,5 +12,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+lofty = "0.26.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 thiserror = "2.0.21"
