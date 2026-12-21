@@ -237,13 +237,30 @@ impl Db {
             }
         }
         let mut read = Vec::new();
-        for e in entries
-            .iter()
-            .filter(|e| is_audio(&e.rel_path) || crate::art::is_art_image(&e.rel_path))
         {
-            let stamp = (i64::try_from(e.size).unwrap_or(i64::MAX), e.mtime_ms);
-            if known.remove(&e.rel_path) != Some(Some(stamp)) {
-                read.push(e.rel_path.clone());
+            // Other images are only noted (unread) until an album turns out to need one.
+            let mut note = tx.prepare(
+                "INSERT INTO library.image (folder, rel_path, size, mtime_ms, hash)
+                 VALUES (?1, ?2, ?3, ?4, NULL)
+                 ON CONFLICT (folder, rel_path) DO UPDATE SET
+                   size = excluded.size, mtime_ms = excluded.mtime_ms, hash = NULL",
+            )?;
+            let mut readable =
+                tx.prepare("DELETE FROM library.unreadable WHERE folder = ?1 AND rel_path = ?2")?;
+            for e in entries
+                .iter()
+                .filter(|e| is_audio(&e.rel_path) || crate::art::is_image(&e.rel_path))
+            {
+                let stamp = (i64::try_from(e.size).unwrap_or(i64::MAX), e.mtime_ms);
+                if known.remove(&e.rel_path) == Some(Some(stamp)) {
+                    continue;
+                }
+                if is_audio(&e.rel_path) || crate::art::read_at_once(&e.rel_path) {
+                    read.push(e.rel_path.clone());
+                } else {
+                    readable.execute([folder, &e.rel_path])?;
+                    note.execute(params![folder, e.rel_path, stamp.0, stamp.1])?;
+                }
             }
         }
         {
@@ -581,6 +598,7 @@ mod tests {
             entry("a/2.mp3", 20, 2),
             entry("a/cover.jpg", 5, 1),
             entry("a/x.cue", 1, 1),
+            entry("a/scan.png", 1, 1),
         ];
         // Audio, and the folder images artwork uses.
         assert_eq!(
@@ -591,6 +609,11 @@ mod tests {
             db.store_track("f", e, &sample()).unwrap();
         }
         db.store_image("f", &listing[2], &[1; 16]).unwrap();
+        // Other images: noted, not read.
+        assert_eq!(
+            rows(&db, "SELECT rel_path FROM library.image WHERE hash IS NULL"),
+            ["a/scan.png"]
+        );
         // Unchanged: nothing to read.
         assert_eq!(db.plan_scan("f", &listing).unwrap(), NONE);
         // One changed size, one changed time, one new; 2.mp3 kept.

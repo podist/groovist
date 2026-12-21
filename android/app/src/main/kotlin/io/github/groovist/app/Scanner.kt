@@ -292,10 +292,22 @@ class Scanner(
                     }
                 }.awaitAll()
         }
-        return withContext(Dispatchers.IO) {
-            core.regroup()
-            ScanState.Done(core.trackCount(), unreachable)
+        withContext(Dispatchers.IO) { core.regroup() }
+        // Albums still without a cover may use an image the scan only noted: read those, then
+        // group again so they get it.
+        val wanted = withContext(Dispatchers.IO) { core.wantedArt() }
+        if (wanted.isNotEmpty()) {
+            val byFolder = plans.associate { (folder, listing, _) -> folder.docId to (folder.treeUri.toUri() to listing) }
+            coroutineScope {
+                wanted
+                    .mapNotNull { w ->
+                        byFolder[w.folder]?.let { (tree, listing) -> listing[w.relPath]?.let { Triple(w, tree, it) } }
+                    }.map { (w, tree, file) -> async(io) { read(w.folder, tree, w.relPath, file) } }
+                    .awaitAll()
+            }
+            withContext(Dispatchers.IO) { core.regroup() }
         }
+        return withContext(Dispatchers.IO) { ScanState.Done(core.trackCount(), unreachable) }
     }
 
     /** A file in a listing: its document ID, to open it, and what decides a reread. */

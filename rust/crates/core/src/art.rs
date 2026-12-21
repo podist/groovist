@@ -58,23 +58,45 @@ pub enum ArtError {
     Io(#[from] std::io::Error),
 }
 
-/// Whether a file name is a folder image the scanner reads: `cover`, `folder`, `front`
-/// or `artist`, as JPEG or PNG, case ignored.
+/// Words in an image's name that mark a scan of something other than the front: such an
+/// image isn't taken as the cover just for being the only one.
+const NOT_FRONT: &[&str] = &[
+    "back", "inside", "inlay", "tray", "cd", "disc", "disk", "booklet", "label", "matrix",
+];
+
+/// Whether a file is an image artwork may use: JPEG or PNG, not hidden (macOS's `._`
+/// files included).
 #[must_use]
-pub fn is_art_image(rel_path: &str) -> bool {
-    name_of(rel_path).is_some()
+pub fn is_image(rel_path: &str) -> bool {
+    file_name(rel_path).is_some()
 }
 
-/// The lowercase stem of a folder image's name (`cover`, …), if it's one.
-fn name_of(rel_path: &str) -> Option<String> {
-    let file = rel_path
-        .rsplit('/')
-        .next()
-        .unwrap_or(rel_path)
-        .to_lowercase();
+/// Whether a scan reads the image straight away: one named `cover`, `folder`, `front` or
+/// `artist`. Others are read only once grouping shows an album needs one (see
+/// [`Db::wanted_art`]).
+#[must_use]
+pub fn read_at_once(rel_path: &str) -> bool {
+    file_name(rel_path)
+        .is_some_and(|stem| COVER_NAMES.contains(&stem.as_str()) || stem == ARTIST_NAME)
+}
+
+/// An image's lowercase stem, if it's an image artwork may use.
+fn file_name(rel_path: &str) -> Option<String> {
+    let file = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    if file.starts_with('.') {
+        return None;
+    }
+    let file = file.to_lowercase();
     let (stem, ext) = file.rsplit_once('.')?;
-    let known = COVER_NAMES.contains(&stem) || stem == ARTIST_NAME;
-    (known && matches!(ext, "jpg" | "jpeg" | "png")).then(|| stem.to_owned())
+    matches!(ext, "jpg" | "jpeg" | "png").then(|| stem.to_owned())
+}
+
+/// Letters and digits only, lowercase: how an image's name is matched to an album title.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Where thumbnails are kept, and how to make them.
@@ -228,19 +250,53 @@ impl Db {
     pub fn art_in_use(&self) -> Result<Vec<Vec<u8>>, DbError> {
         let mut stmt = self.conn.prepare(
             "SELECT cover FROM library.track WHERE cover IS NOT NULL
-             UNION SELECT hash FROM library.image",
+             UNION SELECT hash FROM library.image WHERE hash IS NOT NULL",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// The images, not yet read, that albums without a cover would use: (folder, path).
+    /// The scan reads them and groups again.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn wanted_art(&mut self) -> Result<Vec<(String, String)>, DbError> {
+        let tx = self.conn.transaction()?;
+        let images = load_images(&tx)?;
+        let albums = load_albums(&tx)?;
+        let mut wanted: Vec<(String, String)> = albums
+            .iter()
+            .filter_map(|a| match cover(a, &images) {
+                Some(Cover::File(img)) if img.hash.is_none() => {
+                    Some((img.folder.clone(), img.rel_path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        Ok(wanted)
+    }
 }
 
-/// Folder images by directory (`folder\0path`): (lowercase stem, hash), in path order.
-type Images = HashMap<String, Vec<(String, Vec<u8>)>>;
+/// A folder image as artwork sees it.
+struct Img {
+    folder: String,
+    rel_path: String,
+    /// Its lowercase stem.
+    stem: String,
+    /// Its thumbnail's hash; none until it's read.
+    hash: Option<Vec<u8>>,
+}
+
+/// Folder images by directory (`folder\0path`), in path order.
+type Images = HashMap<String, Vec<Img>>;
 
 /// An album as artwork sees it.
 struct AlbumArt {
     id: i64,
+    title: String,
     /// Its first album artist's id (none for a compilation).
     artist: Option<i64>,
     /// Its tracks in disc and track order: (directory, embedded cover hash).
@@ -261,12 +317,17 @@ fn load_images(tx: &Transaction) -> Result<Images, DbError> {
         tx.prepare("SELECT folder, rel_path, hash FROM library.image ORDER BY folder, rel_path")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
-        let (folder, path): (String, String) = (r.get(0)?, r.get(1)?);
-        if let Some(stem) = name_of(&path) {
+        let (folder, rel_path): (String, String) = (r.get(0)?, r.get(1)?);
+        if let Some(stem) = file_name(&rel_path) {
             images
-                .entry(dir_of(&folder, &path))
+                .entry(dir_of(&folder, &rel_path))
                 .or_default()
-                .push((stem, r.get(2)?));
+                .push(Img {
+                    folder,
+                    rel_path,
+                    stem,
+                    hash: r.get(2)?,
+                });
         }
     }
     Ok(images)
@@ -275,8 +336,8 @@ fn load_images(tx: &Transaction) -> Result<Images, DbError> {
 fn load_albums(tx: &Transaction) -> Result<Vec<AlbumArt>, DbError> {
     let mut albums: Vec<AlbumArt> = Vec::new();
     let mut stmt = tx.prepare(
-        "SELECT a.id, (SELECT artist_id FROM library.album_artist
-                       WHERE album_id = a.id AND ord = 0),
+        "SELECT a.id, a.title, (SELECT artist_id FROM library.album_artist
+                                WHERE album_id = a.id AND ord = 0),
                 t.folder, t.rel_path, t.cover
          FROM library.album a JOIN library.track t ON t.album_id = a.id
          ORDER BY a.id, t.disc, t.number IS NULL, t.number, t.rel_path",
@@ -284,33 +345,62 @@ fn load_albums(tx: &Transaction) -> Result<Vec<AlbumArt>, DbError> {
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
-        let (folder, path): (String, String) = (r.get(2)?, r.get(3)?);
+        let (folder, path): (String, String) = (r.get(3)?, r.get(4)?);
         if albums.last().is_none_or(|a| a.id != id) {
             albums.push(AlbumArt {
                 id,
-                artist: r.get(1)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
                 tracks: Vec::new(),
             });
         }
         if let Some(a) = albums.last_mut() {
-            a.tracks.push((dir_of(&folder, &path), r.get(4)?));
+            a.tracks.push((dir_of(&folder, &path), r.get(5)?));
         }
     }
     Ok(albums)
 }
 
-/// An album's cover: its first track's embedded cover, else the best-named folder image
-/// in the directory holding all its tracks.
-fn cover(album: &AlbumArt, images: &Images) -> Option<Vec<u8>> {
+/// Where an album's cover comes from.
+enum Cover<'a> {
+    /// A track's embedded cover: its thumbnail hash.
+    Embedded(Vec<u8>),
+    /// A folder image, read or not yet.
+    File(&'a Img),
+}
+
+/// An album's cover: its first track's embedded cover; else, in the directory holding
+/// all its tracks, a `cover`, `folder` or `front` image (in that order), then one named
+/// after the album, then the only image there unless its name marks a back or a disc.
+fn cover<'a>(album: &AlbumArt, images: &'a Images) -> Option<Cover<'a>> {
     if let Some(embedded) = album.tracks.iter().find_map(|(_, c)| c.clone()) {
-        return Some(embedded);
+        return Some(Cover::Embedded(embedded));
     }
     let mut dirs: Vec<&str> = album.tracks.iter().map(|(d, _)| d.as_str()).collect();
     dirs.dedup();
     let found = images.get(&common(&dirs)?)?;
-    COVER_NAMES
+    let named = COVER_NAMES
         .iter()
-        .find_map(|n| found.iter().find(|(s, _)| s == n).map(|(_, h)| h.clone()))
+        .find_map(|n| found.iter().find(|i| i.stem == *n));
+    let title = plain(&album.title);
+    let after_album = || {
+        found.iter().find(|i| {
+            let stem = plain(&i.stem);
+            !title.is_empty() && (stem == title || stem.ends_with(&title))
+        })
+    };
+    let only = || match found.as_slice() {
+        [one]
+            if !one
+                .stem
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| NOT_FRONT.contains(&w)) =>
+        {
+            Some(one)
+        }
+        _ => None,
+    };
+    named.or_else(after_album).or_else(only).map(Cover::File)
 }
 
 /// Artist images: each `artist` image goes to the one first album artist of every album
@@ -318,7 +408,11 @@ fn cover(album: &AlbumArt, images: &Images) -> Option<Vec<u8>> {
 fn artist_images(albums: &[AlbumArt], images: &Images) -> HashMap<i64, Vec<u8>> {
     let mut best: HashMap<i64, (usize, Vec<u8>)> = HashMap::new();
     for (dir, found) in images {
-        let Some((_, hash)) = found.iter().find(|(s, _)| s == ARTIST_NAME) else {
+        let Some(hash) = found
+            .iter()
+            .find(|i| i.stem == ARTIST_NAME)
+            .and_then(|i| i.hash.as_ref())
+        else {
             continue;
         };
         let mut artists = albums
@@ -337,11 +431,9 @@ fn artist_images(albums: &[AlbumArt], images: &Images) -> HashMap<i64, Vec<u8>> 
     best.into_iter().map(|(a, (_, h))| (a, h)).collect()
 }
 
-/// Gives each album its cover and each artist its image, after grouping wrote them.
-///
-/// An album's cover is the embedded cover of its first track that has one (in disc and
-/// track order); else a `cover`, `folder` or `front` image (best name first) in the one
-/// directory holding its tracks, or in their common parent when they span several.
+/// Gives each album its cover (see [`cover`]) and each artist its image, after grouping
+/// wrote them. An album whose cover would be an image not yet read has none until the
+/// scan reads it ([`Db::wanted_art`]).
 ///
 /// An artist's image is an `artist` image in a directory at or above the artist's album
 /// directories whose albums all share that album artist; the deepest such image wins.
@@ -350,7 +442,12 @@ pub(crate) fn assign(tx: &Transaction) -> Result<(), DbError> {
     let albums = load_albums(tx)?;
     let mut set_cover = tx.prepare("UPDATE library.album SET cover = ?1 WHERE id = ?2")?;
     for album in &albums {
-        if let Some(hash) = cover(album, &images) {
+        let hash = match cover(album, &images) {
+            Some(Cover::Embedded(hash)) => Some(hash),
+            Some(Cover::File(img)) => img.hash.clone(),
+            None => None,
+        };
+        if hash.is_some() {
             set_cover.execute(params![hash, album.id])?;
         }
     }
@@ -391,13 +488,16 @@ mod tests {
 
     #[test]
     fn folder_images_are_chosen_by_name() {
+        assert!(is_image("x/Kintsugi.JPG"));
+        assert!(!is_image("x/._cover.jpg"));
+        assert!(!is_image("x/notes.txt"));
         for yes in [
             "cover.jpg",
             "a/Folder.JPEG",
             "b/c/front.png",
             "x/artist.jpg",
         ] {
-            assert!(is_art_image(yes), "{yes}");
+            assert!(read_at_once(yes), "{yes}");
         }
         for no in [
             "back.jpg",
@@ -407,7 +507,7 @@ mod tests {
             "covers.jpg",
             "x/cover.jpg/y.flac",
         ] {
-            assert!(!is_art_image(no), "{no}");
+            assert!(!read_at_once(no), "{no}");
         }
     }
 
@@ -587,6 +687,62 @@ mod tests {
             e,
         ];
         assert_eq!(db.plan_scan("f", &listing).unwrap(), Vec::<String>::new());
+    }
+
+    /// Notes an image the scan hasn't read.
+    fn unread_at(db: &mut Db, path: &str) {
+        db.conn
+            .execute(
+                "INSERT INTO library.image (folder, rel_path, size, mtime_ms) VALUES ('f', ?1, 1, 1)",
+                [path],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn without_a_named_image_the_album_named_one_or_the_only_one_is_read_and_used() {
+        let mut db = Db::open_in_memory().unwrap();
+        // Named after the album, alone or after the artist.
+        track(&mut db, "K/1.flac", "Kintsugi", "A", "1", None);
+        unread_at(&mut db, "K/Kintsugi.JPG");
+        unread_at(&mut db, "K/back.jpg");
+        track(&mut db, "L/1.flac", "Blue Hour!", "A", "1", None);
+        unread_at(&mut db, "L/A - Blue Hour.png");
+        unread_at(&mut db, "L/booklet1.png");
+        // The only image.
+        track(&mut db, "M/1.flac", "Em", "A", "1", None);
+        unread_at(&mut db, "M/scan001.jpg");
+        // The only image, but of the disc: none.
+        track(&mut db, "N/1.flac", "En", "A", "1", None);
+        unread_at(&mut db, "N/CD.jpg");
+        // Two that are neither: none.
+        track(&mut db, "O/1.flac", "Oh", "A", "1", None);
+        unread_at(&mut db, "O/x.jpg");
+        unread_at(&mut db, "O/y.jpg");
+        // A named image wins over one named after the album, and is read at once.
+        track(&mut db, "P/1.flac", "Pea", "A", "1", None);
+        unread_at(&mut db, "P/Pea.jpg");
+        image_at(&mut db, "P/folder.jpg", 6);
+        db.regroup().unwrap();
+        assert_eq!(album_cover(&db, "Kintsugi"), None);
+        assert_eq!(album_cover(&db, "Pea"), Some(6));
+        let wanted = db.wanted_art().unwrap();
+        let paths: Vec<&str> = wanted.iter().map(|(_, p)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["K/Kintsugi.JPG", "L/A - Blue Hour.png", "M/scan001.jpg"]
+        );
+        // Once read, they're the covers, and nothing more is wanted.
+        for (i, path) in paths.iter().enumerate() {
+            image_at(&mut db, path, u8::try_from(i).unwrap() + 1);
+        }
+        db.regroup().unwrap();
+        assert_eq!(album_cover(&db, "Kintsugi"), Some(1));
+        assert_eq!(album_cover(&db, "Blue Hour!"), Some(2));
+        assert_eq!(album_cover(&db, "Em"), Some(3));
+        assert_eq!(album_cover(&db, "En"), None);
+        assert_eq!(album_cover(&db, "Oh"), None);
+        assert_eq!(db.wanted_art().unwrap(), Vec::<(String, String)>::new());
     }
 
     #[test]
