@@ -31,6 +31,53 @@ pub struct AppConfig {
 pub enum AppError {
     #[error(transparent)]
     Db(#[from] DbError),
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Writes every later Rust panic to `dir` as a crash report (PRV-9). Call first thing, before
+/// creating [`App`]. `dir` should be out of backups (the no-backup directory).
+#[uniffi::export]
+pub fn install_crash_capture(dir: String) {
+    groovist_core::crash::install(PathBuf::from(dir));
+}
+
+/// Stores a JVM crash report (an uncaught exception's stack trace) in `dir`.
+///
+/// # Errors
+/// If it can't be written.
+#[uniffi::export]
+pub fn record_jvm_crash(dir: String, body: &str) -> Result<(), AppError> {
+    groovist_core::crash::record(&PathBuf::from(dir), groovist_core::crash::Kind::Jvm, body)?;
+    Ok(())
+}
+
+/// How many crash reports `dir` holds.
+///
+/// # Errors
+/// If the directory can't be read.
+#[uniffi::export]
+pub fn crash_report_count(dir: String) -> Result<u32, AppError> {
+    let n = groovist_core::crash::count(&PathBuf::from(dir))?;
+    Ok(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// Every crash report in one text, newest first, for the user to save to a file.
+///
+/// # Errors
+/// If a report can't be read.
+#[uniffi::export]
+pub fn export_crash_reports(dir: String) -> Result<String, AppError> {
+    Ok(groovist_core::crash::export(&PathBuf::from(dir))?)
+}
+
+/// Deletes every crash report in `dir`.
+///
+/// # Errors
+/// If one can't be deleted.
+#[uniffi::export]
+pub fn clear_crash_reports(dir: String) -> Result<(), AppError> {
+    Ok(groovist_core::crash::clear(&PathBuf::from(dir))?)
 }
 
 /// The app's Rust side: one per process, made by the Application.
@@ -121,6 +168,53 @@ mod tests {
             panic!("opened a database in a missing directory");
         };
         assert!(err.to_string().starts_with("database: "), "{err}");
+    }
+
+    #[test]
+    fn crash_reports_round_trip() {
+        let dir = std::env::temp_dir()
+            .join(format!("groovist-ffi-crash-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(crash_report_count(dir.clone()).unwrap(), 0);
+        record_jvm_crash(dir.clone(), "java.lang.Error: boom").unwrap();
+        assert_eq!(crash_report_count(dir.clone()).unwrap(), 1);
+        assert!(
+            export_crash_reports(dir.clone())
+                .unwrap()
+                .contains("java.lang.Error: boom")
+        );
+        clear_crash_reports(dir.clone()).unwrap();
+        assert_eq!(crash_report_count(dir.clone()).unwrap(), 0);
+        // A file where the directory should be: every call reports it.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "x").unwrap();
+        let err = record_jvm_crash(dir.clone(), "").unwrap_err();
+        assert!(err.to_string().starts_with("file: "), "{err}");
+        assert!(crash_report_count(dir.clone()).is_err());
+        assert!(export_crash_reports(dir.clone()).is_err());
+        assert!(clear_crash_reports(dir.clone()).is_err());
+        std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn installed_capture_records_a_panic() {
+        let dir = std::env::temp_dir()
+            .join(format!("groovist-ffi-hook-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        install_crash_capture(dir.clone());
+        let joined = std::thread::spawn(|| panic!("ffi test panic")).join();
+        // Back to the default hook, so other tests' panics aren't recorded.
+        drop(std::panic::take_hook());
+        assert!(joined.is_err());
+        assert!(
+            export_crash_reports(dir)
+                .unwrap()
+                .contains("ffi test panic")
+        );
     }
 
     #[test]
