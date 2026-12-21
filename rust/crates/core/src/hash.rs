@@ -72,10 +72,8 @@ pub fn audio_range<R: Read + Seek>(file: &mut R) -> io::Result<(u64, Option<u64>
     file.seek(SeekFrom::Start(0))?;
     let n = read_up_to(file, &mut head)?;
     let head = &head[..n];
-    Ok(if head.starts_with(b"fLaC") {
-        (flac(file)?, None)
-    } else if head.starts_with(b"ID3") && n >= 10 {
-        (id3(head), None)
+    Ok(if head.starts_with(b"fLaC") || head.starts_with(b"ID3") {
+        (past_id3_and_flac(file)?, None)
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
         chunks(file, 12, *b"data", false)?.map_or((0, None), |(at, len)| (at + 8, Some(len)))
     } else if head.starts_with(b"FORM") && matches!(head.get(8..12), Some(b"AIFF" | b"AIFC")) {
@@ -111,10 +109,27 @@ fn bytes_at<const N: usize, R: Read + Seek>(r: &mut R, at: u64) -> io::Result<Op
     Ok((read_up_to(r, &mut buf)? == N).then_some(buf))
 }
 
+/// Past any `ID3v2` tags (MP3, ADTS AAC, sometimes FLAC), one after another, then past
+/// FLAC's metadata blocks if a FLAC stream follows.
+fn past_id3_and_flac<R: Read + Seek>(r: &mut R) -> io::Result<u64> {
+    let mut at = 0;
+    while let Some(h) = bytes_at::<10, _>(r, at)? {
+        if h.starts_with(b"ID3") {
+            at += id3(&h);
+        } else {
+            if h.starts_with(b"fLaC") {
+                at = flac(r, at)?;
+            }
+            break;
+        }
+    }
+    Ok(at)
+}
+
 /// Past FLAC's metadata blocks (each a 4-byte header with a last-block flag and a 24-bit
-/// length).
-fn flac<R: Read + Seek>(r: &mut R) -> io::Result<u64> {
-    let mut at = 4;
+/// length), from the `fLaC` marker at `at`.
+fn flac<R: Read + Seek>(r: &mut R, mut at: u64) -> io::Result<u64> {
+    at += 4;
     while let Some(h) = bytes_at::<4, _>(r, at)? {
         at += 4 + u64::from(u32::from_be_bytes([0, h[1], h[2], h[3]]));
         if h[0] & 0x80 != 0 {
@@ -125,7 +140,7 @@ fn flac<R: Read + Seek>(r: &mut R) -> io::Result<u64> {
 }
 
 /// Past an `ID3v2` tag: its synchsafe size, plus the footer if flagged.
-fn id3(head: &[u8]) -> u64 {
+fn id3(head: &[u8; 10]) -> u64 {
     let size = head[6..10]
         .iter()
         .fold(0u64, |acc, b| (acc << 7) | u64::from(b & 0x7f));
@@ -169,16 +184,23 @@ fn mp4<R: Read + Seek>(r: &mut R) -> io::Result<Option<(u64, u64)>> {
             size = u64::from_be_bytes(big);
             header = 16;
         }
-        if &h[4..8] == b"mdat" {
-            // Size 0: the payload runs to the end of the file.
-            let len = if size == 0 { u64::MAX } else { size - header };
-            return Ok(Some((at + header, len)));
+        let mdat = &h[4..8] == b"mdat";
+        if size == 0 && mdat {
+            // The payload runs to the end of the file.
+            return Ok(Some((at + header, u64::MAX)));
         }
         if size < header {
-            // 0 ("to the end") or damaged: no mdat after this.
+            // 0 ("to the end", not mdat) or damaged: no mdat to find.
             break;
         }
-        at += size;
+        if mdat {
+            return Ok(Some((at + header, size - header)));
+        }
+        // A size past any real file ends the walk rather than wrapping around.
+        let Some(next) = at.checked_add(size) else {
+            break;
+        };
+        at = next;
     }
     Ok(None)
 }
@@ -321,6 +343,32 @@ mod tests {
         page.extend_from_slice(&[0]);
         page.extend_from_slice(&[b'x'; 27]);
         assert_eq!(audio_start(&mut Cursor::new(&page)).unwrap(), 0);
+    }
+
+    #[test]
+    fn damaged_mp4_sizes_end_the_walk() {
+        let ftyp = [&[0, 0, 0, 8][..], b"ftyp"].concat();
+        // A 64-bit size that would wrap the offset back to the start.
+        let wrap = [
+            &ftyp[..],
+            &[0, 0, 0, 1],
+            b"free",
+            &(u64::MAX - 7).to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(audio_start(&mut Cursor::new(wrap)).unwrap(), 0);
+        // An mdat smaller than its own header.
+        let tiny = [&ftyp[..], &[0, 0, 0, 4], b"mdat"].concat();
+        assert_eq!(audio_start(&mut Cursor::new(tiny)).unwrap(), 0);
+    }
+
+    #[test]
+    fn skips_every_id3_tag_and_flac_blocks_behind_one() {
+        let flac = std::fs::read(data("flac16.flac")).unwrap();
+        let start = audio_start(&mut Cursor::new(&flac)).unwrap();
+        let tag = [&b"ID3"[..], &[4, 0, 0], &[0, 0, 0, 5], &[0; 5]].concat();
+        let tagged = [&tag[..], &tag, &flac].concat();
+        assert_eq!(audio_start(&mut Cursor::new(tagged)).unwrap(), start + 30);
     }
 
     #[test]
