@@ -230,6 +230,8 @@ pub struct AlbumPage {
     pub artist: String,
     /// The first album artist, to open from the page; none for a compilation.
     pub artist_id: Option<i64>,
+    /// A compilation's artist line reads “Various Artists”, and its tracks keep theirs.
+    pub compilation: bool,
     /// The original year (the sort date's) and, for a reissue, this release's year.
     pub year: Option<u32>,
     pub release_year: Option<u32>,
@@ -261,7 +263,8 @@ impl Db {
         let mut stmt = self.conn.prepare(
             "SELECT a.title, a.artist, a.sort_date, a.release_date, a.release_type,
                     a.duration_ms, a.cover,
-                    (SELECT artist_id FROM library.album_artist WHERE album_id = a.id AND ord = 0)
+                    (SELECT artist_id FROM library.album_artist WHERE album_id = a.id AND ord = 0),
+                    a.compilation
              FROM library.album a WHERE a.id = ?1",
         )?;
         let mut rows = stmt.query([id])?;
@@ -277,6 +280,7 @@ impl Db {
             id,
             title: r.get(0)?,
             artist_id: r.get(7)?,
+            compilation: r.get(8)?,
             year,
             release_year,
             release_type: r.get(4)?,
@@ -319,7 +323,7 @@ impl Db {
                 disc: r.get::<_, Option<u32>>(1)?.unwrap_or(1),
                 number: r.get(2)?,
                 title: title.unwrap_or_else(|| stem.to_owned()),
-                artist: artist.filter(|a| fold(a) != fold(&page.artist)),
+                artist: artist.filter(|a| page.compilation || fold(a) != fold(&page.artist)),
                 duration_ms: u64::try_from(r.get::<_, Option<i64>>(4)?.unwrap_or(0)).unwrap_or(0),
             });
         }
@@ -442,9 +446,14 @@ impl Db {
             ))
         })?;
         let mut artists: Vec<(String, ArtistRow)> = rows.collect::<Result<_, _>>()?;
-        // `#` first, then letters, as in the album grid.
+        // `#` first, then by letter, as in the album grid. The letter comes before the sort
+        // name so each letter's artists stay together even where upper-casing moves a letter
+        // (`ı` files under I but sorts after z).
         artists.sort_by(|(a, x), (b, y)| {
-            let group = |h: &Header| *h != Header::Symbol;
+            let group = |h: &Header| match h {
+                Header::Letter(l) => Some(l.clone()),
+                _ => None,
+            };
             (group(&x.header), a, &x.name).cmp(&(group(&y.header), b, &y.name))
         });
         Ok(artists
@@ -781,7 +790,35 @@ mod tests {
                 sample_rate: None
             }
         );
+        assert!(!page.compilation);
         assert_eq!(db.album_page(id + 100).unwrap(), None);
+    }
+
+    #[test]
+    fn a_compilation_page_keeps_every_track_artist() {
+        let mut db = Db::open_in_memory().unwrap();
+        album(
+            &mut db,
+            "1.flac",
+            &[("ALBUM", "Hits"), ("COMPILATION", "1"), ("ARTIST", "Band")],
+        );
+        db.regroup().unwrap();
+        let id = db.albums(AlbumSort::Year, true).unwrap()[0].albums[0].id;
+        let page = db.album_page(id).unwrap().unwrap();
+        assert!(page.compilation);
+        assert_eq!(page.artist_id, None);
+        assert_eq!(page.tracks[0].artist.as_deref(), Some("Band"));
+    }
+
+    #[test]
+    fn artists_keep_a_letter_together_where_case_moves_it() {
+        let mut db = Db::open_in_memory().unwrap();
+        for (p, name) in [("1.flac", "Ilhan"), ("2.flac", "Zed"), ("3.flac", "ılık")] {
+            album(&mut db, p, &[("ALBUM", p), ("ALBUMARTIST", name)]);
+        }
+        db.regroup().unwrap();
+        let names: Vec<String> = db.artists().unwrap().into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Ilhan", "ılık", "Zed"]);
     }
 
     #[test]

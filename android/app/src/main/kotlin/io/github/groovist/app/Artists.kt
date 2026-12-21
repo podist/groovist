@@ -109,7 +109,8 @@ fun ArtistsPage(
             val letter = letterOf(artist)
             if (letter != last) {
                 last = letter
-                item(key = "h:$letter") {
+                // By position: a letter whose artists aren't together can't crash the list.
+                item(key = "h:${artist.id}") {
                     SectionHeader(letter, true, Modifier.padding(start = Space.margin, top = 4.dp, bottom = 8.dp)) {
                         jumping = true
                     }

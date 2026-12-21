@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.App
@@ -84,6 +85,13 @@ private sealed interface Screen {
     ) : Screen
 }
 
+/** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
+private fun Modifier.onlyIf(shown: Boolean): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { if (shown) placeable.place(0, 0) }
+    }
+
 /** The open screens, saved as `a12 r4` (album 12, then artist 4 over it). */
 private fun parseStack(saved: String): List<Screen> =
     saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
@@ -123,13 +131,21 @@ private fun Home(
     ) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
         val openArtist = { id: Long -> push(Screen.Artist(id)) }
-        val top = stack.lastOrNull()
-        when {
-            settings -> SettingsScreen(crashDir, scanner)
-            top is Screen.Album -> key(saved) { AlbumScreen(core, top.id, openArtist) }
-            top is Screen.Artist -> key(saved) { ArtistScreen(core, top.id, openAlbum) }
-            else -> Library(pivot, core, scanner, openAlbum, openArtist) { settings = true }
+        // Every layer stays composed, so the ones under the top keep their place (scroll,
+        // sort, loaded lists); only the top one is placed.
+        val covered = settings || stack.isNotEmpty()
+        Box(Modifier.onlyIf(!covered)) { Library(pivot, core, scanner, openAlbum, openArtist) { settings = true } }
+        stack.forEachIndexed { i, screen ->
+            key(i, screen) {
+                Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
+                    when (screen) {
+                        is Screen.Album -> AlbumScreen(core, screen.id, openArtist)
+                        is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
+                    }
+                }
+            }
         }
+        if (settings) SettingsScreen(crashDir, scanner)
     }
 }
 

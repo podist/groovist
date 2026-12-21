@@ -152,6 +152,8 @@ pub struct AlbumPage {
     pub artist: String,
     /// The first album artist; null for a compilation.
     pub artist_id: Option<i64>,
+    /// A compilation: its artist line reads “Various Artists”.
+    pub compilation: bool,
     pub year: Option<u32>,
     /// This release's year, when it differs from [`Self::year`] (a reissue).
     pub release_year: Option<u32>,
@@ -404,6 +406,7 @@ impl App {
             title: p.title,
             artist: p.artist,
             artist_id: p.artist_id,
+            compilation: p.compilation,
             year: p.year,
             release_year: p.release_year,
             release_type: p.release_type,

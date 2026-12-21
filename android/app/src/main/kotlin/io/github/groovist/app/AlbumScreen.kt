@@ -94,8 +94,14 @@ private fun Album(
                     }
                     BasicText(page.title, style = Type.title, modifier = Modifier.semantics { heading() })
                     val artistId = page.artistId
+                    val artist =
+                        when {
+                            page.compilation -> stringResource(R.string.header_compilations)
+                            page.artist.isEmpty() -> stringResource(R.string.header_unknown_artist)
+                            else -> page.artist
+                        }
                     BasicText(
-                        page.artist,
+                        artist,
                         style = Type.item,
                         modifier =
                             if (artistId == null) {
