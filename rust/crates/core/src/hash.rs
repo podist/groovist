@@ -312,6 +312,28 @@ mod tests {
         // A WAV with no data chunk.
         let wav = [&b"RIFF"[..], &[0; 4], b"WAVEfmt ", &[2, 0, 0, 0, 1, 2]].concat();
         assert_eq!(audio_start(&mut Cursor::new(wav)).unwrap(), 0);
+        // An MP4 cut off inside a 64-bit atom size.
+        let cut = [&[0, 0, 0, 1][..], b"ftypM4A "].concat();
+        assert_eq!(audio_start(&mut Cursor::new(cut)).unwrap(), 0);
+        // An Ogg header page whose segment table is cut off, and one followed by junk.
+        let mut page = [&b"OggS"[..], &[0; 22], &[1]].concat();
+        assert_eq!(audio_start(&mut Cursor::new(&page)).unwrap(), 0);
+        page.extend_from_slice(&[0]);
+        page.extend_from_slice(&[b'x'; 27]);
+        assert_eq!(audio_start(&mut Cursor::new(&page)).unwrap(), 0);
+    }
+
+    #[test]
+    fn damaged_ogg_audio_still_hashes() {
+        let full = std::fs::read(data("vorbis.ogg")).unwrap();
+        let at = usize::try_from(audio_start(&mut Cursor::new(&full)).unwrap()).unwrap();
+        let hash = |b: &[u8]| content_hash(&mut Cursor::new(b), &[], 0).unwrap();
+        // Junk after the last page is left out.
+        let mut junk = full.clone();
+        junk.extend_from_slice(&[b'x'; 64]);
+        assert_eq!(hash(&junk), hash(&full));
+        // Cut off in the first audio page's segment table: no audio left to hash.
+        assert_ne!(hash(&full[..at + 28]), hash(&full));
     }
 
     fn hash(path: &Path) -> Vec<u8> {
