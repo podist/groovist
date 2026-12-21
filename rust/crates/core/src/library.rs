@@ -75,10 +75,11 @@ struct Row {
 
 /// Lower case without accents: how titles and names compare.
 fn fold(text: &str) -> String {
-    text.nfd()
+    // Lower case first: lowering some letters adds a mark ("İ" gives "i" and a dot above).
+    text.to_lowercase()
+        .nfd()
         .filter(|c| !is_combining_mark(*c))
-        .collect::<String>()
-        .to_lowercase()
+        .collect()
 }
 
 /// The header a title files under.
@@ -584,61 +585,114 @@ pub struct SearchResults {
 /// The most of each group a search returns.
 const SEARCH_LIMIT: usize = 50;
 
-/// How well `text` matches the query's folded words: none unless each starts a word of
-/// the text ("the" finds "Where the Heart Is", not "Weather"), else whether the text starts
-/// with the whole query (those rank first).
-fn rank(query: &str, words: &[String], text: &str) -> Option<bool> {
-    let text = fold(text);
-    let starts: Vec<&str> = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    words
-        .iter()
-        .all(|w| {
-            // A query word with symbols in it ("ac/dc") is matched as it is.
-            if w.chars().all(char::is_alphanumeric) {
-                starts.iter().any(|s| s.starts_with(w.as_str()))
-            } else {
-                text.contains(w.as_str())
-            }
-        })
-        .then(|| !text.starts_with(query))
+/// One searchable item: its folded text, that text's words, and its sort key.
+#[derive(Debug)]
+struct Indexed<T> {
+    text: String,
+    words: Vec<String>,
+    key: String,
+    item: T,
 }
 
-/// The best [`SEARCH_LIMIT`] of `hits`, those starting with the query first, then by key.
-fn best<T>(mut hits: Vec<(bool, String, T)>) -> Vec<T> {
-    hits.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+impl<T> Indexed<T> {
+    fn new(text: &str, key: String, item: T) -> Self {
+        let text = fold(text);
+        let words = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Self {
+            text,
+            words,
+            key,
+            item,
+        }
+    }
+
+    /// None unless each query word starts a word of the text ("the" finds "Where the Heart
+    /// Is", not "Weather"; a word with symbols, "ac/dc", is matched as it is), else whether
+    /// the text starts with the whole query (those rank first).
+    fn rank(&self, query: &str, words: &[String]) -> Option<bool> {
+        words
+            .iter()
+            .all(|w| {
+                if w.chars().all(char::is_alphanumeric) {
+                    self.words.iter().any(|s| s.starts_with(w.as_str()))
+                } else {
+                    self.text.contains(w.as_str())
+                }
+            })
+            .then(|| !self.text.starts_with(query))
+    }
+}
+
+/// Everything search looks through, folded once: built on the first search after a
+/// regroup, dropped by the next regroup (every change to the library ends in one).
+#[derive(Debug, Default)]
+pub(crate) struct SearchIndex {
+    albums: Vec<Indexed<AlbumTile>>,
+    artists: Vec<Indexed<ArtistRow>>,
+    tracks: Vec<Indexed<TrackHit>>,
+}
+
+/// The best [`SEARCH_LIMIT`] entries matching the query: those starting with it first,
+/// then by key.
+fn best<T: Clone>(entries: &[Indexed<T>], query: &str, words: &[String]) -> Vec<T> {
+    let mut hits: Vec<(bool, &Indexed<T>)> = entries
+        .iter()
+        .filter_map(|e| e.rank(query, words).map(|late| (late, e)))
+        .collect();
+    hits.sort_by(|a, b| (a.0, &a.1.key).cmp(&(b.0, &b.1.key)));
     hits.into_iter()
         .take(SEARCH_LIMIT)
-        .map(|(_, _, t)| t)
+        .map(|(_, e)| e.item.clone())
         .collect()
 }
 
 impl Db {
-    /// Albums (by title or artist), album artists and tracks (by title or artist) whose text
-    /// holds every word of `query`, case and accents ignored. A blank query finds nothing.
+    /// Albums (by title or artist), album artists and tracks (by title or artist) whose
+    /// words start with every word of `query`, case and accents ignored. A blank query finds
+    /// nothing.
     ///
     /// # Errors
-    /// If SQLite fails.
-    pub fn search(&self, query: &str) -> Result<SearchResults, DbError> {
+    /// If SQLite fails building the index.
+    pub fn search(&mut self, query: &str) -> Result<SearchResults, DbError> {
         let query = fold(query.trim());
         let words: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
         if words.is_empty() {
             return Ok(SearchResults::default());
         }
+        if self.search.is_none() {
+            self.search = Some(self.search_index()?);
+        }
+        let index = self.search.get_or_insert_with(SearchIndex::default);
+        Ok(SearchResults {
+            albums: best(&index.albums, &query, &words),
+            artists: best(&index.artists, &query, &words),
+            tracks: best(&index.tracks, &query, &words),
+        })
+    }
+
+    fn search_index(&self) -> Result<SearchIndex, DbError> {
         let albums = self
             .album_rows()?
             .into_iter()
-            .filter_map(|r| {
-                let text = format!("{} {}", r.tile.title, r.tile.artist);
-                rank(&query, &words, &text).map(|late| (late, r.title_key, r.tile))
+            .map(|r| {
+                Indexed::new(
+                    &format!("{} {}", r.tile.title, r.tile.artist),
+                    r.title_key,
+                    r.tile,
+                )
             })
             .collect();
         let artists = self
             .artists()?
             .into_iter()
-            .filter_map(|a| rank(&query, &words, &a.name).map(|late| (late, fold(&a.name), a)))
+            .map(|a| {
+                let name = a.name.clone();
+                Indexed::new(&name, fold(&name), a)
+            })
             .collect();
         let mut stmt = self.conn.prepare(
             "SELECT t.id, t.rel_path, a.id, a.title, a.artist, a.cover,
@@ -660,25 +714,23 @@ impl Db {
             let artist = r
                 .get::<_, Option<String>>(7)?
                 .unwrap_or(r.get::<_, String>(4)?);
-            if let Some(late) = rank(&query, &words, &format!("{title} {artist}")) {
-                tracks.push((
-                    late,
-                    fold(&title),
-                    TrackHit {
-                        id: r.get(0)?,
-                        title,
-                        artist,
-                        album_id: r.get(2)?,
-                        album_title: r.get(3)?,
-                        cover: r.get(5)?,
-                    },
-                ));
-            }
+            tracks.push(Indexed::new(
+                &format!("{title} {artist}"),
+                fold(&title),
+                TrackHit {
+                    id: r.get(0)?,
+                    title,
+                    artist,
+                    album_id: r.get(2)?,
+                    album_title: r.get(3)?,
+                    cover: r.get(5)?,
+                },
+            ));
         }
-        Ok(SearchResults {
-            albums: best(albums),
-            artists: best(artists),
-            tracks: best(tracks),
+        Ok(SearchIndex {
+            albums,
+            artists,
+            tracks,
         })
     }
 }
@@ -998,12 +1050,42 @@ mod tests {
 
     #[test]
     fn search_keeps_the_best_few() {
-        let hits: Vec<(bool, String, usize)> = (0..SEARCH_LIMIT + 5)
-            .map(|i| (i % 2 == 0, format!("{i:03}"), i))
+        let entries: Vec<Indexed<usize>> = (0..SEARCH_LIMIT + 5)
+            .map(|i| {
+                Indexed::new(
+                    &format!("{} x", if i % 2 == 0 { "b" } else { "x" }),
+                    format!("{i:03}"),
+                    i,
+                )
+            })
             .collect();
-        let kept = best(hits);
+        let kept = best(&entries, "x", &["x".to_owned()]);
         assert_eq!(kept.len(), SEARCH_LIMIT);
+        // Those starting with the query first.
         assert_eq!(kept[0], 1);
+    }
+
+    #[test]
+    fn search_folds_a_dotted_capital_i() {
+        let mut db = Db::open_in_memory().unwrap();
+        album(
+            &mut db,
+            "1.flac",
+            &[("ALBUM", "Record"), ("ALBUMARTIST", "İlhan")],
+        );
+        db.regroup().unwrap();
+        assert_eq!(db.search("ilhan").unwrap().artists[0].name, "İlhan");
+    }
+
+    #[test]
+    fn a_regroup_refreshes_search() {
+        let mut db = Db::open_in_memory().unwrap();
+        album(&mut db, "1.flac", &[("ALBUM", "First")]);
+        db.regroup().unwrap();
+        assert_eq!(db.search("second").unwrap().albums, []);
+        album(&mut db, "2.flac", &[("ALBUM", "Second")]);
+        db.regroup().unwrap();
+        assert_eq!(db.search("second").unwrap().albums[0].title, "Second");
     }
 
     #[test]

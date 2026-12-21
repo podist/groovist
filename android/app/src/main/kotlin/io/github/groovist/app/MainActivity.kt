@@ -145,7 +145,7 @@ private fun Home(
                     when (screen) {
                         is Screen.Album -> AlbumScreen(core, screen.id, openArtist)
                         is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
-                        Screen.Search -> SearchScreen(core, openAlbum, openArtist)
+                        Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
                     }
                 }
             }

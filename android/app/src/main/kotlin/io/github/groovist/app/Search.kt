@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -57,13 +58,22 @@ private val RESULT_ART = 56.dp
 @Composable
 fun SearchScreen(
     core: App,
+    shown: Boolean,
     openAlbum: (Long) -> Unit,
     openArtist: (Long) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
+    // Only while it's the screen on top: under an album it stays composed, unplaced.
+    LaunchedEffect(shown) { if (shown && query.isEmpty()) focus.requestFocus() }
+    // A result opens over search: the field lets go, so the keyboard doesn't stay up.
+    val leave = { open: () -> Unit ->
+        focusManager.clearFocus()
+        keyboard?.hide()
+        open()
+    }
     // Restarted, and so cancelled, by every keystroke: it runs once typing pauses.
     val results by produceState<SearchResults?>(null, query) {
         if (query.isBlank()) {
@@ -112,14 +122,14 @@ fun SearchScreen(
                         val caption =
                             album.year?.let { stringResource(R.string.album_caption, album.artist, it.toInt()) }
                                 ?: album.artist
-                        ResultRow(album.title, caption, album.coverPath) { openAlbum(album.id) }
+                        ResultRow(album.title, caption, album.coverPath) { leave { openAlbum(album.id) } }
                     }
                 }
             }
             if (found.artists.isNotEmpty()) {
                 item(key = "h:artists") { ResultHeader(stringResource(R.string.search_artists)) }
                 for (artist in found.artists) {
-                    item(key = "r:${artist.id}") { ArtistRowView(artist) { openArtist(artist.id) } }
+                    item(key = "r:${artist.id}") { ArtistRowView(artist) { leave { openArtist(artist.id) } } }
                 }
             }
             if (found.tracks.isNotEmpty()) {
@@ -127,7 +137,7 @@ fun SearchScreen(
                 for (track in found.tracks) {
                     item(key = "t:${track.id}") {
                         val caption = stringResource(R.string.search_track_caption, track.artist, track.albumTitle)
-                        ResultRow(track.title, caption, track.coverPath) { openAlbum(track.albumId) }
+                        ResultRow(track.title, caption, track.coverPath) { leave { openAlbum(track.albumId) } }
                     }
                 }
             }
