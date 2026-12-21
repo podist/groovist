@@ -1,20 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Backup and device transfer (BAK-1, BAK-2). Nothing yet: the library database and its
-     rules come with the schema. Android 12+ reads only this file (minSdk 31). -->
+<!-- Backup and device transfer: userdata.db only, the playlists, edits, queue and settings
+     (BAK-1). library.db lives in the no-backup directory and is rebuilt by a scan, like the
+     thumbnails in the cache (BAK-2). userdata.db uses a rollback journal, not WAL, so every
+     committed write is in the file itself (BAK-3). Android 12+ reads only this file. -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
+        <include domain="file" path="userdata.db" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
+        <include domain="file" path="userdata.db" />
     </device-transfer>
 </data-extraction-rules>

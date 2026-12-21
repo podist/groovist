@@ -2,6 +2,8 @@
 //! groovist's core: the library, metadata and app logic. Knows nothing of Android; the
 //! `groovist-ffi` crate exposes it to Kotlin.
 
+pub mod db;
+
 /// The app's version, from the workspace manifest.
 #[must_use]
 pub fn version() -> &'static str {

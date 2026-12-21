@@ -9,9 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,7 +28,23 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         super.onCreate(savedInstanceState)
-        setContent { GroovistTheme { Library() } }
+        val error = (application as GroovistApplication).startupError
+        setContent { GroovistTheme { if (error != null) StartupError(error) else Library() } }
+    }
+}
+
+/** The core couldn't start: say why, in place of the library. */
+@Composable
+private fun StartupError(message: String) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.background)
+            .safeDrawingPadding()
+            .padding(horizontal = Space.margin, vertical = 20.dp),
+    ) {
+        BasicText(stringResource(R.string.startup_failed), style = Type.title)
+        BasicText(message, style = Type.body.copy(color = Palette.secondary), modifier = Modifier.padding(top = Space.rowGap))
     }
 }
 

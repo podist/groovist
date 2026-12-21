@@ -159,6 +159,15 @@ The library is built from the folders the user picked, read tag by tag in the Ru
 
 A track’s key is its folder plus its path relative to that folder, never its `content://` URI, because folder permissions are not restored with a backup. A second key, a hash of core tags, duration and the first audio frames, rematches files that were moved or renamed. Every library record (an edit, a playlist entry, the queue) points at these keys.
 
+### Storage
+
+Two SQLite files on one connection, both in the Rust core:
+
+- **`userdata.db`** holds only what the user made: folders, track references, edits, playlists, the queue and settings. It is the one file backed up (BAK-1). It uses SQLite's rollback journal rather than WAL, so every committed write is in the file itself and a backup is consistent whenever it runs, including during background playback, with no log to checkpoint (BAK-3).
+- **`library.db`** holds what a scan rebuilds: tracks, their tags, albums and artists. It lives in the no-backup directory (BAK-2), uses WAL, and is recreated empty if it is missing, damaged or from a newer version.
+
+Everything in `userdata.db` points at tracks through one `track_ref` table (the folder's document ID, the relative path and the content hash), so rematching after a restore (BAK-4) updates one row per track. An album in a playlist or the queue is stored by its own identity (release ID, else title and album artist, as LIB-5 groups albums) plus one of its tracks as an anchor. The identity lets the entry follow the album when tracks are added, removed or edited into another album (PLS-2); the anchor finds it again after an album-wide edit changes its identity, and the app updates entries along with such edits.
+
 ### Grouping
 
 - **Albums.** A MusicBrainz release ID in the tags decides the album when present. Otherwise the album key is album title plus album artist (falling back to artist). Tracks with the same key stay separate editions when their years differ, or when they sit in different folders and their disc and track numbers collide; library health lists them as duplicate editions.
