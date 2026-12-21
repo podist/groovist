@@ -60,4 +60,4 @@ jobs:
         run: ./scripts/check-android-deps.sh
       - name: Gradle gates
         working-directory: android
-        run: ./gradlew ktlintCheck lint testDebugUnitTest assembleDebug
+        run: ./gradlew ktlintCheck lint testDebugUnitTest assembleDebug assembleRelease

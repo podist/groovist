@@ -34,10 +34,13 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
   gate "android-clippy-$abi" rust cargo ndk -t "$abi" --platform 31 clippy --workspace --locked -- -D warnings
 done
 gate android-deps . ./scripts/check-android-deps.sh
-gate gradle android ./gradlew ktlintCheck lint testDebugUnitTest assembleDebug
+# Release too: it's what F-Droid ships, and only it runs R8 with the JNA/UniFFI keep rules.
+gate gradle android ./gradlew ktlintCheck lint testDebugUnitTest assembleDebug assembleRelease
+# Inside rust/, so the pinned toolchain (and its llvm-tools) reads the profile.
+gate uncovered rust cargo llvm-cov report --show-missing-lines
 
 passed=$(grep -h '^test result' "$logs/test.log" | awk '{s += $4} END {print s}')
 failed=$(grep -h '^test result' "$logs/test.log" | awk '{s += $6} END {print s}')
 lines=$(grep '^TOTAL' "$logs/coverage.log" | awk '{print $10}')
 echo "tests: $passed passed, $failed failed; line coverage: $lines"
-cargo llvm-cov report --show-missing-lines --manifest-path rust/Cargo.toml 2>/dev/null | sed -n '/^Uncovered Lines:/,$p'
+sed -n '/^Uncovered Lines:/,$p' "$logs/uncovered.log"
