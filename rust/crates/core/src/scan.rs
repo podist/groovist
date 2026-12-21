@@ -4,7 +4,7 @@
 //! Kotlin lists the folder through Android's storage access framework and opens files; this
 //! module does the rest. [`Db::plan_scan`] takes a folder's whole listing, forgets what is
 //! gone and returns what must be read: new files, and files whose size or modified time
-//! changed (LIB-3). [`read`] reads one open file's tags and format with lofty; it touches no
+//! changed (LIB-3), and the folder images artwork uses (LIB-11, LIB-12). [`read`] reads one open file's tags and format with lofty; it touches no
 //! database, so files can be read on several threads. [`Db::store_track`] saves the result.
 
 use std::collections::HashMap;
@@ -15,6 +15,7 @@ use lofty::config::ParseOptions;
 use lofty::file::FileType;
 use lofty::file::TaggedFile;
 use lofty::mp4::{Mp4Codec, Mp4File};
+use lofty::picture::PictureType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::tag::TagType;
@@ -50,6 +51,11 @@ pub struct Track {
     pub tags: Vec<(String, String)>,
     /// The content hash (LIB-4): core tags, duration and the first audio bytes.
     pub content_hash: Vec<u8>,
+    /// The embedded cover as encoded in the file (front cover, else the first picture);
+    /// not stored: its thumbnail is.
+    pub picture: Option<Vec<u8>>,
+    /// The embedded cover's thumbnail hash, once [`crate::art::Art::store`] made it.
+    pub cover: Option<Vec<u8>>,
 }
 
 /// A file that couldn't be read as audio.
@@ -106,7 +112,7 @@ pub fn is_audio(rel_path: &str) -> bool {
 /// # Errors
 /// If the file isn't audio lofty recognises, or is damaged.
 pub fn read(mut file: File) -> Result<Track, ReadError> {
-    let options = ParseOptions::new().read_cover_art(false);
+    let options = ParseOptions::new();
     let probe = Probe::new(BufReader::new(&mut file))
         .options(options)
         .guess_file_type()?;
@@ -140,6 +146,7 @@ pub fn read(mut file: File) -> Result<Track, ReadError> {
     };
     let p = tagged.properties();
     let tags = tags(&tagged);
+    let picture = picture(&tagged);
     let duration_ms = u64::try_from(p.duration().as_millis()).unwrap_or(u64::MAX);
     let content_hash = crate::hash::content_hash(&mut file, &tags, duration_ms)?;
     Ok(Track {
@@ -151,6 +158,8 @@ pub fn read(mut file: File) -> Result<Track, ReadError> {
         bitrate: p.audio_bitrate().map(|kbps| kbps.saturating_mul(1000)),
         tags,
         content_hash,
+        picture,
+        cover: None,
     })
 }
 
@@ -174,6 +183,15 @@ fn tags(tagged: &TaggedFile) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The embedded front cover's bytes, else the first picture's, from any tag.
+fn picture(tagged: &TaggedFile) -> Option<Vec<u8>> {
+    let pictures = || tagged.tags().iter().flat_map(lofty::tag::Tag::pictures);
+    pictures()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or_else(|| pictures().next())
+        .map(|p| p.data().to_vec())
+}
+
 impl Db {
     /// Takes the whole listing of `folder` (a picked folder's key): forgets the
     /// tracks no longer in it, and returns the audio files to read, new or changed, in
@@ -183,15 +201,17 @@ impl Db {
     /// If SQLite fails.
     pub fn plan_scan(&mut self, folder: &str, entries: &[Entry]) -> Result<Vec<String>, DbError> {
         let tx = self.conn.transaction()?;
-        // Size and mtime of what's stored; none for a track stored before it had a content
-        // hash, so it's read again.
+        // Size and mtime of what's stored; none for a track whose content hash was cleared
+        // (stored before hashes, or by a migration that needs every file read again).
         let mut known: HashMap<String, Option<(i64, i64)>> = HashMap::new();
         {
             let mut stmt = tx.prepare(
                 "SELECT rel_path, size, mtime_ms, content_hash IS NULL
                  FROM library.track WHERE folder = ?1
                  UNION ALL
-                 SELECT rel_path, size, mtime_ms, 0 FROM library.unreadable WHERE folder = ?1",
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.unreadable WHERE folder = ?1
+                 UNION ALL
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.image WHERE folder = ?1",
             )?;
             let rows = stmt.query_map([folder], |r| {
                 let unhashed: bool = r.get(3)?;
@@ -203,7 +223,10 @@ impl Db {
             }
         }
         let mut read = Vec::new();
-        for e in entries.iter().filter(|e| is_audio(&e.rel_path)) {
+        for e in entries
+            .iter()
+            .filter(|e| is_audio(&e.rel_path) || crate::art::is_art_image(&e.rel_path))
+        {
             let stamp = (i64::try_from(e.size).unwrap_or(i64::MAX), e.mtime_ms);
             if known.remove(&e.rel_path) != Some(Some(stamp)) {
                 read.push(e.rel_path.clone());
@@ -215,9 +238,12 @@ impl Db {
                 tx.prepare("DELETE FROM library.track WHERE folder = ?1 AND rel_path = ?2")?;
             let mut bad =
                 tx.prepare("DELETE FROM library.unreadable WHERE folder = ?1 AND rel_path = ?2")?;
+            let mut image =
+                tx.prepare("DELETE FROM library.image WHERE folder = ?1 AND rel_path = ?2")?;
             for path in known.keys() {
                 track.execute([folder, path])?;
                 bad.execute([folder, path])?;
+                image.execute([folder, path])?;
             }
         }
         tx.commit()?;
@@ -242,14 +268,14 @@ impl Db {
         let id: i64 = tx.query_row(
             "INSERT INTO library.track
                (folder, rel_path, size, mtime_ms, duration_ms, codec, sample_rate, bit_depth,
-                channels, bitrate, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                channels, bitrate, content_hash, cover)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (folder, rel_path) DO UPDATE SET
                size = excluded.size, mtime_ms = excluded.mtime_ms,
                duration_ms = excluded.duration_ms, codec = excluded.codec,
                sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
                channels = excluded.channels, bitrate = excluded.bitrate,
-               content_hash = excluded.content_hash
+               content_hash = excluded.content_hash, cover = excluded.cover
              RETURNING id",
             params![
                 folder,
@@ -263,6 +289,7 @@ impl Db {
                 track.channels,
                 track.bitrate,
                 track.content_hash,
+                track.cover,
             ],
             |r| r.get(0),
         )?;
@@ -349,6 +376,18 @@ mod tests {
             size,
             mtime_ms,
         }
+    }
+
+    #[test]
+    fn keeps_the_embedded_cover_to_thumbnail() {
+        let art = read(data("art.flac")).unwrap();
+        let png = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cover.png"),
+        )
+        .unwrap();
+        assert_eq!(art.picture.as_deref(), Some(&png[..]));
+        assert_eq!(art.cover, None);
+        assert_eq!(sample().picture, None);
     }
 
     fn sample() -> Track {
@@ -493,13 +532,15 @@ mod tests {
             entry("a/cover.jpg", 5, 1),
             entry("a/x.cue", 1, 1),
         ];
+        // Audio, and the folder images artwork uses.
         assert_eq!(
             db.plan_scan("f", &listing).unwrap(),
-            ["a/1.flac", "a/2.mp3"]
+            ["a/1.flac", "a/2.mp3", "a/cover.jpg"]
         );
         for e in &listing[..2] {
             db.store_track("f", e, &sample()).unwrap();
         }
+        db.store_image("f", &listing[2], &[1; 16]).unwrap();
         // Unchanged: nothing to read.
         assert_eq!(db.plan_scan("f", &listing).unwrap(), NONE);
         // One changed size, one changed time, one new; 2.mp3 kept.

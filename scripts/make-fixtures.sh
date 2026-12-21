@@ -28,3 +28,8 @@ metaflac --remove-tag=ARTIST --set-tag=ARTIST=One --set-tag=ARTIST=Two \
   --set-tag=MUSICBRAINZ_ALBUMID=0b0b0b0b-0000-4000-8000-000000000001 flac16.flac
 
 printf 'not audio\n' > broken.flac
+
+# Artwork (LIB-11): a folder image, and the same picture embedded as the front cover.
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=red:s=64x64 -frames:v 1 cover.png
+cp flac16.flac art.flac
+metaflac --import-picture-from='3||||cover.png' art.flac

@@ -386,6 +386,7 @@ impl Db {
                SELECT coalesce(sum(duration_ms), 0) FROM library.track WHERE album_id = album.id)",
             [],
         )?;
+        crate::art::assign(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -781,6 +782,8 @@ mod tests {
                 .map(|(f, v)| ((*f).to_owned(), (*v).to_owned()))
                 .collect(),
             content_hash: Vec::new(),
+            picture: None,
+            cover: None,
         };
         let e = Entry {
             rel_path: path.into(),

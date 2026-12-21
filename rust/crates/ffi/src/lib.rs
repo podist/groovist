@@ -3,10 +3,12 @@
 //! straight to `groovist-core`.
 
 use std::fs::File;
+use std::io::Read;
 use std::os::fd::{BorrowedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use groovist_core::art::{self, Art, ArtError};
 use groovist_core::db::{Db, DbError};
 use groovist_core::folders::Folder;
 use groovist_core::scan;
@@ -120,6 +122,7 @@ pub fn clear_crash_reports(dir: String) -> Result<(), AppError> {
 #[derive(uniffi::Object)]
 pub struct App {
     db: Mutex<Db>,
+    art: Art,
 }
 
 #[uniffi::export]
@@ -130,11 +133,13 @@ impl App {
     /// If a database can't be opened, or is newer than this build (a restored backup).
     #[uniffi::constructor]
     pub fn new(config: AppConfig) -> Result<Self, AppError> {
-        let db = Db::open(
-            &PathBuf::from(config.userdata_dir),
-            &PathBuf::from(config.library_dir),
-        )?;
-        Ok(Self { db: Mutex::new(db) })
+        let library = PathBuf::from(config.library_dir);
+        let db = Db::open(&PathBuf::from(config.userdata_dir), &library)?;
+        let art = Art::new(library.join("art")).map_err(|e| AppError::Read(e.to_string()))?;
+        Ok(Self {
+            db: Mutex::new(db),
+            art,
+        })
     }
 
     /// A stored setting; null if never set.
@@ -198,7 +203,10 @@ impl App {
     /// # Errors
     /// If SQLite fails.
     pub fn regroup(&self) -> Result<(), AppError> {
-        Ok(self.db().regroup()?)
+        let mut db = self.db();
+        db.regroup()?;
+        self.art.prune(&db)?;
+        Ok(())
     }
 
     /// How many tracks the library holds.
@@ -234,7 +242,14 @@ impl App {
     /// If `fd` isn't an open file, reading fails with an I/O error, or SQLite fails.
     pub fn scan_file(&self, folder: &str, entry: ScanEntry, fd: RawFd) -> Result<bool, AppError> {
         let entry = scan::Entry::from(entry);
-        let read = scan::read(borrow_file(fd)?);
+        if art::is_art_image(&entry.rel_path) {
+            return self.scan_image(folder, &entry, borrow_file(fd)?);
+        }
+        let mut read = scan::read(borrow_file(fd)?);
+        if let Ok(track) = &mut read {
+            // A cover that won't decode is no reason to lose the track: it just has none.
+            track.cover = track.picture.take().and_then(|p| self.art.store(&p).ok());
+        }
         let mut db = self.db();
         match read {
             Ok(track) => {
@@ -247,6 +262,35 @@ impl App {
                 db.store_unreadable(folder, &entry)?;
                 Ok(false)
             }
+        }
+    }
+}
+
+impl App {
+    /// [`App::scan_file`] for a folder image: its thumbnail is made, then its hash stored.
+    fn scan_image(&self, folder: &str, entry: &scan::Entry, file: File) -> Result<bool, AppError> {
+        /// Larger than any real cover: past it, the file isn't read.
+        const MAX: u64 = 32 << 20;
+        let mut bytes = Vec::new();
+        file.take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| AppError::Read(e.to_string()))?;
+        let stored = if bytes.len() as u64 > MAX {
+            None
+        } else {
+            match self.art.store(&bytes) {
+                Ok(hash) => Some(hash),
+                Err(ArtError::Io(e)) => return Err(AppError::Read(e.to_string())),
+                Err(ArtError::Image(_)) => None,
+            }
+        };
+        let mut db = self.db();
+        if let Some(hash) = stored {
+            db.store_image(folder, entry, &hash)?;
+            Ok(true)
+        } else {
+            db.store_unreadable(folder, entry)?;
+            Ok(false)
         }
     }
 }
@@ -331,6 +375,51 @@ mod tests {
         // The caller's descriptor is still open.
         let mut rest = Vec::new();
         std::io::Read::read_to_end(&mut &good, &mut rest).unwrap();
+    }
+
+    #[test]
+    fn makes_thumbnails_of_covers_and_folder_images() {
+        use std::os::fd::AsRawFd;
+        let config = dirs("art");
+        let art_dir = PathBuf::from(&config.library_dir).join("art");
+        let app = App::new(config).unwrap();
+        let listing = || {
+            vec![
+                entry("A/1.flac"),
+                entry("B/1.flac"),
+                entry("B/cover.png"),
+                entry("C/cover.jpg"),
+            ]
+        };
+        assert_eq!(
+            app.plan_scan("f", listing()).unwrap(),
+            ["A/1.flac", "B/1.flac", "B/cover.png", "C/cover.jpg"]
+        );
+        assert!(
+            app.scan_file("f", entry("A/1.flac"), data("art.flac").as_raw_fd())
+                .unwrap()
+        );
+        assert!(
+            app.scan_file("f", entry("B/1.flac"), data("flac16.flac").as_raw_fd())
+                .unwrap()
+        );
+        assert!(
+            app.scan_file("f", entry("B/cover.png"), data("cover.png").as_raw_fd())
+                .unwrap()
+        );
+        // Not an image: skipped until it changes.
+        assert!(
+            !app.scan_file("f", entry("C/cover.jpg"), data("broken.flac").as_raw_fd())
+                .unwrap()
+        );
+        assert_eq!(app.plan_scan("f", listing()).unwrap(), NONE);
+        app.regroup().unwrap();
+        // The embedded cover and the folder image are the same picture: one thumbnail.
+        assert_eq!(std::fs::read_dir(&art_dir).unwrap().count(), 1);
+        // Both gone: the thumbnail goes with the next regroup.
+        app.plan_scan("f", vec![]).unwrap();
+        app.regroup().unwrap();
+        assert_eq!(std::fs::read_dir(&art_dir).unwrap().count(), 0);
     }
 
     #[test]
