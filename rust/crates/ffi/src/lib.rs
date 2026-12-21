@@ -199,6 +199,25 @@ mod tests {
     }
 
     #[test]
+    fn installed_capture_records_a_panic() {
+        let dir = std::env::temp_dir()
+            .join(format!("groovist-ffi-hook-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        install_crash_capture(dir.clone());
+        let joined = std::thread::spawn(|| panic!("ffi test panic")).join();
+        // Back to the default hook, so other tests' panics aren't recorded.
+        drop(std::panic::take_hook());
+        assert!(joined.is_err());
+        assert!(
+            export_crash_reports(dir)
+                .unwrap()
+                .contains("ffi test panic")
+        );
+    }
+
+    #[test]
     fn a_poisoned_lock_still_gives_the_database() {
         let app = App::new(dirs("poison")).unwrap();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
