@@ -4,11 +4,28 @@
 //! keeps out of backups. Nothing is sent anywhere; the user can export them to a file.
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// At most this many reports are kept; older ones are deleted when a new one is written.
 pub const KEEP: usize = 20;
+
+/// Where a crash came from; part of the report's file name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Rust,
+    Jvm,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Kind::Rust => "rust",
+            Kind::Jvm => "jvm",
+        }
+    }
+}
 
 /// One stored report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +54,7 @@ pub fn install(dir: PathBuf) {
             std::backtrace::Backtrace::force_capture()
         );
         // Nothing to do if it can't be written: the process is going down anyway.
-        let _ = record(&dir, "rust", &body);
+        let _ = record(&dir, Kind::Rust, &body);
         previous(info);
     }));
 }
@@ -53,22 +70,24 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     }
 }
 
-/// Stores one report of `kind` (`rust`, `jvm`) with the app version and time on top, and
-/// deletes the oldest beyond [`KEEP`].
+/// Stores one report of `kind` with the app version and time on top, and deletes the
+/// oldest beyond [`KEEP`].
 ///
 /// # Errors
 /// If the directory or file can't be written.
-pub fn record(dir: &Path, kind: &str, body: &str) -> std::io::Result<PathBuf> {
+pub fn record(dir: &Path, kind: Kind, body: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let path = free_path(dir, ms, kind);
+    let kind = kind.as_str();
     let text = format!(
         "groovist {} ({kind}), at {ms} ms since 1970\n\n{body}",
         crate::version()
     );
-    std::fs::write(&path, text)?;
+    let (path, mut file) = create_new(dir, ms, kind)?;
+    file.write_all(text.as_bytes())?;
+    drop(file);
     let reports = names(dir)?;
     for old in reports.iter().take(reports.len().saturating_sub(KEEP)) {
         let _ = std::fs::remove_file(dir.join(old));
@@ -76,16 +95,28 @@ pub fn record(dir: &Path, kind: &str, body: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// `<ms>-<kind>.txt`, or with `-1`, `-2`... if taken: two crashes in one millisecond (two
-/// threads) keep separate files.
-fn free_path(dir: &Path, ms: u128, kind: &str) -> PathBuf {
-    let mut path = dir.join(format!("{ms:013}-{kind}.txt"));
-    let mut n = 1;
-    while path.exists() {
-        path = dir.join(format!("{ms:013}-{kind}-{n}.txt"));
-        n += 1;
+/// Creates `<ms>-<kind>.txt`, or with `-1`, `-2`... if taken: two crashes in one millisecond
+/// (two threads, or Rust and the JVM) keep separate files. `create_new` makes the check and
+/// the creation one step, so two writers can't both get the same name.
+fn create_new(dir: &Path, ms: u128, kind: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut n = 0;
+    loop {
+        let name = if n == 0 {
+            format!("{ms:013}-{kind}.txt")
+        } else {
+            format!("{ms:013}-{kind}-{n}.txt")
+        };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
     }
-    path
 }
 
 /// Report file names, oldest first. A missing directory has none.
@@ -104,6 +135,14 @@ fn names(dir: &Path) -> std::io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// How many reports are stored.
+///
+/// # Errors
+/// If the directory can't be read.
+pub fn count(dir: &Path) -> std::io::Result<usize> {
+    Ok(names(dir)?.len())
+}
+
 /// The stored reports, newest first.
 ///
 /// # Errors
@@ -113,7 +152,8 @@ pub fn reports(dir: &Path) -> std::io::Result<Vec<Report>> {
         .into_iter()
         .rev()
         .map(|name| {
-            let text = std::fs::read_to_string(dir.join(&name))?;
+            // Lossy: a report cut off mid-character by the dying process still reads.
+            let text = String::from_utf8_lossy(&std::fs::read(dir.join(&name))?).into_owned();
             Ok(Report { name, text })
         })
         .collect()
@@ -164,8 +204,8 @@ mod tests {
     #[test]
     fn records_list_newest_first_and_export_together() {
         let dir = temp_dir("list");
-        let first = record(&dir, "jvm", "java.lang.IllegalStateException: one").unwrap();
-        let second = record(&dir, "rust", "two").unwrap();
+        let first = record(&dir, Kind::Jvm, "java.lang.IllegalStateException: one").unwrap();
+        let second = record(&dir, Kind::Rust, "two").unwrap();
         assert!(
             first
                 .file_name()
@@ -204,7 +244,7 @@ mod tests {
             std::fs::write(dir.join(format!("{i:013}-jvm.txt")), "old").unwrap();
         }
         std::fs::write(dir.join("notes.md"), "not a report").unwrap();
-        record(&dir, "rust", "new").unwrap();
+        record(&dir, Kind::Rust, "new").unwrap();
         let all = reports(&dir).unwrap();
         assert_eq!(all.len(), KEEP);
         assert!(all[0].text.ends_with("new"));
@@ -216,16 +256,25 @@ mod tests {
     fn same_millisecond_reports_dont_overwrite() {
         let dir = temp_dir("same");
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(
-            free_path(&dir, 7, "rust"),
-            dir.join("0000000000007-rust.txt")
-        );
-        std::fs::write(dir.join("0000000000007-rust.txt"), "a").unwrap();
-        std::fs::write(dir.join("0000000000007-rust-1.txt"), "b").unwrap();
-        assert_eq!(
-            free_path(&dir, 7, "rust"),
-            dir.join("0000000000007-rust-2.txt")
-        );
+        let (a, _) = create_new(&dir, 7, "rust").unwrap();
+        let (b, _) = create_new(&dir, 7, "rust").unwrap();
+        let (c, _) = create_new(&dir, 7, "rust").unwrap();
+        assert_eq!(a, dir.join("0000000000007-rust.txt"));
+        assert_eq!(b, dir.join("0000000000007-rust-1.txt"));
+        assert_eq!(c, dir.join("0000000000007-rust-2.txt"));
+    }
+
+    #[test]
+    fn a_cut_off_report_still_reads_and_counts() {
+        let dir = temp_dir("cut");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Ends partway through a two-byte character.
+        std::fs::write(dir.join("0000000000001-rust.txt"), b"panicked: caf\xc3").unwrap();
+        record(&dir, Kind::Jvm, "fine").unwrap();
+        assert_eq!(count(&dir).unwrap(), 2);
+        let text = export(&dir).unwrap();
+        assert!(text.contains("panicked: caf\u{fffd}"), "{text}");
+        assert!(text.contains("fine"));
     }
 
     #[test]
@@ -260,7 +309,8 @@ mod tests {
         let dir = temp_dir("file");
         std::fs::write(&dir, "a file, not a directory").unwrap();
         assert!(reports(&dir).is_err());
-        assert!(record(&dir, "rust", "x").is_err());
+        assert!(count(&dir).is_err());
+        assert!(record(&dir, Kind::Rust, "x").is_err());
         std::fs::remove_file(&dir).unwrap();
     }
 

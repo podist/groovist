@@ -42,13 +42,13 @@ pub fn install_crash_capture(dir: String) {
     groovist_core::crash::install(PathBuf::from(dir));
 }
 
-/// Stores a crash report from Kotlin (`kind` "jvm") in `dir`.
+/// Stores a JVM crash report (an uncaught exception's stack trace) in `dir`.
 ///
 /// # Errors
 /// If it can't be written.
 #[uniffi::export]
-pub fn record_crash(dir: String, kind: &str, body: &str) -> Result<(), AppError> {
-    groovist_core::crash::record(&PathBuf::from(dir), kind, body)?;
+pub fn record_jvm_crash(dir: String, body: &str) -> Result<(), AppError> {
+    groovist_core::crash::record(&PathBuf::from(dir), groovist_core::crash::Kind::Jvm, body)?;
     Ok(())
 }
 
@@ -58,7 +58,7 @@ pub fn record_crash(dir: String, kind: &str, body: &str) -> Result<(), AppError>
 /// If the directory can't be read.
 #[uniffi::export]
 pub fn crash_report_count(dir: String) -> Result<u32, AppError> {
-    let n = groovist_core::crash::reports(&PathBuf::from(dir))?.len();
+    let n = groovist_core::crash::count(&PathBuf::from(dir))?;
     Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
@@ -178,7 +178,7 @@ mod tests {
             .into_owned();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(crash_report_count(dir.clone()).unwrap(), 0);
-        record_crash(dir.clone(), "jvm", "java.lang.Error: boom").unwrap();
+        record_jvm_crash(dir.clone(), "java.lang.Error: boom").unwrap();
         assert_eq!(crash_report_count(dir.clone()).unwrap(), 1);
         assert!(
             export_crash_reports(dir.clone())
@@ -190,7 +190,7 @@ mod tests {
         // A file where the directory should be: every call reports it.
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::write(&dir, "x").unwrap();
-        let err = record_crash(dir.clone(), "jvm", "").unwrap_err();
+        let err = record_jvm_crash(dir.clone(), "").unwrap_err();
         assert!(err.to_string().starts_with("file: "), "{err}");
         assert!(crash_report_count(dir.clone()).is_err());
         assert!(export_crash_reports(dir.clone()).is_err());

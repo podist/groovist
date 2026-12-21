@@ -6,7 +6,7 @@ import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppConfig
 import io.github.groovist.app.core.AppException
 import io.github.groovist.app.core.installCrashCapture
-import io.github.groovist.app.core.recordCrash
+import io.github.groovist.app.core.recordJvmCrash
 
 /** Creates the one Rust [App] for the process. */
 class GroovistApplication : Application() {
@@ -39,7 +39,7 @@ class GroovistApplication : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
-                recordCrash(crashDir, "jvm", "thread '${thread.name}': ${error.stackTraceToString()}")
+                recordJvmCrash(crashDir, "thread '${thread.name}': ${error.stackTraceToString()}")
             } catch (_: Throwable) {
                 // Reporting must not hide the crash; the system still gets it below.
             }

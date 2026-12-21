@@ -15,7 +15,9 @@ publish = false
 opt-level = 3
 
 [profile.release]
-strip = "symbols" # smaller, and no build-machine symbol names
+# Debug info goes; the symbol table stays, so crash reports name their frames (PRV-9).
+# Paths are remapped at build time (android/bindings), so no build-machine paths leak.
+strip = "debuginfo"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
