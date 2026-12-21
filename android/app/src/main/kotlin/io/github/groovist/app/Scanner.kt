@@ -49,6 +49,21 @@ sealed interface ScanState {
     ) : ScanState
 }
 
+/** What happened to the last folder picked, when it wasn't simply added (settings shows it). */
+sealed interface FolderNotice {
+    /** [folder] is inside [outer], already picked: it wasn't added. Both are folder keys. */
+    data class Inside(
+        val folder: String,
+        val outer: String,
+    ) : FolderNotice
+
+    /** [folder] was added and holds [inner], picked before: those were removed. */
+    data class Replaced(
+        val folder: String,
+        val inner: List<String>,
+    ) : FolderNotice
+}
+
 /**
  * Walks the picked folders through the storage access framework and hands each new or
  * changed audio file to the core (design notes, "Scanning"). Kotlin lists and opens; Rust
@@ -67,6 +82,11 @@ class Scanner(
 
     /** Set when a scan is asked for while one runs: it runs once more when done. */
     @Volatile private var again = false
+
+    private val mutableNotice = MutableStateFlow<FolderNotice?>(null)
+
+    /** Set when a picked folder overlapped one already picked; cleared by the next pick. */
+    val notice: StateFlow<FolderNotice?> = mutableNotice
 
     private val mutableFolders = MutableStateFlow<List<MusicFolder>>(emptyList())
 
@@ -120,10 +140,29 @@ class Scanner(
      * scans.
      */
     fun addFolder(tree: Uri) {
+        mutableNotice.value = null
         scope.launch {
             try {
+                val key = folderKey(tree)
+                // Folders don't nest: one inside another would read its files twice. The
+                // inner one goes, whichever was picked first, and the user is told why.
+                val picked = core.folders().filter { it.docId != key }
+                picked.firstOrNull { contains(it, tree) }?.let {
+                    mutableNotice.value = FolderNotice.Inside(key, it.docId)
+                    return@launch
+                }
+                val inner = picked.filter { contains(MusicFolder(key, tree.toString()), it.treeUri.toUri()) }
                 context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                core.addFolder(MusicFolder(folderKey(tree), tree.toString()))
+                core.addFolder(MusicFolder(key, tree.toString()))
+                if (inner.isNotEmpty()) {
+                    running.withLock {
+                        for (folder in inner) {
+                            core.removeFolder(folder.docId)
+                            release(folder)
+                        }
+                    }
+                    mutableNotice.value = FolderNotice.Replaced(key, inner.map { it.docId })
+                }
             } catch (e: AppException) {
                 mutableState.value = ScanState.Failed(e.message.orEmpty())
                 return@launch
@@ -154,14 +193,42 @@ class Scanner(
                 }
                 reloadFolders()
             }
-            try {
-                context.contentResolver.releasePersistableUriPermission(
-                    folder.treeUri.toUri(),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            } catch (_: RuntimeException) {
-                // Already gone.
-            }
+            release(folder)
+        }
+    }
+
+    /** Gives back a removed folder's read permission. */
+    private fun release(folder: MusicFolder) {
+        try {
+            context.contentResolver.releasePersistableUriPermission(
+                folder.treeUri.toUri(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (_: RuntimeException) {
+            // Already gone.
+        }
+    }
+
+    /**
+     * Whether the tree [inside] lies within [outer], asked of [outer]'s document provider.
+     * A provider that can't say (or another provider) counts as not containing it.
+     */
+    private fun contains(
+        outer: MusicFolder,
+        inside: Uri,
+    ): Boolean {
+        val outerTree = outer.treeUri.toUri()
+        if (outerTree.authority != inside.authority) return false
+        return try {
+            DocumentsContract.isChildDocument(
+                context.contentResolver,
+                DocumentsContract.buildDocumentUriUsingTree(outerTree, DocumentsContract.getTreeDocumentId(outerTree)),
+                DocumentsContract.buildDocumentUriUsingTree(outerTree, DocumentsContract.getTreeDocumentId(inside)),
+            )
+        } catch (_: RuntimeException) {
+            false
+        } catch (_: java.io.FileNotFoundException) {
+            false
         }
     }
 

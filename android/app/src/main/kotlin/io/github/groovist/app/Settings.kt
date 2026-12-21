@@ -90,7 +90,15 @@ private fun LibrarySection(scanner: Scanner) {
             }
         }
     }
-    SettingRow(stringResource(R.string.folder_add), stringResource(R.string.folder_add_value)) {
+    val notice by scanner.notice.collectAsState()
+    val addValue =
+        when (val n = notice) {
+            is FolderNotice.Inside -> stringResource(R.string.folder_inside, folderName(n.folder), folderName(n.outer))
+            is FolderNotice.Replaced ->
+                stringResource(R.string.folder_replaced, folderName(n.folder), n.inner.joinToString(", ") { folderName(it) })
+            null -> stringResource(R.string.folder_add_value)
+        }
+    SettingRow(stringResource(R.string.folder_add), addValue) {
         removing = null
         pick.launch(null)
     }

@@ -17,6 +17,8 @@
     <string name="folder_unreachable">groovist can’t open it: tap to pick it again</string>
     <string name="folder_add">add a folder</string>
     <string name="folder_add_value">groovist reads every folder inside it</string>
+    <string name="folder_inside">not added: %1$s is inside %2$s, so groovist already reads it</string>
+    <string name="folder_replaced">%1$s replaces %2$s, which is inside it</string>
     <string name="scan_rescan">rescan</string>
     <string name="scan_idle">reads only what changed</string>
     <string name="scan_listing">looking through your folders…</string>

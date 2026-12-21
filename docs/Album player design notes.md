@@ -156,6 +156,7 @@ The library is built from the folders the user picked, read tag by tag in the Ru
 - **Cache.** Parsed tags and artwork thumbnails live in the no-backup and cache directories. They can always be rebuilt by a rescan.
 - **Who does what.** Kotlin lists each picked folder through the storage access framework (one query per directory) and hands the whole listing to the Rust core, which forgets what is gone and returns the new and changed audio files. Kotlin opens each of those and passes its file descriptor; Rust reads it with lofty and stores the result. Directories are listed, and files opened, 8 at a time: on the emulator (API 31, the test library), opening a file through the provider cost about 7 ms one at a time and about 1.5 ms with 8 threads, close to direct file access; a call between Kotlin and Rust costs 10 to 20 µs, so the number of calls doesn't matter.
 - **Field names.** Tags are stored under Vorbis comment names (`ALBUMARTIST`, `MUSICBRAINZ_ALBUMID`, …) whatever the format, so grouping reads one set of names. lofty's format-independent tag keeps only the fields it knows; fields it doesn't (such as `ITUNES_CDDB_1`) are not stored yet, which the details view's “every field” will need.
+- **Folders don't nest.** A folder picked inside one already picked is not added, and settings says why (“not added: Music/Rock is inside Music, so groovist already reads it”). A folder picked around ones already picked replaces them, and settings says so. Either way each file is read once.
 - **Unreadable files.** A file with an audio extension that lofty can't read is remembered with its size and modified time and skipped until either changes.
 
 ### Identity
@@ -318,6 +319,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Shared audio crates in their own repository, as a git dependency | One engine for both apps; crates.io publishing can come later |
 | A track with no album tag is a single | The user's choice: offline, nothing better identifies it; an online lookup can later |
 | Featured artists don't change an album's artist | The user's choice: they're shown per track |
+| A folder inside a picked folder is refused, with the reason | The user's choice: picking one is likely confusion over missing tracks, which the message answers |
 | Kotlin lists and opens files; Rust decides what to read and reads it from a file descriptor | Measured: the provider's calls dominate and parallelise; Rust↔Kotlin calls are too cheap to matter. The user's choice after the check |
 | Tracks keyed by relative path plus a content hash | Folder permissions are not restored from a backup, so URIs can’t be keys |
 | Sort by original release date | A remaster otherwise lands in the wrong decade |
