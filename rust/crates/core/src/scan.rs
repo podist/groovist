@@ -413,6 +413,14 @@ mod tests {
     }
 
     #[test]
+    fn reads_an_untagged_file() {
+        let t = read(data("adts.aac")).unwrap();
+        assert_eq!(t.codec, "aac");
+        assert_eq!(t.sample_rate, Some(44_100));
+        assert_eq!(t.tags, Vec::<(String, String)>::new());
+    }
+
+    #[test]
     fn field_names_are_the_same_across_formats() {
         for file in [
             "flac24.flac",

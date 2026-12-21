@@ -20,6 +20,8 @@ ff $tags -c:a aac -b:a 64k m4a-aac.m4a
 ff $tags -c:a libmp3lame -b:a 64k -id3v2_version 4 mp3.mp3
 ff $tags -c:a libopus -b:a 32k opus.opus
 ff $tags -c:a vorbis -strict -2 -ac 2 vorbis.ogg
+# Raw AAC (ADTS) has no tag of its own: also the untagged case.
+ff -c:a aac -b:a 64k -f adts adts.aac
 
 # Multi-value fields and MusicBrainz IDs (FLAC: one comment per value).
 metaflac --remove-tag=ARTIST --set-tag=ARTIST=One --set-tag=ARTIST=Two \
