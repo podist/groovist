@@ -49,6 +49,7 @@ import io.github.groovist.app.core.ArtistRow
 import io.github.groovist.app.core.ReleaseGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The artist row's image (design notes "Artist row image"). */
@@ -231,8 +232,12 @@ fun ArtistScreen(
         is LoadedArtist.Page ->
             Artist(l.page, asc, openAlbum) {
                 ascending = !asc
+                // As the albums sort: the last write saves what's current.
                 scope.launch(Dispatchers.IO) {
-                    runCatching { core.setSetting(ARTIST_ORDER_KEY, if (asc) "desc" else "asc") }
+                    settingWrites.withLock {
+                        val now = ascending ?: return@withLock
+                        runCatching { core.setSetting(ARTIST_ORDER_KEY, if (now) "asc" else "desc") }
+                    }
                 }
             }
     }

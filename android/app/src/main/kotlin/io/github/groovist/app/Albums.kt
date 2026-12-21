@@ -68,6 +68,8 @@ import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The grid's look (design notes "New tokens"); starting values for the design round. */
@@ -138,11 +140,15 @@ fun AlbumsPage(
     ) {
         sort = s
         ascending = asc
-        // Off the main thread: a scan may hold the database for a while.
+        // Off the main thread: a scan may hold the database for a while. Quick taps race,
+        // so each write takes the lock and saves what's current then: the last one wins.
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                core.setSetting(SORT_KEY, s.name)
-                core.setSetting(ORDER_KEY, if (asc) "asc" else "desc")
+            settingWrites.withLock {
+                val now = sort ?: return@withLock
+                runCatching {
+                    core.setSetting(SORT_KEY, now.name)
+                    core.setSetting(ORDER_KEY, if (ascending) "asc" else "desc")
+                }
             }
         }
     }
@@ -169,6 +175,9 @@ fun AlbumsPage(
         }
     }
 }
+
+/** Serializes the sort settings' writes, so the last one saves the state shown. */
+internal val settingWrites = Mutex()
 
 /** Year starts newest first; A–Z and artist start A to Z. */
 private fun defaultAscending(sort: AlbumSort) = sort != AlbumSort.YEAR
