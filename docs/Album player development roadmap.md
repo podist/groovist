@@ -79,7 +79,7 @@ M2 builds the Rust playback engine and proves full-fidelity, gapless playback on
 
 Closes: PLY-1 to PLY-8, PLY-10, DET-1, DET-4 to DET-6, SYS-1, PRF-4, PRF-5.
 
-Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Signed off by the user 2026-12-22 (the device checklist): the lock screen, Bluetooth and car buttons, pausing on unplug or Bluetooth off, and gapless across a live album. Still open, carried to M3 to check with the now playing view: a call, a sample-rate change, AAC and Opus, ReplayGain, the equalizer, and the signal path on each output.
+Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Signed off by the user 2026-12-22 (the device checklist): the lock screen, Bluetooth and car buttons, pausing on unplug or Bluetooth off, and gapless across a live album; ReplayGain with its test plan. Still open, carried to M3 to check with the now playing view: a call, a sample-rate change, AAC and Opus, the equalizer, and the signal path on each output.
 
 **Exit criteria**
 
@@ -104,7 +104,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 - [ ] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block.
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
-- [ ] M2's open device checks, with the now playing view (the device checklist): a call, a sample-rate change, AAC and Opus, ReplayGain, the equalizer, and the signal path on every output.
+- [ ] M2's open device checks, with the now playing view (the device checklist): a call, a sample-rate change, AAC and Opus, the equalizer, and the signal path on every output.
 
 ## M4 Playlists, backup and restore
 
