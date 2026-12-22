@@ -16,7 +16,10 @@
 # track gain tagged (no album gain, so every mode uses it): with ReplayGain on they play
 # at the same level; with it off the second is much quieter (PLY-6).
 #
-# Needs ffmpeg (with libopus) and metaflac.
+# "groovist test: ReplayGain 1 to 3": the ReplayGain test plan's albums (see below and
+# docs/Device checklist.md).
+#
+# Needs ffmpeg (with libopus and libmp3lame) and metaflac.
 set -euo pipefail
 
 out="$(cd "$(dirname "$0")/.." && pwd)/build/test-albums"
@@ -70,6 +73,52 @@ for spec in "1 loud 0.7" "2 quiet 0.07"; do
 	metaflac --set-tag="REPLAYGAIN_TRACK_GAIN=$track_gain dB" --set-tag="REPLAYGAIN_TRACK_PEAK=$peak" "$f"
 	echo "$name: $lufs LUFS, gain $track_gain dB, peak $peak"
 done
+
+# The ReplayGain test plan (docs/Device checklist.md): each test track should play exactly
+# as loud as the untagged reference before it. Steps are 6 dB, so a mistake is obvious.
+# Track amplitude $1, title $2, album $3, track $4, output $5, then extra ffmpeg args.
+rg() {
+	local level="$1" title="$2" album="$3" n="$4" f="$5"
+	shift 5
+	ff -f lavfi -i "aevalsrc=$(chord 0 "$level")|$(chord 0 "$level"):s=44100:d=8" \
+		-metadata title="$title" -metadata album="$album" -metadata artist="groovist" \
+		-metadata album_artist="groovist" -metadata track="$n" -metadata date="2026" "$@" "$f"
+}
+flac() { rg "$@" -c:a flac -sample_fmt s16; }
+
+d="$out/replaygain 1 modes"
+mkdir -p "$d"
+a="groovist test: ReplayGain 1 modes"
+flac 0.25 "A reference (-6 dB)" "$a" 1 "$d/1.flac"
+flac 0.5 "test: track mode = A, album mode = B" "$a" 2 "$d/2.flac"
+metaflac --set-tag="REPLAYGAIN_TRACK_GAIN=-6.02 dB" --set-tag="REPLAYGAIN_TRACK_PEAK=0.5" \
+	--set-tag="REPLAYGAIN_ALBUM_GAIN=-12.04 dB" --set-tag="REPLAYGAIN_ALBUM_PEAK=0.5" "$d/2.flac"
+flac 0.125 "B reference (-12 dB)" "$a" 3 "$d/3.flac"
+
+d="$out/replaygain 2 fallbacks and formats"
+mkdir -p "$d"
+a="groovist test: ReplayGain 2 fallbacks and formats"
+flac 0.25 "reference" "$a" 1 "$d/1.flac"
+flac 0.5 "only album gain: = reference" "$a" 2 "$d/2.flac"
+metaflac --set-tag="REPLAYGAIN_ALBUM_GAIN=-6.02 dB" --set-tag="REPLAYGAIN_ALBUM_PEAK=0.5" "$d/2.flac"
+flac 0.5 "only track gain: = reference" "$a" 3 "$d/3.flac"
+metaflac --set-tag="REPLAYGAIN_TRACK_GAIN=-6.02 dB" --set-tag="REPLAYGAIN_TRACK_PEAK=0.5" "$d/3.flac"
+# Opus's R128 gain is Q7.8 dB against -23 LUFS: ReplayGain's -6.02 is (-6.02 - 5) * 256.
+rg 0.5 "Opus R128 gain: = reference" "$a" 4 "$d/4.opus" -c:a libopus -b:a 160k \
+	-metadata R128_TRACK_GAIN=-2821
+rg 0.5 "MP3 ID3 gain: = reference" "$a" 5 "$d/5.mp3" -c:a libmp3lame -b:a 256k -id3v2_version 4 \
+	-metadata REPLAYGAIN_TRACK_GAIN="-6.02 dB" -metadata REPLAYGAIN_TRACK_PEAK=0.5
+
+d="$out/replaygain 3 peaks and preamp"
+mkdir -p "$d"
+a="groovist test: ReplayGain 3 peaks and preamp"
+flac 0.25 "reference (untagged: the preamp never moves it)" "$a" 1 "$d/1.flac"
+flac 0.125 "+12 dB, peak 0.5: raised only 6 dB" "$a" 2 "$d/2.flac"
+metaflac --set-tag="REPLAYGAIN_TRACK_GAIN=+12.00 dB" --set-tag="REPLAYGAIN_TRACK_PEAK=0.5" "$d/2.flac"
+flac 0.25 "+6 dB, no peak: not raised" "$a" 3 "$d/3.flac"
+metaflac --set-tag="REPLAYGAIN_TRACK_GAIN=+6.00 dB" "$d/3.flac"
+flac 0.5 "-6 dB, peak 0.5: follows the preamp" "$a" 4 "$d/4.flac"
+metaflac --set-tag="REPLAYGAIN_TRACK_GAIN=-6.02 dB" --set-tag="REPLAYGAIN_TRACK_PEAK=0.5" "$d/4.flac"
 
 echo "made $out"
 find "$out" -type f | sort
