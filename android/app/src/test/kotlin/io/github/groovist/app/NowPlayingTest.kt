@@ -20,6 +20,7 @@ class NowPlayingTest {
         state = state,
         queue = listOf(QueueItem(1uL, 2u, track(12)), QueueItem(1uL, 3u, track(13))),
         index = index,
+        queueVersion = 0uL,
         blockTracks = 11u,
         positionMs = 5_000uL,
         durationMs = durationMs,

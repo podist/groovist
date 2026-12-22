@@ -116,6 +116,9 @@ private sealed interface Screen {
 
     data object Search : Screen
 
+    /** The queue (QUE-8). */
+    data object Queue : Screen
+
     /** An album's formats (DET-3). */
     data class AlbumDetails(
         val id: Long,
@@ -138,6 +141,7 @@ private fun Modifier.onlyIf(shown: Boolean): Modifier =
 private fun parseStack(saved: String): List<Screen> =
     saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
         if (s == "s0") return@mapNotNull Screen.Search
+        if (s == "q0") return@mapNotNull Screen.Queue
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
         when (s[0]) {
             'a' -> Screen.Album(id)
@@ -153,6 +157,7 @@ private fun saveStack(stack: List<Screen>): String =
             is Screen.Album -> "a${it.id}"
             is Screen.Artist -> "r${it.id}"
             Screen.Search -> "s0"
+            Screen.Queue -> "q0"
             is Screen.AlbumDetails -> "f${it.id}"
             is Screen.TrackDetails -> "d${it.id}"
         }
@@ -196,7 +201,9 @@ private fun Home(
             Box(Modifier.weight(1f)) {
                 // Under now playing, their back handlers stand down (a selection is kept).
                 CompositionLocalProvider(LocalSheetOpen provides nowPlaying) {
-                    Screens(crashDir, core, scanner, playing, player, queueing, pivot, settings, stack, push) { settings = true }
+                    Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push) {
+                        settings = true
+                    }
                 }
             }
             // Under every screen while something is queued.
@@ -219,6 +226,12 @@ private fun Home(
                         nowPlaying = false
                         settings = false
                         push(Screen.TrackDetails(it))
+                    },
+                    openQueue = {
+                        nowPlaying = false
+                        settings = false
+                        // Not twice on the stack: back from it goes where it was opened from.
+                        if (stack.lastOrNull() != Screen.Queue) push(Screen.Queue)
                     },
                 )
             }
@@ -246,6 +259,7 @@ private fun Screens(
     scanner: Scanner,
     playing: Long?,
     player: StateFlow<PlayerState?>?,
+    controls: Controls,
     queueing: Queueing,
     pivot: PagerState,
     settings: Boolean,
@@ -274,6 +288,7 @@ private fun Screens(
                             AlbumDetailsScreen(core, screen.id, player) { push(Screen.TrackDetails(it)) }
                         is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
+                        Screen.Queue -> QueueScreen(core, player, controls, !settings && i == stack.lastIndex)
                         Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
                     }
                 }

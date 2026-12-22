@@ -44,7 +44,7 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(Notification(this))
         session =
             MediaLibrarySession
-                .Builder(this, RustPlayer(this, core, flows), Callback())
+                .Builder(this, RustPlayer(this, core, flows), Callback(packageName))
                 // `next album` beside next, in the notification and on the lock screen (SYS-1, QUE-9).
                 .setMediaButtonPreferences(ImmutableList.of(nextAlbumButton()))
                 .also { builder -> openApp()?.let(builder::setSessionActivity) }
@@ -97,20 +97,24 @@ class PlaybackService : MediaLibraryService() {
                 .ifEmpty { null }
     }
 
-    private class Callback : MediaLibrarySession.Callback {
-        /** Every controller may send `next album` as well as the standard commands. */
+    private class Callback(
+        private val packageName: String,
+    ) : MediaLibrarySession.Callback {
+        /**
+         * Every controller may send `next album` as well as the standard commands; the
+         * queue screen's (skip to a track, remove blocks) only the app itself.
+         */
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
-        ): MediaSession.ConnectionResult =
-            MediaSession.ConnectionResult
-                .AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
-                        .buildUpon()
-                        .add(NEXT_ALBUM)
-                        .build(),
-                ).build()
+        ): MediaSession.ConnectionResult {
+            val commands =
+                MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                    .buildUpon()
+                    .add(NEXT_ALBUM)
+            if (controller.packageName == packageName) commands.add(SKIP_TO).add(REMOVE_BLOCKS)
+            return MediaSession.ConnectionResult.accept(commands.build(), MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+        }
 
         override fun onCustomCommand(
             session: MediaSession,
@@ -118,10 +122,14 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            if (customCommand.customAction != NEXT_ALBUM.customAction) {
-                return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            val player = session.player as? RustPlayer
+            when (customCommand.customAction) {
+                NEXT_ALBUM.customAction -> player?.nextAlbum()
+                SKIP_TO.customAction -> player?.skipTo(args.getLong(ARG_BLOCK).toULong(), args.getInt(ARG_INDEX).toUInt())
+                REMOVE_BLOCKS.customAction ->
+                    player?.removeBlocks(args.getLongArray(ARG_BLOCKS)?.map { it.toULong() }.orEmpty())
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
-            (session.player as? RustPlayer)?.nextAlbum()
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
@@ -168,3 +176,13 @@ class PlaybackService : MediaLibraryService() {
 
 /** Skips to the start of the next block (QUE-9): the notification's button and now playing's menu. */
 internal val NEXT_ALBUM = SessionCommand("io.github.groovist.NEXT_ALBUM", Bundle.EMPTY)
+
+/** The queue screen's tap on a track: [ARG_BLOCK]'s track [ARG_INDEX] (QUE-8). */
+internal val SKIP_TO = SessionCommand("io.github.groovist.SKIP_TO", Bundle.EMPTY)
+
+/** The queue screen's `remove`: blocks [ARG_BLOCKS] (QUE-8). */
+internal val REMOVE_BLOCKS = SessionCommand("io.github.groovist.REMOVE_BLOCKS", Bundle.EMPTY)
+
+internal const val ARG_BLOCK = "block"
+internal const val ARG_INDEX = "index"
+internal const val ARG_BLOCKS = "blocks"

@@ -116,7 +116,7 @@ For a musician or close listener working on a passage (PLY-12, PLY-13): the seek
 
 ### Queue
 
-The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent; the others are collapsed album rows. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom.
+The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
 
 ### Playlists
 

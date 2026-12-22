@@ -752,8 +752,8 @@ impl App {
                         QueueBlock {
                             id: b.id,
                             album_id: Some(*album),
-                            title: t.map(|t| t.album.clone()).unwrap_or_default(),
-                            artist: t.map(|t| t.album_artist.clone()).unwrap_or_default(),
+                            title: t.map_or_default(|t| t.album.clone()),
+                            artist: t.map_or_default(|t| t.album_artist.clone()),
                             cover_path: t.and_then(|t| t.cover_path.clone()),
                             track_count: count,
                         }
@@ -1714,6 +1714,54 @@ mod tests {
                 assert!(Instant::now() < until, "waited for {what}: {s:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        #[test]
+        fn the_queue_screens_view() {
+            let (app, _events, album) = album(
+                "queue view",
+                &[("01 - One", 44_100, 300), ("02 - Two", 44_100, 300)],
+            );
+            assert_eq!(app.queue_view().unwrap().blocks, []);
+            app.play_album(album, Some(-1));
+            let cmd = app.add_to_queue(vec![album]);
+            let s = wait(&app, "queued", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            assert_eq!(v.version, s.queue_version);
+            assert_eq!(v.blocks.len(), 2);
+            let b = &v.blocks[0];
+            assert_eq!(
+                (
+                    b.album_id,
+                    b.title.as_str(),
+                    b.artist.as_str(),
+                    b.track_count
+                ),
+                (Some(album), "Record", "Band", 2)
+            );
+            // The current block expanded, on its first track.
+            let titles: Vec<&str> = v.tracks.iter().map(|t| t.track.title.as_str()).collect();
+            assert_eq!((titles, v.current), (vec!["One", "Two"], Some(0)));
+            let cmd = app.remove_blocks(vec![v.blocks[1].id]);
+            let s = wait(&app, "removed", |s| s.last_command >= cmd);
+            let after = app.queue_view().unwrap();
+            assert_eq!((after.blocks.len(), after.version), (1, s.queue_version));
+            assert!(after.version > v.version);
+            let cmd = app.move_blocks_next(vec![]);
+            wait(&app, "moved", |s| s.last_command >= cmd);
+            assert_eq!(app.queue_view().unwrap().blocks.len(), 1);
+            // A song shuffle's block: no album, the whole library.
+            let cmd = app.shuffle_songs(None);
+            wait(&app, "shuffled", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            assert_eq!(
+                (
+                    v.blocks[0].album_id,
+                    v.blocks[0].title.as_str(),
+                    v.blocks[0].track_count
+                ),
+                (None, "", 2)
+            );
         }
 
         #[test]

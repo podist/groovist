@@ -351,8 +351,23 @@ class RustPlayer(
      * plays again, with focus, or not at all.
      */
     fun nextAlbum() {
-        val skip = handled(core.nextAlbum())
-        if (prepared && playWhenReady) sound() else skip
+        core.nextAlbum()
+        if (prepared && playWhenReady) sound()
+    }
+
+    /** The queue screen's tap on a track (QUE-8): as a seek, it plays again after the end with focus. */
+    fun skipTo(
+        block: ULong,
+        index: UInt,
+    ) {
+        core.skipTo(block, index)
+        if (prepared && playWhenReady) sound()
+    }
+
+    /** The queue screen's `remove` (QUE-8): the current block going, the next plays, with focus. */
+    fun removeBlocks(ids: List<ULong>) {
+        core.removeBlocks(ids)
+        if (prepared && playWhenReady) sound()
     }
 
     override fun handleStop(): ListenableFuture<*> {

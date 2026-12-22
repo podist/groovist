@@ -33,7 +33,7 @@ class Queueing(
 internal val LocalSheetOpen = compositionLocalOf { false }
 
 /** [selected] with [id] added (at the end: selection order is play order) or taken out. */
-internal fun List<Long>.toggled(id: Long): List<Long> = if (id in this) this - id else this + id
+internal fun <T> List<T>.toggled(id: T): List<T> = if (id in this) this - id else this + id
 
 /**
  * Actions on the selected albums along the bottom (BRW-10): `play`, `play next`,
@@ -68,7 +68,7 @@ fun AlbumSelectionBar(
 
 /** Actions on what's selected, along the bottom: text buttons, evenly spread (as podist's). */
 @Composable
-private fun SelectionBar(
+internal fun SelectionBar(
     modifier: Modifier,
     actions: List<Pair<String, () -> Unit>>,
 ) {
