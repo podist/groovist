@@ -7,21 +7,26 @@ with the date and what was seen; anything that fails goes back to Claude.
 ## M1 Library and browsing
 
 - [ ] TalkBack reads every M1 screen: each button and row says what it is (ACC-1).
-- [ ] Scrolling the albums grid and the artists list stays smooth, fast flings included (PRF-1).
+- [x] Scrolling the albums grid and the artists list stays smooth, fast flings included (PRF-1).
 - [ ] A first scan and a rescan of the user's library take about as long as on the emulator (PRF-2).
-- [ ] The grid look (edge light, bevel) is signed off in daylight.
+- [x] The grid look (edge light, bevel) is signed off in daylight.
 
 ## M2 Playback engine
 
+Signed off by the user 2026-12-22 as ticked. The open lines are carried to M3: they are
+easier to judge with the now playing view, which will show the playing format and rate.
+
 Playback and controls:
+
 - [x] Play, skip and seek respond at once (2026-12-21).
-- [ ] The lock screen shows the cover, title and artist, and its controls work (PLY-8, SYS-1).
+- [x] The lock screen shows the cover, title and artist, and its controls work (PLY-8, SYS-1).
 - [ ] A phone call pauses, and playback can be resumed after it (PLY-10).
-- [ ] Bluetooth headphones' or the car's play, pause and skip buttons work (PLY-8).
-- [ ] Unplugging wired headphones or turning Bluetooth off pauses (PLY-10).
+- [x] Bluetooth headphones' or the car's play, pause and skip buttons work (PLY-8).
+- [x] Unplugging wired headphones or turning Bluetooth off pauses (PLY-10).
 
 Gapless and rates:
-- [ ] A live album or continuous mix crosses its track boundaries with no click or gap (PLY-5).
+
+- [x] A live album or continuous mix crosses its track boundaries with no click or gap (PLY-5).
 - [ ] An album that changes sample rate (e.g. 44.1 to 96 kHz) has only a short gap at the change (PLY-4).
 - [ ] AAC (`.m4a`) and Opus files play.
 

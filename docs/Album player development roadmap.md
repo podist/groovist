@@ -75,17 +75,17 @@ M2 builds the Rust playback engine and proves full-fidelity, gapless playback on
 - Output to Android in float or 32-bit integer at the file’s rate; detect what the device accepts. Done 2026-12-21 in float (decisions table): each track opens the stream at its own rate, a rate the device refuses is resampled to and not asked again, and an album at one rate stays on one stream. The emulator plays a 44.1 kHz FLAC as a float track at 44,100 Hz with the music content type.
 - Gapless playback with encoder delay and padding trimmed, and sample-rate changes prepared before the boundary.
 - ReplayGain modes and preamp; audio focus; the media session with notification and lock screen. ReplayGain done 2026-12-21: settings → playback picks the mode and preamp, read from every format's tags (tested on FLAC, MP3, MP4, Vorbis and Opus), with peaks holding the gain under clipping; until the block queue (M3), everything plays as an album, so smart means album gain. The system equalizer (PLY-7) done 2026-12-21: settings → playback opens it on the player's audio session when the phone has one (MusicFX on the emulator). The media session, notification and lock screen, and audio focus done 2026-12-21: tapping a track plays its album from it, the art plays it from the start, and the playing title shows in the accent; the Media3 session mirrors the Rust player's queue, so next, previous, play and pause work from the notification and media keys (checked on the emulator); a call or another app pauses, a notification ducks (the system does it), unplugged headphones pause, and the system equalizer is told the audio session. `next album` waits for the block queue (M3); the cover is the 512 px thumbnail.
-- The format line and the details view’s file and signal path groups. Done 2026-12-21: the album page's format line opens the album's formats (DET-3's summary and exceptions, pulled forward) and its tracks, each opening its file details (DET-1); while a track plays, the signal path sits on top (DET-4, DET-5), checked on the emulator against AudioFlinger's mixer rate. tonearm reports the output device and sharing mode for it. The Bluetooth codec waits for a decision on the `BLUETOOTH_CONNECT` permission.
+- The format line and the details view’s file and signal path groups. Done 2026-12-21: the album page's format line opens the album's formats (DET-3's summary and exceptions, pulled forward) and its tracks, each opening its file details (DET-1); while a track plays, the signal path sits on top (DET-4, DET-5), checked on the emulator against AudioFlinger's mixer rate. tonearm reports the output device and sharing mode for it. The Bluetooth codec isn't shown: Android gives it only to system apps (LTR-8, after 1.0).
 
 Closes: PLY-1 to PLY-8, PLY-10, DET-1, DET-4 to DET-6, SYS-1, PRF-4, PRF-5.
 
-Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Device checks still open (the physical-device checklist): the lock screen, a call, Bluetooth buttons, and an album that changes sample rate (none in the user's library yet).
+Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Signed off by the user 2026-12-22 (the device checklist): the lock screen, Bluetooth and car buttons, pausing on unplug or Bluetooth off, and gapless across a live album. Still open, carried to M3 to check with the now playing view: a call, a sample-rate change, AAC and Opus, ReplayGain, the equalizer, and the signal path on each output.
 
 **Exit criteria**
 
 - [x] Every file in the test set plays, and a bit-exact check of the decoded output matches a reference decoder. `scripts/test-set.sh` (2026-12-21) makes the set and checks it: FLAC and WAV at 16, 24 and 32 bits at every rate from 44.1 to 384 kHz, float WAV, AIFF and ALAC at 16 and 24 bits, MP3, AAC, Opus and Vorbis, each decoded as groovist plays it against ffmpeg. Every lossless file is bit-exact and every file decodes to its encoded length; the lossy ones are within 113 to 137 dB of ffmpeg (ffmpeg leaves Vorbis's end padding in; groovist follows the granule position). 32-bit FLAC is unsupported for now (the user's decision, 2026-12-22; none in their library): it fails because symphonia's FLAC decoder can't read the 33-bit side channel (it panicked; tonearm now reports the file as damaged and plays on).
-- [ ] Gapless playback is clean across a live album and across tracks with different sample rates, as far as the device allows.
-- [ ] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c).
+- [x] Gapless playback is clean across a live album (the user, 2026-12-22). Across tracks with different sample rates: carried to M3.
+- [ ] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c). Carried to M3.
 
 ## M3 Queue, shuffles and now playing
 
@@ -104,6 +104,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 - [ ] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block.
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
+- [ ] M2's open device checks, with the now playing view (the device checklist): a call, a sample-rate change, AAC and Opus, ReplayGain, the equalizer, and the signal path on every output.
 
 ## M4 Playlists, backup and restore
 
