@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +32,8 @@ import io.github.groovist.app.core.App
 import io.github.groovist.app.core.PlaybackState
 import io.github.groovist.app.core.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
@@ -52,8 +55,11 @@ class MainActivity : ComponentActivity() {
                 if (error != null || scanner == null || core == null) {
                     StartupError(error.orEmpty())
                 } else {
-                    val state by (app.player?.playerState ?: MutableStateFlow(null)).collectAsState()
-                    Home(app.crashDir, core, scanner, playingTrack(state), playback::play)
+                    // Only the track, not every position update (four a second while playing).
+                    val playing by remember {
+                        (app.player?.playerState ?: MutableStateFlow(null)).map(::playingTrack).distinctUntilChanged()
+                    }.collectAsState(null)
+                    Home(app.crashDir, core, scanner, playing, playback::play)
                 }
             }
         }

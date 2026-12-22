@@ -123,15 +123,16 @@ class RustPlayer(
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
         }
-        state.queue
-            .firstOrNull()
-            ?.coverPath
-            ?.let(::loadArtwork)
+        loadArtwork(state.queue.firstOrNull()?.coverPath)
         invalidateState()
     }
 
-    /** Reads an album's cover for the notification and lock screen (SYS-1), once. */
-    private fun loadArtwork(path: String) {
+    /** Reads an album's cover for the notification and lock screen (SYS-1), once; none for an album without. */
+    private fun loadArtwork(path: String?) {
+        if (path == null) {
+            artwork = null
+            return
+        }
         if (artwork?.first == path) return
         artwork = path to ByteArray(0)
         scope.launch {

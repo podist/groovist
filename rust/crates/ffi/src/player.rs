@@ -335,10 +335,12 @@ impl Control {
                 }
             }
             Command::Next => {
+                // Up to date first: the engine may have moved on since the last tick.
+                self.follow();
                 if let Some(i) = self.index()
                     && i + 1 < self.queue.len()
                 {
-                    self.load_from(i + 1);
+                    let _ = self.load_from(i + 1);
                 }
             }
             Command::Previous => self.previous(),
@@ -346,7 +348,7 @@ impl Control {
                 if let Ok(i) = usize::try_from(index)
                     && i < self.queue.len()
                 {
-                    self.load_from(i);
+                    let _ = self.load_from(i);
                 }
             }
             Command::Shutdown => {}
@@ -359,8 +361,10 @@ impl Control {
                 let start = track
                     .and_then(|t| tracks.iter().position(|q| q.id == t))
                     .unwrap_or(0);
-                self.queue = tracks;
-                self.load_from(start);
+                let before = std::mem::replace(&mut self.queue, tracks);
+                if !self.load_from(start) {
+                    self.queue = before;
+                }
             }
             Ok(_) => self.error(format!("album {album} has no tracks")),
             Err(e) => self.error(e),
@@ -368,6 +372,8 @@ impl Control {
     }
 
     fn previous(&mut self) {
+        // Up to date first: the engine may have moved on since the last tick.
+        self.follow();
         let Some(i) = self.index() else {
             return;
         };
@@ -382,7 +388,7 @@ impl Control {
                 e.seek(0);
             }
         } else {
-            self.load_from(i - 1);
+            let _ = self.load_from(i - 1);
         }
     }
 
@@ -423,7 +429,13 @@ impl Control {
     /// entry. `None` if none does.
     fn open_from(&mut self, from: usize) -> Option<(Key, Item)> {
         for index in from..self.queue.len() {
-            match (self.library.open)(self.queue[index].id) {
+            let id = self.queue[index].id;
+            // A panic in the opener (a Kotlin exception through UniFFI) fails this track,
+            // not the player.
+            let opened =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.library.open)(id)))
+                    .unwrap_or_else(|_| Err("the file opener failed".into()));
+            match opened {
                 Ok(decoder) => {
                     self.next_key += 1;
                     let key = self.next_key;
@@ -449,35 +461,36 @@ impl Control {
     }
 
     /// Makes the queue's track `from` current (or the first after it that opens), keeping
-    /// the playback state, and queues what follows it.
-    fn load_from(&mut self, from: usize) {
+    /// the playback state, and queues what follows it. If none opens (each is reported),
+    /// what played stays as it was, and false is returned.
+    fn load_from(&mut self, from: usize) -> bool {
         if self.engine().is_none() {
-            return;
+            return false;
         }
-        self.entries.clear();
-        self.current = None;
-        self.queued = None;
         let Some((key, item)) = self.open_from(from) else {
-            // Nothing left that plays: stop.
-            if let Some(e) = self.engine.as_mut() {
-                e.pause();
-            }
-            return;
+            return false;
         };
+        self.entries.retain(|k, _| *k == key);
+        self.queued = None;
         if let Some(e) = self.engine.as_mut() {
             e.set_current(item);
         }
         self.current = Some(key);
         self.queue_after(key);
+        true
     }
 
     /// Queues the track after entry `after` in the engine, to follow it without a gap; or
     /// nothing, at the album's end.
     fn queue_after(&mut self, after: Key) {
-        let Some(index) = self.entries.get(&after).map(|e| e.index) else {
-            return;
-        };
-        let next = self.open_from(index + 1);
+        if let Some(index) = self.entries.get(&after).map(|e| e.index) {
+            self.queue_from(after, index + 1);
+        }
+    }
+
+    /// Queues the first track from `from` on that opens after entry `after`.
+    fn queue_from(&mut self, after: Key, from: usize) {
+        let next = self.open_from(from);
         let key = next.as_ref().map(|(k, _)| *k);
         if let Some(e) = self.engine.as_mut() {
             e.set_next(after, next.map(|(_, item)| item));
@@ -499,12 +512,15 @@ impl Control {
                 self.error(format!("{}: {error}", self.queue[index].title));
                 // The one playing failed: on to the next. One queued is re-queued below.
                 if Some(id) == status.current {
-                    self.load_from(index + 1);
+                    let _ = self.load_from(index + 1);
                     return self.engine.as_mut().map(Engine::update);
                 }
-                if self.queued.is_some_and(|(_, next)| next == Some(id)) {
+                // One queued: the track after it instead (reopening it would fail again).
+                if let Some((after, Some(next))) = self.queued
+                    && next == id
+                {
                     self.entries.remove(&id);
-                    self.queued = None;
+                    self.queue_from(after, index + 1);
                 }
             }
         }
@@ -567,4 +583,178 @@ impl Control {
 
 fn tick(active: bool) -> Duration {
     if active { TICK_ACTIVE } else { TICK_IDLE }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tonearm::decode::{DecodeError, Format};
+
+    /// Silence for `frames`, or a failure on its first chunk.
+    struct Fake {
+        frames: u64,
+        fail: bool,
+    }
+
+    impl Decoder for Fake {
+        fn format(&self) -> Format {
+            Format {
+                sample_rate: 48_000,
+                channels: 2,
+            }
+        }
+        fn duration_ms(&self) -> Option<u64> {
+            Some(self.frames / 48)
+        }
+        fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<bool, DecodeError> {
+            out.clear();
+            if self.fail {
+                return Err(DecodeError::Damaged("broken".into()));
+            }
+            let n = self.frames.min(480);
+            self.frames -= n;
+            out.resize(usize::try_from(n).unwrap() * 2, 0.0);
+            Ok(n > 0)
+        }
+        fn seek(&mut self, ms: u64) -> Result<u64, DecodeError> {
+            Ok(ms)
+        }
+    }
+
+    fn track(id: i64, album: i64) -> QueueTrack {
+        QueueTrack {
+            id,
+            title: format!("t{id}"),
+            artist: String::new(),
+            album: String::new(),
+            album_id: album,
+            album_artist: String::new(),
+            duration_ms: 200,
+            cover_path: None,
+        }
+    }
+
+    #[derive(Default)]
+    struct Events {
+        states: Mutex<Vec<PlayerState>>,
+        errors: Mutex<Vec<String>>,
+    }
+
+    impl PlayerEvents for Events {
+        fn player_state(&self, state: PlayerState) {
+            self.states.lock().unwrap().push(state);
+        }
+        fn playback_error(&self, message: String) {
+            self.errors.lock().unwrap().push(message);
+        }
+    }
+
+    /// Album 1: tracks 11, 12 (fails decoding), 13. Album 2: tracks 21 and 22, which don't
+    /// open, and 23, whose opener panics. Track opens are counted.
+    fn player() -> (Player, Arc<Events>, Arc<AtomicU32>) {
+        let opens = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&opens);
+        let library = Library {
+            album: Box::new(|id| match id {
+                1 => Ok(vec![track(11, 1), track(12, 1), track(13, 1)]),
+                2 => Ok(vec![track(21, 2), track(22, 2), track(23, 2)]),
+                _ => Err("gone".into()),
+            }),
+            open: Box::new(move |id| {
+                if id == 12 {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+                match id {
+                    21 | 22 => Err("can't open the file".into()),
+                    23 => panic!("a Kotlin exception"),
+                    _ => Ok(Box::new(Fake {
+                        frames: if id == 13 { 96_000 } else { 9600 },
+                        fail: id == 12,
+                    }) as Box<dyn Decoder>),
+                }
+            }),
+        };
+        let events = Arc::new(Events::default());
+        let p = Player::start(
+            library,
+            Box::new(|| Box::new(tonearm::null::NullSink::new(48_000, 2))),
+            Arc::clone(&events) as Arc<dyn PlayerEvents>,
+        )
+        .unwrap();
+        (p, events, opens)
+    }
+
+    fn wait(p: &Player, what: &str, f: impl Fn(&PlayerState) -> bool) -> PlayerState {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let s = p.state();
+            if f(&s) {
+                return s;
+            }
+            assert!(Instant::now() < until, "waited for {what}: {s:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_track_that_fails_decoding_is_skipped_once() {
+        let (p, events, opens) = player();
+        p.play_album(1, None);
+        p.play();
+        let end = wait(&p, "the end", |s| {
+            s.state == PlaybackState::Ended && s.index == Some(2)
+        });
+        let states: Vec<(PlaybackState, Option<u32>)> = events
+            .states
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| (s.state, s.index))
+            .collect();
+        // The last track plays after the failure (not only becomes current).
+        assert!(
+            states.contains(&(PlaybackState::Playing, Some(2))),
+            "{states:?}"
+        );
+        assert_eq!(end.index, Some(2));
+        // Opened once, failed, and the track after it queued instead of it again.
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            events.errors.lock().unwrap().clone(),
+            ["t12: damaged audio: broken"]
+        );
+    }
+
+    #[test]
+    fn an_album_that_wont_open_leaves_what_plays() {
+        let (p, events, _) = player();
+        let cmd = p.play_album(1, None);
+        wait(&p, "loaded", |s| s.last_command >= cmd);
+        p.play();
+        wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        let cmd = p.play_album(2, None);
+        let s = wait(&p, "tried", |s| s.last_command >= cmd);
+        assert_eq!(s.index, Some(0));
+        assert_eq!(s.queue[0].id, 11);
+        assert_eq!(s.state, PlaybackState::Playing);
+        let errors = events.errors.lock().unwrap().clone();
+        assert_eq!(
+            errors,
+            [
+                "t21: can't open the file",
+                "t22: can't open the file",
+                "t23: the file opener failed"
+            ]
+        );
+        // Still answering.
+        let cmd = p.pause();
+        assert_eq!(
+            wait(&p, "paused", |s| s.last_command >= cmd).state,
+            PlaybackState::Paused
+        );
+        // A gone album: reported, nothing changes.
+        let cmd = p.play_album(9, None);
+        assert_eq!(wait(&p, "gone", |s| s.last_command >= cmd).queue[0].id, 11);
+    }
 }

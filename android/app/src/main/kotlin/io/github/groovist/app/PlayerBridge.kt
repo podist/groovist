@@ -91,6 +91,8 @@ class DocumentOpener(
             -1 // the folder's grant is gone
         } catch (_: IllegalArgumentException) {
             -1 // the provider doesn't know the ID
+        } catch (_: RuntimeException) {
+            -1 // the provider failed (an unmounted card): an exception here would reach Rust
         }
     }
 }

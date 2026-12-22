@@ -1568,7 +1568,7 @@ mod tests {
             .unwrap();
             let cmd = app.play_album(album, None);
             app.play();
-            let s = wait(&app, "tried", |s| s.last_command >= cmd + 1);
+            let s = wait(&app, "tried", |s| s.last_command > cmd);
             assert_eq!(s.state, PlaybackState::Idle);
             let errors = events.errors.lock().unwrap().clone();
             assert_eq!(errors.len(), 1);
