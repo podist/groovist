@@ -122,7 +122,7 @@ fun AlbumsPage(
     // Selected albums, in selection order (their play order); none once the page isn't shown.
     var selected by remember { mutableStateOf(emptyList<Long>()) }
     LaunchedEffect(shown) { if (!shown) selected = emptyList() }
-    BackHandler(enabled = shown && selected.isNotEmpty()) { selected = emptyList() }
+    BackHandler(enabled = shown && selected.isNotEmpty() && !LocalSheetOpen.current) { selected = emptyList() }
     var sort by remember { mutableStateOf<AlbumSort?>(null) }
     var ascending by remember { mutableStateOf(false) }
     LaunchedEffect(core) {
@@ -543,6 +543,9 @@ internal fun Reflection(
         ) { Art(title, bitmap, size, bevel = false) }
     }
 }
+
+/** The largest art whose [Reflection] still fits under it in [height]. */
+internal fun reflectedSide(height: Dp): Dp = (height - Grid.reflectionGap) / (1 + Grid.REFLECTION_DEPTH)
 
 /** Decoded thumbnails, kept while there's room (an eighth of the heap). */
 private val thumbnails =

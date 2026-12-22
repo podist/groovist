@@ -346,6 +346,15 @@ class RustPlayer(
         return if (prepared && playWhenReady) sound() else seek
     }
 
+    /**
+     * `next album` (QUE-9), from the session's custom command. As a seek: after the end it
+     * plays again, with focus, or not at all.
+     */
+    fun nextAlbum() {
+        val skip = handled(core.nextAlbum())
+        if (prepared && playWhenReady) sound() else skip
+    }
+
     override fun handleStop(): ListenableFuture<*> {
         prepared = false
         suppressed = false

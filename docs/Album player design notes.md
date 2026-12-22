@@ -108,7 +108,7 @@ The art as large as fits, on its reflection; the title at 28 sp Light; the artis
 
 ### Now playing
 
-A sheet that slides up from the mini player, as in podist: the artist as a ghost title; the art on its reflection over the same art blurred and darkened; the track title (opens details) and the album (opens it); the seek bar and times; “track 3 of 11” and the format line; then back · play/pause · forward in thin rings. A `queue` action at the foot opens the queue.
+A sheet that slides up from the mini player, as in podist: the artist as a ghost title; the art on its reflection over the same art blurred and darkened; the track title (opens details) and the album (opens it); the seek bar and times; “track 3 of 11” and the format line, with the signal path under them while it plays (both open the track's details); then back · play/pause · forward in thin rings. A `queue` action at the foot opens the queue. `⋮` at the top right opens a short menu with `next album` (QUE-9). The notification and lock screen carry `next album` as a custom button beside next.
 
 For a musician or close listener working on a passage (PLY-12, PLY-13): the seek bar allows fine scrubbing, and a toggle shows the track’s waveform. Fine scrubbing works by distance: holding the seek bar and sliding the finger down, away from it, slows the scrub in steps (full, half, quarter, fine), the current speed shown above the bar and the time updating to the second. Both are designed in M3; the waveform's peaks come from the Rust core, decoded once per track.
 
@@ -373,6 +373,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | 32-bit FLAC unsupported for now (PLY-2) | The user's choice (2026-12-22): symphonia can't decode it, none are in the library; such a file is reported as damaged and skipped |
 | No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
 | A song shuffle isn't restored after a restart (PLY-11) | The user's choice (2026-12-22): a shuffle can be ephemeral. Saving its order cost a 50,000-track list in the backup and broke on re-tags and duplicate files |
+| `next album` in the app sits in a `⋮` menu at the top right of now playing (QUE-9) | The user's choice (2026-12-22), over a text action at the foot, a long press on forward, or a fourth ring |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources

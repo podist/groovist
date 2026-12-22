@@ -102,6 +102,9 @@ pub struct PlayerState {
     pub queue: Vec<QueueItem>,
     /// The current track's index in `queue`: heard, or loaded and about to be.
     pub index: Option<u32>,
+    /// How many tracks the current block has: now playing's "track N of M", N being the
+    /// current item's `index` + 1.
+    pub block_tracks: Option<u32>,
     pub position_ms: Option<u64>,
     /// As decoded (encoder delay and padding trimmed); the library's until it opens.
     pub duration_ms: Option<u64>,
@@ -141,6 +144,7 @@ impl PlayerState {
         state: PlaybackState::Idle,
         queue: Vec::new(),
         index: None,
+        block_tracks: None,
         position_ms: None,
         duration_ms: None,
         audio_session_id: None,
@@ -1041,6 +1045,10 @@ impl Control {
             state: status
                 .filter(|_| loaded)
                 .map_or(PlaybackState::Idle, |s| s.state.into()),
+            block_tracks: index.and_then(|_| {
+                let first = self.queue.blocks().first()?;
+                u32::try_from(first.tracks.len()).ok()
+            }),
             queue,
             index,
             position_ms,
@@ -1330,6 +1338,8 @@ mod tests {
             "{states:?}"
         );
         assert_eq!(end.index, Some(2));
+        // Track 3 of 3.
+        assert_eq!(end.block_tracks, Some(3));
         // Opened once, failed, and the track after it queued instead of it again.
         assert_eq!(shared.opens.load(Ordering::SeqCst), 1);
         assert_eq!(

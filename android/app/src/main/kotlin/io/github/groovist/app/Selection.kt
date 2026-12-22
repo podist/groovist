@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,6 +28,9 @@ class Queueing(
     /** `add to queue` (QUE-3). */
     val add: (List<Long>) -> Unit,
 )
+
+/** Now playing is open over the screens: their back handlers stand down, so back closes it first. */
+internal val LocalSheetOpen = compositionLocalOf { false }
 
 /** [selected] with [id] added (at the end: selection order is play order) or taken out. */
 internal fun List<Long>.toggled(id: Long): List<Long> = if (id in this) this - id else this + id
