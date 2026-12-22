@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -250,6 +251,7 @@ fun NowPlayingScreen(
     controls: Controls,
     openAlbum: (Long) -> Unit,
     openTrack: (Long) -> Unit,
+    openQueue: () -> Unit,
 ) {
     if (now == null) {
         BasicText(stringResource(R.string.now_playing_nothing), style = Type.body, modifier = Modifier.padding(Space.margin))
@@ -384,6 +386,17 @@ fun NowPlayingScreen(
                         drawSkip(back = false)
                     }
                 }
+                // The queue, at the foot.
+                BasicText(
+                    stringResource(R.string.now_playing_queue),
+                    style = Type.item,
+                    modifier =
+                        Modifier
+                            .semantics { role = Role.Button }
+                            .tiltPressable(onClick = openQueue)
+                            .heightIn(min = Space.touch)
+                            .wrapContentHeight(Alignment.CenterVertically),
+                )
             }
         }
         if (menu) {

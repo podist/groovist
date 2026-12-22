@@ -102,6 +102,9 @@ pub struct PlayerState {
     pub queue: Vec<QueueItem>,
     /// The current track's index in `queue`: heard, or loaded and about to be.
     pub index: Option<u32>,
+    /// Goes up whenever the queue changes (blocks or the current track): the queue screen
+    /// refetches it ([`Player::queue`]).
+    pub queue_version: u64,
     /// How many tracks the current block has: now playing's "track N of M", N being the
     /// current item's `index` + 1.
     pub block_tracks: Option<u32>,
@@ -144,6 +147,7 @@ impl PlayerState {
         state: PlaybackState::Idle,
         queue: Vec::new(),
         index: None,
+        queue_version: 0,
         block_tracks: None,
         position_ms: None,
         duration_ms: None,
@@ -223,6 +227,10 @@ enum Command {
         block: u64,
         index: u32,
     },
+    /// Blocks out of the queue (the queue screen).
+    Remove(Vec<u64>),
+    /// Blocks right after the current one (the queue screen).
+    MoveNext(Vec<u64>),
     /// The library changed (a scan or regroup finished).
     LibraryChanged,
     /// `Player` was dropped.
@@ -234,6 +242,14 @@ pub struct Player {
     /// The queue and the last number given out, under one lock so numbers follow queue order.
     commands: Mutex<(u64, Sender<(u64, Command)>)>,
     state: Arc<Mutex<PlayerState>>,
+    queue: Arc<Mutex<Snapshot>>,
+}
+
+/// The queue as last published, and its [`PlayerState::queue_version`].
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub version: u64,
+    pub queue: Queue,
 }
 
 impl Player {
@@ -249,13 +265,21 @@ impl Player {
     ) -> std::io::Result<Self> {
         let (commands, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(PlayerState::IDLE));
-        let control = Control::new(store, make_sink, events, Arc::clone(&state));
+        let queue = Arc::new(Mutex::new(Snapshot::default()));
+        let control = Control::new(
+            store,
+            make_sink,
+            events,
+            Arc::clone(&state),
+            Arc::clone(&queue),
+        );
         thread::Builder::new()
             .name("groovist-player".into())
             .spawn(move || control.run(&rx))?;
         Ok(Self {
             commands: Mutex::new((0, commands)),
             state,
+            queue,
         })
     }
 
@@ -325,6 +349,26 @@ impl Player {
         self.send(Command::SkipTo { block, index })
     }
 
+    /// The queue screen's `remove` (QUE-8): blocks `ids` leave the queue. The current one
+    /// going, playback goes on from the start of the next.
+    pub fn remove(&self, ids: Vec<u64>) -> u64 {
+        self.send(Command::Remove(ids))
+    }
+
+    /// The queue screen's `play next` (QUE-8): blocks `ids` move right after the current
+    /// one, in queue order.
+    pub fn move_next(&self, ids: Vec<u64>) -> u64 {
+        self.send(Command::MoveNext(ids))
+    }
+
+    /// The whole queue as last published, for the queue screen.
+    pub fn queue(&self) -> Snapshot {
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The library changed: queued albums follow it, and a queue not yet restored is.
     pub fn library_changed(&self) -> u64 {
         self.send(Command::LibraryChanged)
@@ -372,6 +416,7 @@ struct Control {
     make_sink: SinkFactory,
     events: Arc<dyn PlayerEvents>,
     state: Arc<Mutex<PlayerState>>,
+    snapshot: Arc<Mutex<Snapshot>>,
     last_sent: Option<PlayerState>,
     last_command: u64,
     engine: Option<Engine>,
@@ -400,12 +445,14 @@ impl Control {
         make_sink: SinkFactory,
         events: Arc<dyn PlayerEvents>,
         state: Arc<Mutex<PlayerState>>,
+        snapshot: Arc<Mutex<Snapshot>>,
     ) -> Self {
         Self {
             store,
             make_sink,
             events,
             state,
+            snapshot,
             last_sent: None,
             last_command: 0,
             engine: None,
@@ -466,6 +513,10 @@ impl Control {
                 if self.ended() && self.queue.skip_next() {
                     self.go();
                 }
+                // Nothing loaded (the queue emptied): the engine's last item stays silent.
+                if self.current.is_none() {
+                    return;
+                }
                 if let Some(e) = self.engine.as_mut() {
                     e.play();
                 }
@@ -499,6 +550,8 @@ impl Control {
                 }
             }
             Command::SkipTo { block, index } => self.skip_to(block, index),
+            Command::Remove(ids) => self.remove(&ids),
+            Command::MoveNext(ids) => self.move_next(&ids),
             Command::LibraryChanged => {
                 if self.restore_pending {
                     self.restore();
@@ -664,6 +717,36 @@ impl Control {
             return;
         }
         self.go();
+    }
+
+    fn remove(&mut self, ids: &[u64]) {
+        // Up to date first: the engine may have moved on since the last tick.
+        let ended = self.ended();
+        let before = self.queue.current().map(|(p, _)| p.block);
+        self.queue.remove(ids);
+        if self.queue.is_empty() {
+            self.stop();
+        } else if self.queue.current().map(|(p, _)| p.block) != before {
+            // The current block went: the next one's start; none of it opening, silence
+            // (not the removed one playing on).
+            if self.load(0) {
+                self.save_position();
+            } else {
+                self.stop();
+            }
+        } else if let Some(current) = self.current.filter(|_| self.resume.is_none() && !ended) {
+            self.queue_after(current);
+        }
+        self.save();
+    }
+
+    fn move_next(&mut self, ids: &[u64]) {
+        let ended = self.ended();
+        self.queue.move_next(ids);
+        if let Some(current) = self.current.filter(|_| self.resume.is_none() && !ended) {
+            self.queue_after(current);
+        }
+        self.save();
     }
 
     fn skip_to(&mut self, block: u64, index: u32) {
@@ -1017,6 +1100,14 @@ impl Control {
     /// (or `always`). Returns whether playback is active (for the tick rate).
     fn publish(&mut self, always: bool) -> bool {
         let status = self.follow();
+        let queue_version = {
+            let mut snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
+            if snapshot.queue != self.queue {
+                snapshot.queue = self.queue.clone();
+                snapshot.version += 1;
+            }
+            snapshot.version
+        };
         let (queue, index) = self.window();
         let loaded = self.resume.is_none();
         let entry = self
@@ -1051,6 +1142,7 @@ impl Control {
             }),
             queue,
             index,
+            queue_version,
             position_ms,
             duration_ms,
             audio_session_id: self.engine.as_ref().and_then(|e| e.sink_info().session_id),
@@ -1575,5 +1667,110 @@ mod tests {
             now(s) == Some(32) && s.state == PlaybackState::Ended
         });
         assert_eq!(heard(&events), [41, 31, 32]);
+    }
+
+    /// The snapshot's blocks as their albums (0 for a shuffle).
+    fn albums(p: &Player) -> Vec<i64> {
+        p.queue()
+            .queue
+            .blocks()
+            .iter()
+            .map(|b| match b.kind {
+                BlockKind::Album(a) => a,
+                BlockKind::Shuffle(_) => 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blocks_move_next_and_leave() {
+        let (p, _, _) = player();
+        p.play_albums(vec![1], None);
+        p.add(vec![3]);
+        let cmd = p.add(vec![4]);
+        let s = wait(&p, "queued", |s| s.last_command >= cmd);
+        assert_eq!(albums(&p), [1, 3, 4]);
+        let version = s.queue_version;
+        assert_eq!(p.queue().version, version);
+        let block = |album: i64| {
+            p.queue()
+                .queue
+                .blocks()
+                .iter()
+                .find(|b| b.kind == BlockKind::Album(album))
+                .unwrap()
+                .id
+        };
+        // Album 4 next: the window follows.
+        let cmd = p.move_next(vec![block(4)]);
+        let s = wait(&p, "moved", |s| s.last_command >= cmd);
+        assert_eq!(albums(&p), [1, 4, 3]);
+        assert_eq!(ids(&s), [11, 12, 13, 41, 31, 32]);
+        assert!(s.queue_version > version);
+        // Nothing changed: the same version.
+        let version = s.queue_version;
+        let cmd = p.move_next(vec![]);
+        assert_eq!(
+            wait(&p, "no change", |s| s.last_command >= cmd).queue_version,
+            version
+        );
+        // Album 4 out.
+        let cmd = p.remove(vec![block(4)]);
+        let s = wait(&p, "removed", |s| s.last_command >= cmd);
+        assert_eq!(albums(&p), [1, 3]);
+        assert_eq!(now(&s), Some(11));
+        // The current block out: on at the next one's start.
+        let cmd = p.remove(vec![block(1)]);
+        let s = wait(&p, "current removed", |s| s.last_command >= cmd);
+        assert_eq!((albums(&p), now(&s)), (vec![3], Some(31)));
+        // Everything out: nothing queued, silent.
+        let cmd = p.remove(vec![block(3)]);
+        let s = wait(&p, "emptied", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), s.index), (vec![], None));
+    }
+
+    #[test]
+    fn removing_the_current_block_plays_on() {
+        let (p, _, _) = player();
+        p.play_albums(vec![3, 4], None);
+        p.play();
+        let s = wait(&p, "playing", |s| {
+            s.state == PlaybackState::Playing && now(s) == Some(31)
+        });
+        let current = s.queue[usize::try_from(s.index.unwrap()).unwrap()].block;
+        p.remove(vec![current]);
+        wait(&p, "album 4", |s| now(s) == Some(41));
+        let s = wait(&p, "its end", |s| s.state == PlaybackState::Ended);
+        assert_eq!(now(&s), Some(41));
+    }
+
+    #[test]
+    fn removing_everything_while_playing_stays_silent() {
+        let (p, _, _) = player();
+        p.play_albums(vec![3], None);
+        p.play();
+        let s = wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        let block = s.queue[0].block;
+        p.remove(vec![block]);
+        // Kotlin's play right after (with focus) finds nothing to play.
+        let cmd = p.play();
+        let s = wait(&p, "handled", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), s.index), (vec![], None));
+        assert_ne!(s.state, PlaybackState::Playing);
+    }
+
+    #[test]
+    fn removing_the_current_block_before_one_that_wont_open_goes_silent() {
+        let (p, events, _) = player();
+        p.play_albums(vec![3], None);
+        p.add(vec![2]);
+        p.play();
+        let s = wait(&p, "playing", |s| {
+            s.state == PlaybackState::Playing && now(s) == Some(31)
+        });
+        let cmd = p.remove(vec![s.queue[0].block]);
+        let s = wait(&p, "removed", |s| s.last_command >= cmd);
+        assert_ne!(s.state, PlaybackState::Playing);
+        assert!(!events.errors.lock().unwrap().is_empty());
     }
 }

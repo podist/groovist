@@ -144,6 +144,33 @@ class Playback(
             next = { control { it.seekToNext() } },
             previous = { control { it.seekToPrevious() } },
             nextAlbum = { control { it.sendCustomCommand(NEXT_ALBUM, Bundle.EMPTY) } },
+            skipTo = { block, index ->
+                control {
+                    it.sendCustomCommand(
+                        SKIP_TO,
+                        Bundle().apply {
+                            putLong(ARG_BLOCK, block.toLong())
+                            putInt(ARG_INDEX, index.toInt())
+                        },
+                    )
+                }
+            },
+            removeBlocks = { ids ->
+                control {
+                    it.sendCustomCommand(
+                        REMOVE_BLOCKS,
+                        Bundle().apply {
+                            putLongArray(
+                                ARG_BLOCKS,
+                                ids
+                                    .map { b ->
+                                        b.toLong()
+                                    }.toLongArray(),
+                            )
+                        },
+                    )
+                }
+            },
         )
 
     /** Runs [action] on the controller once it's connected. */
@@ -171,4 +198,7 @@ class Controls(
     val next: () -> Unit,
     val previous: () -> Unit,
     val nextAlbum: () -> Unit,
+    /** The queue screen's (QUE-8). */
+    val skipTo: (block: ULong, index: UInt) -> Unit,
+    val removeBlocks: (List<ULong>) -> Unit,
 )

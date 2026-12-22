@@ -76,6 +76,13 @@
     <string name="action_play_next">play next</string>
     <string name="action_add_to_queue">add to queue</string>
     <!-- Lowercase, as every label in the app (Metro). -->
+    <string name="action_remove">remove</string>
+    <!-- The queue screen (QUE-8). -->
+    <string name="queue_title">queue</string>
+    <string name="queue_empty">nothing is queued</string>
+    <string name="queue_shuffle">shuffle songs</string>
+    <string name="queue_all_songs">all songs</string>
+    <string name="now_playing_queue">queue</string>
     <string name="action_cancel" tools:ignore="ButtonCase">cancel</string>
     <string name="action_next_album">next album</string>
     <!-- Now playing and the mini player (PLY-9). -->

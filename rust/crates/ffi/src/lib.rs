@@ -2,6 +2,7 @@
 //! The UniFFI surface Kotlin calls (the only bridge to Rust). Thin: each function hands
 //! straight to `groovist-core`.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{BorrowedFd, FromRawFd, RawFd};
@@ -13,7 +14,8 @@ use groovist_core::db::{Db, DbError};
 use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
-use groovist_core::queue::{NewBlock, Queue, View};
+use groovist_core::queue::{BlockKind, NewBlock, Queue, View};
+use groovist_core::queue_store::QueuedTrack;
 use groovist_core::scan;
 
 mod details;
@@ -691,6 +693,106 @@ impl App {
         self.with_player(0, |p| p.skip_to(block, index))
     }
 
+    /// The queue screen's `remove` (QUE-8): blocks `ids` leave the queue; the current one
+    /// going, playback goes on from the next one's start.
+    pub fn remove_blocks(&self, ids: Vec<u64>) -> u64 {
+        self.with_player(0, |p| p.remove(ids))
+    }
+
+    /// The queue screen's `play next` (QUE-8): blocks `ids` move right after the current
+    /// one.
+    pub fn move_blocks_next(&self, ids: Vec<u64>) -> u64 {
+        self.with_player(0, |p| p.move_next(ids))
+    }
+
+    /// The whole queue for the queue screen (QUE-8); refetch it when
+    /// [`PlayerState::queue_version`] changes.
+    ///
+    /// # Errors
+    /// If the library can't be read.
+    pub fn queue_view(&self) -> Result<QueueView, AppError> {
+        let snapshot = self.with_player(player::Snapshot::default(), Player::queue);
+        let queue = &snapshot.queue;
+        let Some((pos, _)) = queue.current() else {
+            return Ok(QueueView {
+                version: snapshot.version,
+                blocks: Vec::new(),
+                tracks: Vec::new(),
+                current: None,
+            });
+        };
+        let first = &queue.blocks()[0];
+        // The current block's tracks around the current one (a library shuffle can hold
+        // tens of thousands).
+        let from = pos.track.saturating_sub(EXPANDED_BEFORE);
+        let upto = (pos.track + EXPANDED_AFTER).min(first.tracks.len());
+        let shown = &first.tracks[from..upto];
+        // Each album block as its first track has it (title, artist, cover).
+        let firsts: Vec<i64> = queue
+            .blocks()
+            .iter()
+            .filter(|b| b.is_album())
+            .filter_map(|b| b.tracks.first().copied())
+            .collect();
+        let db = self.db();
+        let known: HashMap<i64, QueueTrack> = db
+            .queued_tracks(&[shown, &firsts].concat())?
+            .into_iter()
+            .map(|t| (t.id, queue_track(t, &self.art)))
+            .collect();
+        drop(db);
+        let blocks = queue
+            .blocks()
+            .iter()
+            .map(|b| {
+                let count = u32::try_from(b.tracks.len()).unwrap_or(u32::MAX);
+                match &b.kind {
+                    BlockKind::Album(album) => {
+                        let t = b.tracks.first().and_then(|id| known.get(id));
+                        QueueBlock {
+                            id: b.id,
+                            album_id: Some(*album),
+                            title: t.map_or_default(|t| t.album.clone()),
+                            artist: t.map_or_default(|t| t.album_artist.clone()),
+                            cover_path: t.and_then(|t| t.cover_path.clone()),
+                            track_count: count,
+                        }
+                    }
+                    BlockKind::Shuffle(artist) => QueueBlock {
+                        id: b.id,
+                        album_id: None,
+                        title: artist.clone().unwrap_or_default(),
+                        artist: String::new(),
+                        cover_path: None,
+                        track_count: count,
+                    },
+                }
+            })
+            .collect();
+        // Tracks gone from the library since they were queued are left out.
+        let tracks: Vec<QueueItem> = shown
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                Some(QueueItem {
+                    block: first.id,
+                    index: u32::try_from(from + i).ok()?,
+                    track: known.get(id)?.clone(),
+                })
+            })
+            .collect();
+        let current = tracks
+            .iter()
+            .position(|t| usize::try_from(t.index).is_ok_and(|i| i == pos.track))
+            .and_then(|i| u32::try_from(i).ok());
+        Ok(QueueView {
+            version: snapshot.version,
+            blocks,
+            tracks,
+            current,
+        })
+    }
+
     /// The player's last published state; idle before it's started.
     pub fn player_state(&self) -> Option<PlayerState> {
         self.with_player(None, |p| Some(p.state()))
@@ -892,6 +994,53 @@ fn view(artist: Option<i64>) -> View {
 }
 
 /// The player's library and saved queue.
+/// The queue screen's whole queue (QUE-8).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QueueView {
+    /// The [`PlayerState::queue_version`] it shows.
+    pub version: u64,
+    /// In play order; the first is the current block.
+    pub blocks: Vec<QueueBlock>,
+    /// The current block's tracks, shown expanded: all of an album's, or a stretch of a
+    /// long shuffle's around the current one.
+    pub tracks: Vec<QueueItem>,
+    /// The current track's index in `tracks`.
+    pub current: Option<u32>,
+}
+
+/// A block in the queue screen: an album, or a song shuffle.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QueueBlock {
+    pub id: u64,
+    /// `None` for a song shuffle.
+    pub album_id: Option<i64>,
+    /// The album's title; a song shuffle's artist (empty: the whole library).
+    pub title: String,
+    /// The album's artist.
+    pub artist: String,
+    pub cover_path: Option<String>,
+    pub track_count: u32,
+}
+
+/// How many of the current block's tracks the queue screen gets before the current one,
+/// and from it on.
+const EXPANDED_BEFORE: usize = 50;
+const EXPANDED_AFTER: usize = 450;
+
+/// A queued track as the player views show it.
+fn queue_track(t: QueuedTrack, art: &Art) -> QueueTrack {
+    QueueTrack {
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        album_id: t.album_id,
+        album_artist: t.album_artist,
+        duration_ms: t.duration_ms,
+        cover_path: t.cover.map(|h| art.path(&h).to_string_lossy().into_owned()),
+    }
+}
+
 struct LibraryStore {
     db: Arc<Mutex<Db>>,
     art: Arc<Art>,
@@ -934,18 +1083,7 @@ impl Store for LibraryStore {
         let tracks = self.db().queued_tracks(ids).map_err(|e| e.to_string())?;
         Ok(tracks
             .into_iter()
-            .map(|t| QueueTrack {
-                id: t.id,
-                title: t.title,
-                artist: t.artist,
-                album: t.album,
-                album_id: t.album_id,
-                album_artist: t.album_artist,
-                duration_ms: t.duration_ms,
-                cover_path: t
-                    .cover
-                    .map(|h| self.art.path(&h).to_string_lossy().into_owned()),
-            })
+            .map(|t| queue_track(t, &self.art))
             .collect())
     }
 
@@ -1576,6 +1714,54 @@ mod tests {
                 assert!(Instant::now() < until, "waited for {what}: {s:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        #[test]
+        fn the_queue_screens_view() {
+            let (app, _events, album) = album(
+                "queue view",
+                &[("01 - One", 44_100, 300), ("02 - Two", 44_100, 300)],
+            );
+            assert_eq!(app.queue_view().unwrap().blocks, []);
+            app.play_album(album, Some(-1));
+            let cmd = app.add_to_queue(vec![album]);
+            let s = wait(&app, "queued", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            assert_eq!(v.version, s.queue_version);
+            assert_eq!(v.blocks.len(), 2);
+            let b = &v.blocks[0];
+            assert_eq!(
+                (
+                    b.album_id,
+                    b.title.as_str(),
+                    b.artist.as_str(),
+                    b.track_count
+                ),
+                (Some(album), "Record", "Band", 2)
+            );
+            // The current block expanded, on its first track.
+            let titles: Vec<&str> = v.tracks.iter().map(|t| t.track.title.as_str()).collect();
+            assert_eq!((titles, v.current), (vec!["One", "Two"], Some(0)));
+            let cmd = app.remove_blocks(vec![v.blocks[1].id]);
+            let s = wait(&app, "removed", |s| s.last_command >= cmd);
+            let after = app.queue_view().unwrap();
+            assert_eq!((after.blocks.len(), after.version), (1, s.queue_version));
+            assert!(after.version > v.version);
+            let cmd = app.move_blocks_next(vec![]);
+            wait(&app, "moved", |s| s.last_command >= cmd);
+            assert_eq!(app.queue_view().unwrap().blocks.len(), 1);
+            // A song shuffle's block: no album, the whole library.
+            let cmd = app.shuffle_songs(None);
+            wait(&app, "shuffled", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            assert_eq!(
+                (
+                    v.blocks[0].album_id,
+                    v.blocks[0].title.as_str(),
+                    v.blocks[0].track_count
+                ),
+                (None, "", 2)
+            );
         }
 
         #[test]
