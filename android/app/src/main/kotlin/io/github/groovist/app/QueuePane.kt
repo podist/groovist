@@ -27,7 +27,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
@@ -47,12 +46,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
- * The queue (QUE-8): the blocks in play order, the current one expanded with the playing
+ * The queue (QUE-8), now playing's second page: the blocks in play order, the current one expanded with the playing
  * track in the accent, the others collapsed. A tap on a track or a later block plays from
  * it; a long press selects blocks, with `play next`, `remove` and `cancel` at the bottom.
  */
 @Composable
-fun QueueScreen(
+fun QueuePane(
     core: App,
     player: StateFlow<PlayerState?>?,
     controls: Controls,
@@ -75,15 +74,8 @@ fun QueueScreen(
         LazyColumn(
             Modifier.fillMaxSize(),
             // Room at the foot for the selection's actions over it.
-            contentPadding = PaddingValues(top = 20.dp, bottom = Space.sectionGap + if (selected.isEmpty()) 0.dp else Space.actionRow),
+            contentPadding = PaddingValues(top = 8.dp, bottom = Space.sectionGap + if (selected.isEmpty()) 0.dp else Space.actionRow),
         ) {
-            item(key = "title") {
-                BasicText(
-                    stringResource(R.string.queue_title),
-                    style = Type.title,
-                    modifier = Modifier.padding(horizontal = Space.margin).padding(bottom = Space.rowGap).semantics { heading() },
-                )
-            }
             val v = view ?: return@LazyColumn
             if (v.blocks.isEmpty()) {
                 item(key = "empty") {

@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -107,17 +108,20 @@ fun PivotScreen(
     labels: List<String>,
     state: PagerState,
     modifier: Modifier = Modifier,
+    // Smaller, with no reflection: a pivot inside a screen (now playing · queue).
+    header: TextStyle = Type.display,
+    reflection: Boolean = true,
     page: @Composable (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val still = animationsOff()
     val n = labels.size
     Column(modifier) {
-        PivotHeader(labels, state) { label ->
+        PivotHeader(labels, state, header) { label ->
             val target = state.currentPage + (label - state.currentPage.mod(n)).mod(n)
             scope.launch { if (still) state.scrollToPage(target) else state.animateScrollToPage(target) }
         }
-        HeaderReflection(labels, state)
+        if (reflection) HeaderReflection(labels, state)
         HorizontalPager(state, Modifier.fillMaxWidth().weight(1f), key = { it }) { page(it.mod(n)) }
     }
 }
@@ -131,6 +135,7 @@ fun PivotScreen(
 private fun PivotHeader(
     labels: List<String>,
     state: PagerState,
+    style: TextStyle,
     select: (Int) -> Unit,
 ) {
     val n = labels.size
@@ -146,7 +151,7 @@ private fun PivotHeader(
                 labels.forEachIndexed { i, label ->
                     BasicText(
                         label,
-                        style = Type.display.copy(color = if (main && i == current) Palette.primary else Palette.secondary),
+                        style = style.copy(color = if (main && i == current) Palette.primary else Palette.secondary),
                         maxLines = 1,
                         softWrap = false,
                         // Semantics cleared before clickable, so the repeats' click action is

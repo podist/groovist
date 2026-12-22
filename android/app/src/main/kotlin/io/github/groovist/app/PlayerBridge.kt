@@ -198,7 +198,7 @@ class Controls(
     val next: () -> Unit,
     val previous: () -> Unit,
     val nextAlbum: () -> Unit,
-    /** The queue screen's (QUE-8). */
+    /** The queue's (QUE-8). */
     val skipTo: (block: ULong, index: UInt) -> Unit,
     val removeBlocks: (List<ULong>) -> Unit,
 )

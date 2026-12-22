@@ -102,7 +102,7 @@ class PlaybackService : MediaLibraryService() {
     ) : MediaLibrarySession.Callback {
         /**
          * Every controller may send `next album` as well as the standard commands; the
-         * queue screen's (skip to a track, remove blocks) only the app itself.
+         * queue's (skip to a track, remove blocks) only the app itself.
          */
         override fun onConnect(
             session: MediaSession,
@@ -177,10 +177,10 @@ class PlaybackService : MediaLibraryService() {
 /** Skips to the start of the next block (QUE-9): the notification's button and now playing's menu. */
 internal val NEXT_ALBUM = SessionCommand("io.github.groovist.NEXT_ALBUM", Bundle.EMPTY)
 
-/** The queue screen's tap on a track: [ARG_BLOCK]'s track [ARG_INDEX] (QUE-8). */
+/** The queue's tap on a track: [ARG_BLOCK]'s track [ARG_INDEX] (QUE-8). */
 internal val SKIP_TO = SessionCommand("io.github.groovist.SKIP_TO", Bundle.EMPTY)
 
-/** The queue screen's `remove`: blocks [ARG_BLOCKS] (QUE-8). */
+/** The queue's `remove`: blocks [ARG_BLOCKS] (QUE-8). */
 internal val REMOVE_BLOCKS = SessionCommand("io.github.groovist.REMOVE_BLOCKS", Bundle.EMPTY)
 
 internal const val ARG_BLOCK = "block"

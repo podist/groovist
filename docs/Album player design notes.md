@@ -116,7 +116,7 @@ For a musician or close listener working on a passage (PLY-12, PLY-13): the seek
 
 ### Queue
 
-The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
+The second page of the now playing sheet, a pivot with small headers `now playing · queue` (swipe, or tap a header); the sheet always opens on now playing. The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
 
 ### Playlists
 
@@ -235,7 +235,7 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 
 “Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. On an artist, `shuffle albums` plays only the artist's own albums, never a whole compilation it appears on, and `shuffle songs` plays every track of the artist's own albums plus the artist's own tracks from those compilations. The queue and position persist across app restarts, except a song shuffle, which lasts until the app closes; a restart goes on from the next queued album.
 
-Several albums selected and played, put next or added go in as one block each, in selection order: `play` replaces the current block with the first and puts the rest right after it. Removing the playing block in the queue screen skips to the start of the next one.
+Several albums selected and played, put next or added go in as one block each, in selection order: `play` replaces the current block with the first and puts the rest right after it. Removing the playing block in the queue skips to the start of the next one.
 
 ### Gapless and ReplayGain
 
@@ -376,6 +376,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
 | A song shuffle isn't restored after a restart (PLY-11) | The user's choice (2026-12-22): a shuffle can be ephemeral. Saving its order cost a 50,000-track list in the backup and broke on re-tags and duplicate files |
 | `next album` in the app sits in a `⋮` menu at the top right of now playing (QUE-9) | The user's choice (2026-12-22), over a text action at the foot, a long press on forward, or a fourth ring |
+| The queue is a pivot page inside the now playing sheet (`now playing · queue`), not a screen of its own (QUE-8) | The user's choice (2026-12-22): it should feel part of the player; headers over a headerless swipe or a list sliding up over the art |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources

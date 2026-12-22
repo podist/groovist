@@ -355,7 +355,7 @@ class RustPlayer(
         if (prepared && playWhenReady) sound()
     }
 
-    /** The queue screen's tap on a track (QUE-8): as a seek, it plays again after the end with focus. */
+    /** The queue's tap on a track (QUE-8): as a seek, it plays again after the end with focus. */
     fun skipTo(
         block: ULong,
         index: UInt,
@@ -364,7 +364,7 @@ class RustPlayer(
         if (prepared && playWhenReady) sound()
     }
 
-    /** The queue screen's `remove` (QUE-8): the current block going, the next plays, with focus. */
+    /** The queue's `remove` (QUE-8): the current block going, the next plays, with focus. */
     fun removeBlocks(ids: List<ULong>) {
         core.removeBlocks(ids)
         if (prepared && playWhenReady) sound()

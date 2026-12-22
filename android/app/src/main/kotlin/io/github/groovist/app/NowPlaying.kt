@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -251,7 +250,8 @@ fun NowPlayingScreen(
     controls: Controls,
     openAlbum: (Long) -> Unit,
     openTrack: (Long) -> Unit,
-    openQueue: () -> Unit,
+    /** The queue pane (QUE-8): shown while it's the page on screen. */
+    queue: @Composable (shown: Boolean) -> Unit,
 ) {
     if (now == null) {
         BasicText(stringResource(R.string.now_playing_nothing), style = Type.body, modifier = Modifier.padding(Space.margin))
@@ -262,141 +262,140 @@ fun NowPlayingScreen(
     val details = produceTrackFormat(core, track.id)
     val path = signalPath(core, player) { it == track.id }
     var menu by remember { mutableStateOf(false) }
+    // `now playing · queue` (the user's choice): the queue is part of the player. Opens on now
+    // playing every time.
+    val pivot = rememberPivotState(PLAYER_PAGES, 0)
+    val labels = listOf(stringResource(R.string.now_playing_page), stringResource(R.string.now_playing_queue))
     Box(Modifier.fillMaxSize()) {
         BlurredBackdrop(bitmap, Modifier.fillMaxSize())
-        Column(Modifier.fillMaxSize().padding(bottom = 20.dp)) {
-            // The top gives way first: everything below keeps its size, so the art shrinks
-            // (and the ghost clips) before a long title or a large font pushes the controls
-            // off the screen.
-            Box(Modifier.weight(1f).clipToBounds()) {
-                Column(Modifier.fillMaxSize()) {
-                    // Decoration: the artist is read out below.
-                    BasicText(
-                        artistOf(track).lowercase(),
-                        style = Type.display.copy(color = GHOST, fontSize = GHOST_SIZE),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.padding(start = Space.margin).clearAndSetSemantics {},
-                    )
-                    // Centred, standing on its reflection. A double tap plays or pauses.
-                    val current by rememberUpdatedState(now)
-                    BoxWithConstraints(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = Space.margin),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val side =
-                            minOf(maxWidth, reflectedSide(maxHeight)).coerceAtLeast(0.dp)
+        PivotScreen(labels, pivot, Modifier.fillMaxSize(), header = Type.header, reflection = false) { p ->
+            if (p.mod(PLAYER_PAGES) == 1) {
+                queue(pivot.pivotPage(PLAYER_PAGES) == 1)
+            } else {
+                Column(Modifier.fillMaxSize().padding(bottom = 20.dp)) {
+                    // The top gives way first: everything below keeps its size, so the art shrinks
+                    // (and the ghost clips) before a long title or a large font pushes the controls
+                    // off the screen.
+                    Box(Modifier.weight(1f).clipToBounds()) {
+                        Column(Modifier.fillMaxSize()) {
+                            // Decoration: the artist is read out below.
+                            BasicText(
+                                artistOf(track).lowercase(),
+                                style = Type.display.copy(color = GHOST, fontSize = GHOST_SIZE),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                modifier = Modifier.padding(start = Space.margin).clearAndSetSemantics {},
+                            )
+                            // Centred, standing on its reflection. A double tap plays or pauses.
+                            val current by rememberUpdatedState(now)
+                            BoxWithConstraints(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Space.margin),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val side =
+                                    minOf(maxWidth, reflectedSide(maxHeight)).coerceAtLeast(0.dp)
+                                Column(
+                                    Modifier
+                                        .clearAndSetSemantics {}
+                                        .pointerInput(controls) { detectTapGestures(onDoubleTap = { toggle(current, controls) }) },
+                                ) {
+                                    Art(track.album, bitmap, side)
+                                    Reflection(track.album, bitmap, side, PAGE_REFLECTION)
+                                }
+                            }
+                        }
+                        MoreButton(Modifier.align(Alignment.TopEnd)) { menu = true }
+                    }
+                    Column(Modifier.padding(horizontal = Space.margin)) {
+                        BasicText(
+                            track.title,
+                            style = Type.title,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .semantics { role = Role.Button }
+                                    .tiltPressable { openTrack(track.id) }
+                                    .padding(top = 8.dp, bottom = 6.dp),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = Space.touch)
+                                .semantics { role = Role.Button }
+                                .tiltPressable { openAlbum(track.albumId) },
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            BasicText(
+                                listOf(albumTitle(track.album), artistOf(track)).filter { it.isNotEmpty() }.joinToString(" · "),
+                                style = Type.item.copy(color = Palette.secondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        SeekBar(now, controls)
+                        Row(Modifier.fillMaxWidth()) {
+                            BasicText(formatClock(now.positionMs), style = Type.meta, modifier = Modifier.weight(1f))
+                            BasicText(
+                                stringResource(R.string.now_playing_left, formatClock((now.durationMs - now.positionMs).coerceAtLeast(0))),
+                                style = Type.meta.copy(textAlign = TextAlign.End),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        // "track 3 of 11 · FLAC · 24-bit · 96 kHz", then the signal path: both open the
+                        // track's details (DET-6, DET-4).
                         Column(
                             Modifier
-                                .clearAndSetSemantics {}
-                                .pointerInput(controls) { detectTapGestures(onDoubleTap = { toggle(current, controls) }) },
+                                .fillMaxWidth()
+                                .heightIn(min = Space.touch)
+                                .semantics { role = Role.Button }
+                                .tiltPressable { openTrack(track.id) }
+                                .padding(vertical = 6.dp),
+                            verticalArrangement = Arrangement.Center,
                         ) {
-                            Art(track.album, bitmap, side)
-                            Reflection(track.album, bitmap, side, PAGE_REFLECTION)
+                            val place = now.of?.let { stringResource(R.string.now_playing_track_of, now.number, it) }
+                            BasicText(
+                                listOfNotNull(place, details).joinToString(" · "),
+                                style = Type.meta,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            path?.let { signalLine(it) }?.let {
+                                BasicText(it, style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        // The controls row spans the width, targets touching, no dead zones.
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Control(
+                                stringResource(R.string.now_playing_previous),
+                                88.dp,
+                                controls.previous,
+                                Modifier.weight(1f),
+                                glyph = 24.dp,
+                                ring = 60.dp,
+                            ) {
+                                drawSkip(back = true)
+                            }
+                            PlayPause(now, controls, target = 96.dp, glyph = 30.dp, ring = 84.dp)
+                            Control(
+                                stringResource(R.string.now_playing_next),
+                                88.dp,
+                                controls.next,
+                                Modifier.weight(1f),
+                                glyph = 24.dp,
+                                ring = 60.dp,
+                            ) {
+                                drawSkip(back = false)
+                            }
                         }
                     }
                 }
-                MoreButton(Modifier.align(Alignment.TopEnd)) { menu = true }
-            }
-            Column(Modifier.padding(horizontal = Space.margin)) {
-                BasicText(
-                    track.title,
-                    style = Type.title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { role = Role.Button }
-                            .tiltPressable { openTrack(track.id) }
-                            .padding(top = 8.dp, bottom = 6.dp),
-                )
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Space.touch)
-                        .semantics { role = Role.Button }
-                        .tiltPressable { openAlbum(track.albumId) },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    BasicText(
-                        listOf(albumTitle(track.album), artistOf(track)).filter { it.isNotEmpty() }.joinToString(" · "),
-                        style = Type.item.copy(color = Palette.secondary),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                SeekBar(now, controls)
-                Row(Modifier.fillMaxWidth()) {
-                    BasicText(formatClock(now.positionMs), style = Type.meta, modifier = Modifier.weight(1f))
-                    BasicText(
-                        stringResource(R.string.now_playing_left, formatClock((now.durationMs - now.positionMs).coerceAtLeast(0))),
-                        style = Type.meta.copy(textAlign = TextAlign.End),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                // "track 3 of 11 · FLAC · 24-bit · 96 kHz", then the signal path: both open the
-                // track's details (DET-6, DET-4).
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Space.touch)
-                        .semantics { role = Role.Button }
-                        .tiltPressable { openTrack(track.id) }
-                        .padding(vertical = 6.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    val place = now.of?.let { stringResource(R.string.now_playing_track_of, now.number, it) }
-                    BasicText(
-                        listOfNotNull(place, details).joinToString(" · "),
-                        style = Type.meta,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    path?.let { signalLine(it) }?.let {
-                        BasicText(it, style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                // The controls row spans the width, targets touching, no dead zones.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Control(
-                        stringResource(R.string.now_playing_previous),
-                        88.dp,
-                        controls.previous,
-                        Modifier.weight(1f),
-                        glyph = 24.dp,
-                        ring = 60.dp,
-                    ) {
-                        drawSkip(back = true)
-                    }
-                    PlayPause(now, controls, target = 96.dp, glyph = 30.dp, ring = 84.dp)
-                    Control(
-                        stringResource(R.string.now_playing_next),
-                        88.dp,
-                        controls.next,
-                        Modifier.weight(1f),
-                        glyph = 24.dp,
-                        ring = 60.dp,
-                    ) {
-                        drawSkip(back = false)
-                    }
-                }
-                // The queue, at the foot.
-                BasicText(
-                    stringResource(R.string.now_playing_queue),
-                    style = Type.item,
-                    modifier =
-                        Modifier
-                            .semantics { role = Role.Button }
-                            .tiltPressable(onClick = openQueue)
-                            .heightIn(min = Space.touch)
-                            .wrapContentHeight(Alignment.CenterVertically),
-                )
             }
         }
         if (menu) {
@@ -463,6 +462,8 @@ private fun Menu(
 }
 
 private val MENU_WIDTH = 180.dp
+
+private const val PLAYER_PAGES = 2
 
 /** The progress line: 2 dp, accent over a dark track. */
 @Composable
