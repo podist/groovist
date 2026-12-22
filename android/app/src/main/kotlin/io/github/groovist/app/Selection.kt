@@ -4,7 +4,7 @@ package io.github.groovist.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -68,7 +68,8 @@ private fun SelectionBar(
     modifier: Modifier,
     actions: List<Pair<String, () -> Unit>>,
 ) {
-    Row(
+    // Wraps to a second line at large font sizes rather than clipping.
+    FlowRow(
         modifier
             .fillMaxWidth()
             .background(Palette.background)
@@ -95,7 +96,8 @@ fun Shuffles(
     queueing: Queueing,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    // Wraps at large font sizes rather than clipping: `shuffle songs` goes under.
+    FlowRow(modifier, itemVerticalAlignment = Alignment.CenterVertically) {
         ShuffleLabel(stringResource(R.string.shuffle_albums)) { queueing.play(PlayRequest.Shuffle(songs = false, artist)) }
         BasicText("·", style = Type.item.copy(color = Palette.secondary), modifier = Modifier.padding(horizontal = 2.dp))
         ShuffleLabel(stringResource(R.string.shuffle_songs)) { queueing.play(PlayRequest.Shuffle(songs = true, artist)) }

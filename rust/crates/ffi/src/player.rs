@@ -458,6 +458,10 @@ impl Control {
                 {
                     return;
                 }
+                // Played to the end, with albums added after it since: on to them.
+                if self.ended() && self.queue.skip_next() {
+                    self.go();
+                }
                 if let Some(e) = self.engine.as_mut() {
                     e.play();
                 }
@@ -524,7 +528,7 @@ impl Control {
     /// Queued albums as the library has them now (a rescan while the app runs).
     fn renew(&mut self) {
         // Up to date first: the engine may have moved on since the last tick.
-        self.follow();
+        let ended = self.ended();
         self.info.clear();
         let albums: Vec<(u64, i64, Vec<i64>)> = self
             .queue
@@ -555,7 +559,7 @@ impl Control {
             // Still on the track playing: at its new place, and what follows it queued anew.
             (Some((pos, track)), Some(entry)) if entry.track == track => {
                 entry.pos = pos;
-                if let Some(current) = self.current {
+                if let Some(current) = self.current.filter(|_| !ended) {
                     self.queue_after(current);
                 }
             }
@@ -607,13 +611,13 @@ impl Control {
         };
         self.restore_pending = false;
         // Up to date first: the engine may have moved on since the last tick.
-        self.follow();
+        let ended = self.ended();
         let was_empty = self.queue.is_empty();
         put(&mut self.queue, blocks);
         if was_empty {
             // The first became current: loaded, to play.
             let _ = self.load(0);
-        } else if let Some(current) = self.current.filter(|_| self.resume.is_none()) {
+        } else if let Some(current) = self.current.filter(|_| self.resume.is_none() && !ended) {
             // What follows the current track may have changed.
             self.queue_after(current);
         }
@@ -681,6 +685,12 @@ impl Control {
         if self.queue.skip_to(index) {
             self.go();
         }
+    }
+
+    /// Whether the engine has played the queue to its end (followed first). Nothing is
+    /// queued in it then: an ended engine would play it at once, with no audio focus.
+    fn ended(&mut self) -> bool {
+        self.follow().is_some_and(|s| s.state == State::Ended)
     }
 
     /// Plays on from the queue's current track (moved by a skip): loaded, from its start.
@@ -1537,5 +1547,23 @@ mod tests {
         shared.emptied.store(false, Ordering::SeqCst);
         let cmd = p.play_albums(vec![3], None);
         assert_eq!(now(&wait(&p, "new", |s| s.last_command >= cmd)), Some(31));
+    }
+
+    #[test]
+    fn play_after_the_end_goes_on_to_what_was_added() {
+        let (p, events, _) = player();
+        p.play_albums(vec![4], None);
+        p.play();
+        wait(&p, "the end", |s| s.state == PlaybackState::Ended);
+        let cmd = p.add(vec![3]);
+        // Not played by itself (it would sound with no audio focus).
+        thread::sleep(Duration::from_millis(300));
+        let s = wait(&p, "added", |s| s.last_command >= cmd);
+        assert_eq!((now(&s), s.state), (Some(41), PlaybackState::Ended));
+        p.play();
+        wait(&p, "album 3's end", |s| {
+            now(s) == Some(32) && s.state == PlaybackState::Ended
+        });
+        assert_eq!(heard(&events), [41, 31, 32]);
     }
 }

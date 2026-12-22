@@ -117,6 +117,11 @@ class RustPlayer(
         updateEffects(state.audioSessionId)
         // The album ended: nothing sounds until play again (which asks for focus anew).
         if (state.state == PlaybackState.ENDED) focus.release()
+        // Nothing queued any more (a rescan took it): playback isn't wanted, so what's put in
+        // next waits, paused, rather than shown as playing in silence.
+        if (state.queue.isEmpty() && playWhenReady) {
+            stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
         }
