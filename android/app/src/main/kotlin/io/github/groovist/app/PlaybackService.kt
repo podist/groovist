@@ -115,7 +115,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
             Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
 
-        /** Our items carry only an id ([playItem]): Rust resolves them, nothing to add. */
+        /** Our items carry only an id (a [PlayRequest]): Rust resolves them, nothing to add. */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,

@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     val playing by remember {
                         (app.player?.playerState ?: MutableStateFlow(null)).map(::playingTrack).distinctUntilChanged()
                     }.collectAsState(null)
-                    Home(app.crashDir, core, scanner, playing, app.player?.playerState, playback::play)
+                    Home(app.crashDir, core, scanner, playing, app.player?.playerState) { playback.play(it) }
                 }
             }
         }
@@ -165,8 +165,13 @@ private fun Home(
     scanner: Scanner,
     playing: Long?,
     player: StateFlow<PlayerState?>?,
-    play: (album: Long, track: Long?) -> Unit,
+    play: (PlayRequest) -> Unit,
 ) {
+    // Play next and add to queue go straight to Rust: they don't start playback.
+    val queueing =
+        remember(core, play) {
+            Queueing(play, playNext = { core.playNext(it) }, add = { core.addToQueue(it) })
+        }
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
     var saved by rememberSaveable { mutableStateOf("") }
@@ -187,19 +192,21 @@ private fun Home(
         // Every layer stays composed, so the ones under the top keep their place (scroll,
         // sort, loaded lists); only the top one is placed.
         val covered = settings || stack.isNotEmpty()
-        Box(Modifier.onlyIf(!covered)) { Library(pivot, core, scanner, openAlbum, openArtist, { push(Screen.Search) }) { settings = true } }
+        Box(Modifier.onlyIf(!covered)) {
+            Library(pivot, core, scanner, queueing, !covered, openAlbum, openArtist, { push(Screen.Search) }) { settings = true }
+        }
         stack.forEachIndexed { i, screen ->
             key(i, screen) {
                 Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
                     when (screen) {
                         is Screen.Album ->
-                            AlbumScreen(core, screen.id, playing, { play(screen.id, it) }, openArtist) {
+                            AlbumScreen(core, screen.id, playing, queueing, openArtist) {
                                 push(Screen.AlbumDetails(screen.id))
                             }
                         is Screen.AlbumDetails ->
                             AlbumDetailsScreen(core, screen.id, player) { push(Screen.TrackDetails(it)) }
                         is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
-                        is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
+                        is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
                         Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
                     }
                 }
@@ -219,6 +226,8 @@ private fun Library(
     state: PagerState,
     core: App,
     scanner: Scanner,
+    queueing: Queueing,
+    shown: Boolean,
     openAlbum: (Long) -> Unit,
     openArtist: (Long) -> Unit,
     openSearch: () -> Unit,
@@ -235,7 +244,7 @@ private fun Library(
         SearchButton(stringResource(R.string.search), Modifier.padding(start = Space.margin - 12.dp), onClick = openSearch)
         PivotScreen(labels, state, Modifier.weight(1f)) { page ->
             when (page.mod(PAGES)) {
-                0 -> AlbumsPage(core, scanner, openAlbum)
+                0 -> AlbumsPage(core, scanner, queueing, shown && state.pivotPage(PAGES) == 0, openAlbum)
                 1 -> ArtistsPage(core, scanner, openArtist)
                 else -> Box(Modifier.fillMaxSize())
             }
