@@ -63,9 +63,9 @@ fun playItem(
 ): MediaItem = MediaItem.Builder().setMediaId(playItemId(album, track)).build()
 
 /**
- * Media3's view of the Rust player (PLY-8). Rust owns playback and the queue (the album
- * playing); this class forwards Media3's calls and builds Media3's state from Rust's
- * [PlayerState] pushes. Each Rust control call returns a command number, and its future
+ * Media3's view of the Rust player (PLY-8). Rust owns playback and the block queue; this
+ * class forwards Media3's calls and builds Media3's state from Rust's [PlayerState] pushes,
+ * whose queue is a window around the current track (a shuffle can hold the whole library). Each Rust control call returns a command number, and its future
  * completes once a pushed state has handled it: until then Media3 shows the state it
  * expects. Runs on the main looper, where the flows are collected.
  */
@@ -94,7 +94,7 @@ class RustPlayer(
     /** The audio session the system equalizer was told about (PLY-7). */
     private var effectSession: Int? = null
 
-    /** The album cover the notification shows, as bytes (the system UI can't read our files). */
+    /** The current track's album cover, as bytes (the system UI can't read our files). */
     private var artwork: Pair<String, ByteArray>? = null
 
     /** Headphones unplugged or Bluetooth gone: pause before the music comes out loud (PLY-10). */
@@ -123,7 +123,12 @@ class RustPlayer(
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
         }
-        loadArtwork(state.queue.firstOrNull()?.coverPath)
+        loadArtwork(
+            state.index
+                ?.let { state.queue.getOrNull(it.toInt()) }
+                ?.track
+                ?.coverPath,
+        )
         invalidateState()
     }
 
@@ -237,12 +242,17 @@ class RustPlayer(
         if (r == null || index == null || r.queue.isEmpty()) {
             return builder.setPlaybackState(Player.STATE_IDLE).build()
         }
-        val cover = artwork?.second?.takeIf { it.isNotEmpty() }
+        val art = artwork?.takeIf { it.second.isNotEmpty() }
         val playlist =
-            r.queue.mapIndexed { i, track ->
+            r.queue.mapIndexed { i, item ->
+                val track = item.track
                 val durationMs = if (i == index) r.durationMs ?: track.durationMs else track.durationMs
+                // The cover loaded is the current track's: on the tracks of its album only.
+                val cover = art?.takeIf { it.first == track.coverPath }?.second
+                // The uid is unique in the queue: a block and a place in it (a track can be
+                // queued twice).
                 MediaItemData
-                    .Builder(track.id)
+                    .Builder("${item.block}:${item.index}")
                     .setMediaItem(mediaItem(track, cover))
                     .setDurationUs(durationMs.toLong() * 1000)
                     .setIsSeekable(true)
@@ -313,12 +323,14 @@ class RustPlayer(
                 // Rust decides between the track before and this one's start (3 s).
                 Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> core.previousTrack()
                 Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> core.nextTrack()
-                else ->
-                    if (mediaItemIndex != C.INDEX_UNSET && mediaItemIndex != current) {
-                        core.skipTo(mediaItemIndex.toUInt())
+                else -> {
+                    val item = rust?.queue?.getOrNull(mediaItemIndex)
+                    if (item != null && mediaItemIndex != current) {
+                        core.skipTo(item.block, item.index)
                     } else {
                         core.seekTo(if (positionMs == C.TIME_UNSET) 0uL else positionMs.toULong())
                     }
+                }
             }
         // After the album's end a seek plays again: with focus, or not at all.
         val seek = handled(number)

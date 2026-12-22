@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: MIT
-//! Playback: tonearm's engine behind a control thread (PLY-1 to PLY-5).
+//! Playback: tonearm's engine behind a control thread, playing the block queue (PLY-1 to
+//! PLY-5, QUE-1 to QUE-9, PLY-11).
 //!
-//! The thread owns the engine and the album playing. Calls from Kotlin only queue a command
-//! and read the last published state, so they never block the caller (often the main
-//! thread) on a stream open or a file open. The engine is made on the first album played,
-//! so `App` works without an audio device. Each track plays at its own sample rate (the
-//! stream reopens between tracks whose rates differ), decoded in the app, and the track
-//! after the one playing is always queued in the engine so it follows without a gap.
+//! The thread owns the engine and the queue. Calls from Kotlin only queue a command and read
+//! the last published state, so they never block the caller (often the main thread) on a
+//! stream open or a file open. The engine is made on the first track loaded, so `App` works
+//! without an audio device. Each track plays at its own sample rate (the stream reopens
+//! between tracks whose rates differ), decoded in the app, and the track after the one
+//! playing (into the next block at a block's end) is always queued in the engine so it
+//! follows without a gap.
+//!
+//! The queue is saved as it changes and restored, paused, when the player starts, once the
+//! library has tracks (after a backup restore, once it's rescanned).
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use groovist_core::queue::{Block, BlockKind, NewBlock, Pos, Queue, View};
 use tonearm::decode::Decoder;
 use tonearm::engine::{Engine, EngineConfig, EngineEvent, State, Status};
 use tonearm::pipeline::Item;
@@ -27,6 +33,17 @@ const TICK_IDLE: Duration = Duration::from_secs(1);
 /// `previous` past this far into a track goes back to its start, not to the track before.
 const RESTART_AFTER_MS: u64 = 3000;
 
+/// How often the position is saved while playing (PLY-11).
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+
+/// The published window of the queue: this many tracks of the current block before the
+/// current one, and this many after it (on into the next blocks).
+const WINDOW_BEFORE: usize = 25;
+const WINDOW_AFTER: usize = 75;
+
+/// Track details kept for the window; cleared when they'd grow past this.
+const INFO_CACHE: usize = 2000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PlaybackState {
     /// Nothing loaded.
@@ -35,7 +52,7 @@ pub enum PlaybackState {
     Paused,
     /// Wants to play but has no audio yet.
     Buffering,
-    /// The album played to its end.
+    /// The queue played to its end.
     Ended,
 }
 
@@ -51,7 +68,7 @@ impl From<State> for PlaybackState {
     }
 }
 
-/// A track of the album playing, as the notification and lock screen show it (SYS-1).
+/// A queued track, as the notification and lock screen show it (SYS-1).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueueTrack {
     pub id: i64,
@@ -66,13 +83,24 @@ pub struct QueueTrack {
     pub cover_path: Option<String>,
 }
 
+/// A track's place in the queue, and the track.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QueueItem {
+    /// Its block's id (unique in the queue).
+    pub block: u64,
+    /// Its index in the block.
+    pub index: u32,
+    pub track: QueueTrack,
+}
+
 /// What Kotlin shows and hands to Media3.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlayerState {
     pub state: PlaybackState,
-    /// The album playing, in play order; empty before anything has played.
-    pub queue: Vec<QueueTrack>,
-    /// The track heard, or loaded and about to be.
+    /// A window of the queue in play order: a few tracks of the current block before the
+    /// current one, and those after it, on into the next blocks. Empty with nothing queued.
+    pub queue: Vec<QueueItem>,
+    /// The current track's index in `queue`: heard, or loaded and about to be.
     pub index: Option<u32>,
     pub position_ms: Option<u64>,
     /// As decoded (encoder delay and padding trimmed); the library's until it opens.
@@ -134,35 +162,63 @@ pub trait PlayerEvents: Send + Sync {
     fn playback_error(&self, message: String);
 }
 
-/// An album's tracks in play order.
-pub type AlbumTracks = Box<dyn Fn(i64) -> Result<Vec<QueueTrack>, String> + Send>;
-/// Opens a track for decoding.
-pub type OpenTrack = Box<dyn Fn(i64) -> Result<Box<dyn Decoder>, String> + Send>;
-pub type SinkFactory = Box<dyn Fn() -> Box<dyn Sink> + Send>;
-
-/// What the player needs from the app; both run on the control thread.
-pub struct Library {
-    pub album: AlbumTracks,
-    pub open: OpenTrack,
+/// Which shuffle (QUE-5, QUE-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shuffle {
+    Songs,
+    Albums,
 }
+
+/// What the player needs from the library and the saved queue. Called on the control
+/// thread; an error is reported to Kotlin as a playback error.
+pub trait Store: Send {
+    /// One block per album of `ids`, each in track order.
+    fn album_blocks(&self, ids: &[i64]) -> Result<Vec<NewBlock>, String>;
+    /// A shuffle of `view`, drawn from `seed`.
+    fn shuffle(&self, which: Shuffle, view: View, seed: u64) -> Result<Vec<NewBlock>, String>;
+    /// Album block `album`, queued with `tracks`, as the library has it now; `None` if gone.
+    fn album_now(&self, album: i64, tracks: &[i64]) -> Result<Option<NewBlock>, String>;
+    /// Tracks `ids`' details; ones gone are left out.
+    fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String>;
+    /// Opens track `id` for decoding, its ReplayGain as part of an album or not (PLY-6).
+    fn open(&self, id: i64, in_album: bool) -> Result<Box<dyn Decoder>, String>;
+    /// The saved queue and the position into its current track; `None` while the library
+    /// has no tracks yet (not scanned, or rescanning after a backup restore).
+    fn load(&self) -> Result<Option<(Queue, u64)>, String>;
+    /// Saves the queue after its blocks changed.
+    fn save(&self, queue: &Queue, position_ms: u64) -> Result<(), String>;
+    /// Saves where playback is.
+    fn save_position(&self, queue: &Queue, position_ms: u64) -> Result<(), String>;
+}
+
+pub type SinkFactory = Box<dyn Fn() -> Box<dyn Sink> + Send>;
 
 /// Command number for the control thread's own messages: they answer no caller.
 const INTERNAL: u64 = 0;
 
-#[derive(Clone, Copy)]
 enum Command {
-    /// Play album `album` from track `track` (its first if `None` or not on it).
-    PlayAlbum {
-        album: i64,
+    /// Albums `albums`, one block each, replacing the current block: from track `track` of
+    /// the first (its first if `None` or not on it).
+    PlayAlbums {
+        albums: Vec<i64>,
         track: Option<i64>,
     },
+    PlayNext(Vec<i64>),
+    Add(Vec<i64>),
+    Shuffle(Shuffle, View),
     Play,
     Pause,
     SeekTo(u64),
     Next,
     Previous,
-    /// The track at this index of the queue.
-    SkipTo(u32),
+    NextAlbum,
+    /// Track `index` of block `block`.
+    SkipTo {
+        block: u64,
+        index: u32,
+    },
+    /// The library changed (a scan or regroup finished).
+    LibraryChanged,
     /// `Player` was dropped.
     Shutdown,
 }
@@ -175,18 +231,19 @@ pub struct Player {
 }
 
 impl Player {
-    /// Starts the control thread.
+    /// Starts the control thread, which restores the saved queue (paused) if the library is
+    /// ready for it.
     ///
     /// # Errors
     /// If the thread can't be spawned.
     pub fn start(
-        library: Library,
+        store: Box<dyn Store>,
         make_sink: SinkFactory,
         events: Arc<dyn PlayerEvents>,
     ) -> std::io::Result<Self> {
         let (commands, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(PlayerState::IDLE));
-        let control = Control::new(library, make_sink, events, Arc::clone(&state));
+        let control = Control::new(store, make_sink, events, Arc::clone(&state));
         thread::Builder::new()
             .name("groovist-player".into())
             .spawn(move || control.run(&rx))?;
@@ -206,10 +263,26 @@ impl Player {
         *last
     }
 
-    /// Replaces the queue with album `album`, from track `track` (its first if `None`).
-    /// Playback state is unchanged: [`Player::play`] starts it.
-    pub fn play_album(&self, album: i64, track: Option<i64>) -> u64 {
-        self.send(Command::PlayAlbum { album, track })
+    /// Tap to play (QUE-1): albums `albums`, one block each, replace the current block, from
+    /// track `track` of the first (its first if `None`). Playback state is unchanged:
+    /// [`Player::play`] starts it.
+    pub fn play_albums(&self, albums: Vec<i64>, track: Option<i64>) -> u64 {
+        self.send(Command::PlayAlbums { albums, track })
+    }
+
+    /// `play next` (QUE-2): albums `albums` right after the current block.
+    pub fn play_next(&self, albums: Vec<i64>) -> u64 {
+        self.send(Command::PlayNext(albums))
+    }
+
+    /// `add to queue` (QUE-3): albums `albums` at the end.
+    pub fn add(&self, albums: Vec<i64>) -> u64 {
+        self.send(Command::Add(albums))
+    }
+
+    /// A shuffle of `view` replaces the whole queue (QUE-5, QUE-6).
+    pub fn shuffle(&self, which: Shuffle, view: View) -> u64 {
+        self.send(Command::Shuffle(which, view))
     }
 
     pub fn play(&self) -> u64 {
@@ -224,18 +297,31 @@ impl Player {
         self.send(Command::SeekTo(ms))
     }
 
-    /// The next track of the album; nothing at its last.
+    /// The next track, into the next block at a block's end; nothing at the last.
     pub fn next(&self) -> u64 {
         self.send(Command::Next)
     }
 
-    /// The track before, or this one's start if it has played a few seconds (or is first).
+    /// The track before in the block, or this one's start if it has played a few seconds
+    /// (or is the block's first).
     pub fn previous(&self) -> u64 {
         self.send(Command::Previous)
     }
 
-    pub fn skip_to(&self, index: u32) -> u64 {
-        self.send(Command::SkipTo(index))
+    /// `next album` (QUE-9): the next block's start.
+    pub fn next_album(&self) -> u64 {
+        self.send(Command::NextAlbum)
+    }
+
+    /// Track `index` of block `block` (from [`PlayerState::queue`]); blocks before it leave
+    /// the queue, as if played.
+    pub fn skip_to(&self, block: u64, index: u32) -> u64 {
+        self.send(Command::SkipTo { block, index })
+    }
+
+    /// The library changed: queued albums follow it, and a queue not yet restored is.
+    pub fn library_changed(&self) -> u64 {
+        self.send(Command::LibraryChanged)
     }
 
     /// The last published state.
@@ -263,9 +349,11 @@ fn notify(callback: impl FnOnce()) {
 /// The engine's key for an entry: unique per entry, minted by the control thread.
 type Key = u64;
 
-/// What an engine entry is: a track of the queue, opened.
+/// What an engine entry is: a queued track, opened.
 struct Entry {
-    index: usize,
+    pos: Pos,
+    track: i64,
+    /// Where it was loaded: its position until the engine reports one.
     start_ms: u64,
     duration_ms: Option<u64>,
     /// As decoded.
@@ -274,14 +362,16 @@ struct Entry {
 
 /// The control thread's state.
 struct Control {
-    library: Library,
+    store: Box<dyn Store>,
     make_sink: SinkFactory,
     events: Arc<dyn PlayerEvents>,
     state: Arc<Mutex<PlayerState>>,
     last_sent: Option<PlayerState>,
     last_command: u64,
     engine: Option<Engine>,
-    queue: Vec<QueueTrack>,
+    queue: Queue,
+    /// Track details for the window, by id.
+    info: HashMap<i64, QueueTrack>,
     /// Every entry the engine may still hold.
     entries: HashMap<Key, Entry>,
     next_key: Key,
@@ -289,32 +379,45 @@ struct Control {
     /// nothing follows).
     current: Option<Key>,
     queued: Option<(Key, Option<Key>)>,
+    /// The queue's current track isn't in the engine (a restored queue): the position to
+    /// load it at when playback starts.
+    resume: Option<u64>,
+    /// The saved queue hasn't been restored yet (the library had no tracks): it is once
+    /// the library changes, unless something was queued meanwhile.
+    restore_pending: bool,
+    last_save: Instant,
 }
 
 impl Control {
     fn new(
-        library: Library,
+        store: Box<dyn Store>,
         make_sink: SinkFactory,
         events: Arc<dyn PlayerEvents>,
         state: Arc<Mutex<PlayerState>>,
     ) -> Self {
         Self {
-            library,
+            store,
             make_sink,
             events,
             state,
             last_sent: None,
             last_command: 0,
             engine: None,
-            queue: Vec::new(),
+            queue: Queue::default(),
+            info: HashMap::new(),
             entries: HashMap::new(),
             next_key: 0,
             current: None,
             queued: None,
+            resume: None,
+            restore_pending: true,
+            last_save: Instant::now(),
         }
     }
 
     fn run(mut self, rx: &Receiver<(u64, Command)>) {
+        self.restore();
+        self.publish(true);
         let mut next_tick = Instant::now();
         loop {
             let wait = next_tick.saturating_duration_since(Instant::now());
@@ -332,6 +435,9 @@ impl Control {
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     let active = self.publish(false);
+                    if active && self.last_save.elapsed() >= SAVE_EVERY {
+                        self.save_position();
+                    }
                     next_tick = Instant::now() + tick(active);
                 }
             }
@@ -340,8 +446,16 @@ impl Control {
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::PlayAlbum { album, track } => self.play_album(album, track),
+            Command::PlayAlbums { albums, track } => self.play_albums(&albums, track),
+            Command::PlayNext(albums) => self.insert(&albums, Queue::play_next),
+            Command::Add(albums) => self.insert(&albums, Queue::add),
+            Command::Shuffle(which, view) => self.shuffle(which, view),
             Command::Play => {
+                if let Some(ms) = self.resume
+                    && !self.load(ms)
+                {
+                    return;
+                }
                 if let Some(e) = self.engine.as_mut() {
                     e.play();
                 }
@@ -350,79 +464,251 @@ impl Control {
                 if let Some(e) = self.engine.as_mut() {
                     e.pause();
                 }
+                self.save_position();
             }
             Command::SeekTo(ms) => {
-                if let Some(e) = self.engine.as_mut() {
+                if self.resume.is_some() {
+                    self.resume = Some(ms);
+                } else if let Some(e) = self.engine.as_mut() {
                     e.seek(ms);
                 }
+                self.save_position();
             }
             Command::Next => {
                 // Up to date first: the engine may have moved on since the last tick.
                 self.follow();
-                if let Some(i) = self.index()
-                    && i + 1 < self.queue.len()
-                {
-                    let _ = self.load_from(i + 1);
+                if self.queue.skip_next() {
+                    self.go();
                 }
             }
             Command::Previous => self.previous(),
-            Command::SkipTo(index) => {
-                if let Ok(i) = usize::try_from(index)
-                    && i < self.queue.len()
-                {
-                    let _ = self.load_from(i);
+            Command::NextAlbum => {
+                self.follow();
+                if self.queue.next_album() {
+                    self.go();
+                }
+            }
+            Command::SkipTo { block, index } => self.skip_to(block, index),
+            Command::LibraryChanged => {
+                if self.restore_pending {
+                    self.restore();
+                } else {
+                    self.renew();
                 }
             }
             Command::Shutdown => {}
         }
     }
 
-    fn play_album(&mut self, album: i64, track: Option<i64>) {
-        match (self.library.album)(album) {
-            Ok(tracks) if !tracks.is_empty() => {
-                let start = track
-                    .and_then(|t| tracks.iter().position(|q| q.id == t))
-                    .unwrap_or(0);
-                let before = std::mem::replace(&mut self.queue, tracks);
-                if !self.load_from(start) {
-                    self.queue = before;
+    /// Restores the saved queue, paused at its place, if the library is ready and nothing
+    /// was queued meanwhile.
+    fn restore(&mut self) {
+        match self.store.load() {
+            Ok(None) => {}
+            Ok(Some((queue, ms))) => {
+                self.restore_pending = false;
+                if self.queue.is_empty() && !queue.is_empty() {
+                    self.queue = queue;
+                    self.resume = Some(ms);
                 }
             }
-            Ok(_) => self.error(format!("album {album} has no tracks")),
-            Err(e) => self.error(e),
+            Err(e) => {
+                self.restore_pending = false;
+                self.error(e);
+            }
         }
+    }
+
+    /// Queued albums as the library has them now (a rescan while the app runs).
+    fn renew(&mut self) {
+        self.info.clear();
+        let albums: Vec<(u64, i64, Vec<i64>)> = self
+            .queue
+            .blocks()
+            .iter()
+            .filter_map(|b| match b.kind {
+                BlockKind::Album(album) => Some((b.id, album, b.tracks.clone())),
+                BlockKind::Shuffle(_) => None,
+            })
+            .collect();
+        if albums.is_empty() {
+            return;
+        }
+        for (id, album, tracks) in albums {
+            match self.store.album_now(album, &tracks) {
+                Ok(block) => self.queue.renew(id, block),
+                Err(e) => self.error(e),
+            }
+        }
+        let now = self.queue.current();
+        let loaded = self.resume.is_none();
+        let playing = self
+            .current
+            .filter(|_| loaded)
+            .and_then(|k| self.entries.get_mut(&k));
+        match (now, playing) {
+            // Still on the track playing: at its new place, and what follows it queued anew.
+            (Some((pos, track)), Some(entry)) if entry.track == track => {
+                entry.pos = pos;
+                if let Some(current) = self.current {
+                    self.queue_after(current);
+                }
+            }
+            // The track playing is gone from the queue: on to where the queue is now.
+            (Some(_), Some(_)) => {
+                let _ = self.load(0);
+            }
+            // Not loaded (restored): its place may have moved.
+            (Some(_), None) if !loaded => self.resume = Some(0),
+            _ => {}
+        }
+        self.save();
+    }
+
+    fn play_albums(&mut self, albums: &[i64], track: Option<i64>) {
+        let blocks = match self.store.album_blocks(albums) {
+            Ok(blocks) if !blocks.is_empty() => blocks,
+            Ok(_) => return self.error(format!("albums {albums:?} are gone")),
+            Err(e) => return self.error(e),
+        };
+        let start = track
+            .and_then(|t| blocks[0].tracks.iter().position(|&x| x == t))
+            .unwrap_or(0);
+        let before = self.queue.clone();
+        self.queue.play(blocks, start);
+        self.changed_or(before);
+    }
+
+    /// `play next` or `add to queue`: albums `albums` put in by `put`.
+    fn insert(&mut self, albums: &[i64], put: fn(&mut Queue, Vec<NewBlock>)) {
+        let blocks = match self.store.album_blocks(albums) {
+            Ok(blocks) => blocks,
+            Err(e) => return self.error(e),
+        };
+        self.restore_pending = false;
+        let was_empty = self.queue.is_empty();
+        put(&mut self.queue, blocks);
+        if was_empty {
+            // The first became current: loaded, to play.
+            let _ = self.load(0);
+        } else if let Some(current) = self.current.filter(|_| self.resume.is_none()) {
+            // What follows the current track may have changed.
+            self.queue_after(current);
+        }
+        self.save();
+    }
+
+    fn shuffle(&mut self, which: Shuffle, view: View) {
+        let blocks = match self.store.shuffle(which, view, seed()) {
+            Ok(blocks) => blocks,
+            Err(e) => return self.error(e),
+        };
+        let before = self.queue.clone();
+        self.queue.replace(blocks);
+        if self.queue != before {
+            self.changed_or(before);
+        }
+    }
+
+    /// The queue changed by a user's choice: loads its current track, or (if none of it
+    /// opens) goes back to `before`. Saves the queue.
+    fn changed_or(&mut self, before: Queue) {
+        self.restore_pending = false;
+        if !self.load(0) {
+            self.queue = before;
+            return;
+        }
+        self.save();
     }
 
     fn previous(&mut self) {
         // Up to date first: the engine may have moved on since the last tick.
         self.follow();
-        let Some(i) = self.index() else {
-            return;
-        };
-        let heard = self
-            .engine
-            .as_mut()
-            .and_then(|e| e.update().position)
-            .filter(|p| Some(p.source) == self.current)
-            .map_or(0, |p| p.ms);
-        if i == 0 || heard > RESTART_AFTER_MS {
-            if let Some(e) = self.engine.as_mut() {
+        let heard = self.position_ms().unwrap_or(0);
+        if heard > RESTART_AFTER_MS || !self.queue.skip_previous() {
+            if self.resume.is_some() {
+                self.resume = Some(0);
+            } else if let Some(e) = self.engine.as_mut() {
                 e.seek(0);
             }
-        } else {
-            let _ = self.load_from(i - 1);
+            return;
+        }
+        self.go();
+    }
+
+    fn skip_to(&mut self, block: u64, index: u32) {
+        self.follow();
+        let Ok(index) = usize::try_from(index) else {
+            return;
+        };
+        let target = Pos {
+            block,
+            track: index,
+        };
+        if self
+            .queue
+            .block(target)
+            .is_none_or(|b| index >= b.tracks.len())
+        {
+            return;
+        }
+        // Blocks before it leave, as if played.
+        while self.queue.current().is_some_and(|(p, _)| p.block != block) {
+            self.queue.next_album();
+        }
+        if self.queue.skip_to(index) {
+            self.go();
         }
     }
 
-    /// The queue index of the current entry.
-    fn index(&self) -> Option<usize> {
-        self.current
-            .and_then(|k| self.entries.get(&k))
-            .map(|e| e.index)
+    /// Plays on from the queue's current track (moved by a skip): loaded, from its start.
+    fn go(&mut self) {
+        let _ = self.load(0);
+        self.save_position();
     }
 
     fn error(&self, message: String) {
         notify(|| self.events.playback_error(message));
+    }
+
+    /// Whether there's a saved queue still to restore that a save would overwrite.
+    fn unrestored(&self) -> bool {
+        self.restore_pending && self.queue.is_empty()
+    }
+
+    /// Saves the queue whole (its blocks changed).
+    fn save(&mut self) {
+        if self.unrestored() {
+            return;
+        }
+        let ms = self.position_ms().unwrap_or(0);
+        if let Err(e) = self.store.save(&self.queue, ms) {
+            self.error(e);
+        }
+        self.last_save = Instant::now();
+    }
+
+    /// Saves where playback is.
+    fn save_position(&mut self) {
+        if self.unrestored() {
+            return;
+        }
+        let ms = self.position_ms().unwrap_or(0);
+        if let Err(e) = self.store.save_position(&self.queue, ms) {
+            self.error(e);
+        }
+        self.last_save = Instant::now();
+    }
+
+    /// How far into its current track playback is.
+    fn position_ms(&mut self) -> Option<u64> {
+        if let Some(ms) = self.resume {
+            return Some(ms);
+        }
+        let current = self.current?;
+        let start = self.entries.get(&current).map_or(0, |e| e.start_ms);
+        let p = self.engine.as_mut()?.update().position;
+        Some(p.filter(|p| p.source == current).map_or(start, |p| p.ms))
     }
 
     /// The engine, made first if needed. A failure is reported and `None` returned.
@@ -447,73 +733,101 @@ impl Control {
         self.engine.as_mut()
     }
 
-    /// Opens the first track from `from` on that opens (each failure reported), as an
-    /// entry. `None` if none does.
-    fn open_from(&mut self, from: usize) -> Option<(Key, Item)> {
-        for index in from..self.queue.len() {
-            let id = self.queue[index].id;
-            // A panic in the opener (a Kotlin exception through UniFFI) fails this track,
-            // not the player.
-            let opened =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.library.open)(id)))
-                    .unwrap_or_else(|_| Err("the file opener failed".into()));
-            match opened {
-                Ok(decoder) => {
-                    self.next_key += 1;
-                    let key = self.next_key;
-                    self.entries.insert(
-                        key,
-                        Entry {
-                            index,
-                            start_ms: 0,
-                            duration_ms: decoder.duration_ms(),
-                            format: decoder.format(),
-                        },
-                    );
-                    let item = Item {
-                        id: key,
-                        decoder,
-                        start_ms: 0,
-                    };
-                    return Some((key, item));
-                }
-                Err(e) => self.error(format!("{}: {e}", self.queue[index].title)),
-            }
-        }
-        None
+    /// A track's title, for an error message.
+    fn title(&mut self, id: i64) -> String {
+        self.details(&[id])
+            .pop()
+            .map_or_else(|| format!("track {id}"), |t| t.title)
     }
 
-    /// Makes the queue's track `from` current (or the first after it that opens), keeping
-    /// the playback state, and queues what follows it. If none opens (each is reported),
-    /// what played stays as it was, and false is returned.
-    fn load_from(&mut self, from: usize) -> bool {
+    /// Opens track `id`, at `pos`, as an entry starting `start_ms` in; a failure is
+    /// reported and `None` returned.
+    fn open(&mut self, pos: Pos, id: i64, start_ms: u64) -> Option<(Key, Item)> {
+        let in_album = self.queue.block(pos).is_some_and(Block::is_album);
+        // A panic in the opener (a Kotlin exception through UniFFI) fails this track, not
+        // the player.
+        let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.store.open(id, in_album)
+        }))
+        .unwrap_or_else(|_| Err("the file opener failed".into()));
+        match opened {
+            Ok(decoder) => {
+                self.next_key += 1;
+                let key = self.next_key;
+                self.entries.insert(
+                    key,
+                    Entry {
+                        pos,
+                        track: id,
+                        start_ms,
+                        duration_ms: decoder.duration_ms(),
+                        format: decoder.format(),
+                    },
+                );
+                let item = Item {
+                    id: key,
+                    decoder,
+                    start_ms,
+                };
+                Some((key, item))
+            }
+            Err(e) => {
+                let title = self.title(id);
+                self.error(format!("{title}: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Makes the queue's current track the engine's (or the first after it that opens,
+    /// each failure reported), `start_ms` in, keeping the playback state, and queues what
+    /// follows it. False if none opens or there's no output.
+    fn load(&mut self, mut start_ms: u64) -> bool {
         if self.engine().is_none() {
             return false;
         }
-        let Some((key, item)) = self.open_from(from) else {
-            return false;
-        };
-        self.entries.retain(|k, _| *k == key);
-        self.queued = None;
-        if let Some(e) = self.engine.as_mut() {
-            e.set_current(item);
+        loop {
+            let Some((pos, id)) = self.queue.current() else {
+                return false;
+            };
+            if let Some((key, item)) = self.open(pos, id, start_ms) {
+                self.entries.retain(|k, _| *k == key);
+                self.queued = None;
+                if let Some(e) = self.engine.as_mut() {
+                    e.set_current(item);
+                }
+                self.current = Some(key);
+                self.resume = None;
+                self.queue_after(key);
+                return true;
+            }
+            if !self.queue.skip_next() {
+                return false;
+            }
+            start_ms = 0;
         }
-        self.current = Some(key);
-        self.queue_after(key);
-        true
     }
 
-    /// Queues the track after entry `after` in the engine, to follow it without a gap; or
-    /// nothing, at the album's end.
+    /// Queues in the engine the track after entry `after`'s, to follow it without a gap;
+    /// nothing at the queue's end.
     fn queue_after(&mut self, after: Key) {
-        if let Some(index) = self.entries.get(&after).map(|e| e.index) {
-            self.queue_from(after, index + 1);
+        if let Some(pos) = self.entries.get(&after).map(|e| e.pos) {
+            self.queue_from(after, pos);
         }
     }
 
-    /// Queues the first track from `from` on that opens after entry `after`.
-    fn queue_from(&mut self, after: Key, from: usize) {
-        let next = self.open_from(from);
+    /// Queues after entry `after` the first track after `pos` that opens (each failure
+    /// reported); nothing at the queue's end.
+    fn queue_from(&mut self, after: Key, mut pos: Pos) {
+        let next = loop {
+            let Some((at, id)) = self.queue.after(pos) else {
+                break None;
+            };
+            if let Some(next) = self.open(at, id, 0) {
+                break Some(next);
+            }
+            pos = at;
+        };
         let key = next.as_ref().map(|(k, _)| *k);
         if let Some(e) = self.engine.as_mut() {
             e.set_next(after, next.map(|(_, item)| item));
@@ -521,40 +835,63 @@ impl Control {
         self.queued = Some((after, key));
     }
 
-    /// Follows the engine: a new current entry queues what follows it; a failed one is
-    /// reported and skipped.
+    /// The engine moved on by itself to `pos`: true if the queue moved there. Past tracks
+    /// that failed to open it may be further into the next block than its start.
+    fn reached(&mut self, pos: Pos) -> bool {
+        if self.queue.reached(pos) {
+            return true;
+        }
+        let next = self.queue.blocks().get(1).map(|b| b.id);
+        next == Some(pos.block) && self.queue.next_album() && self.queue.skip_to(pos.track)
+    }
+
+    /// Follows the engine: a new current entry moves the queue on and queues what follows
+    /// it; a failed one is reported and skipped.
     fn follow(&mut self) -> Option<Status> {
         let engine = self.engine.as_mut()?;
         let status = engine.update();
         let events = engine.take_events();
+        // Moved on by itself to the entry queued. (Until the engine has taken a new
+        // current entry it may still report the one before, no longer held: ignored.)
+        if let Some(now) = status.current
+            && self.current != Some(now)
+            && let Some(pos) = self.entries.get(&now).map(|e| e.pos)
+        {
+            self.current = Some(now);
+            self.entries.retain(|k, _| *k == now);
+            self.queued = None;
+            if self.reached(pos) {
+                self.save_position();
+            } else {
+                // A place the queue no longer has next (blocks were put in between): the
+                // queue's next track instead.
+                if self.queue.skip_next() {
+                    self.go();
+                }
+                return self.engine.as_mut().map(Engine::update);
+            }
+        }
         for event in events {
             if let EngineEvent::Failed { id, error, .. } = event
-                && let Some(entry) = self.entries.get(&id)
+                && let Some(track) = self.entries.get(&id).map(|e| e.track)
             {
-                let index = entry.index;
-                self.error(format!("{}: {error}", self.queue[index].title));
-                // The one playing failed: on to the next. One queued is re-queued below.
-                if Some(id) == status.current {
-                    let _ = self.load_from(index + 1);
+                let title = self.title(track);
+                self.error(format!("{title}: {error}"));
+                // The one playing failed: on to the next.
+                if Some(id) == self.current {
+                    if self.queue.skip_next() {
+                        self.go();
+                    }
                     return self.engine.as_mut().map(Engine::update);
                 }
                 // One queued: the track after it instead (reopening it would fail again).
                 if let Some((after, Some(next))) = self.queued
                     && next == id
+                    && let Some(pos) = self.entries.remove(&id).map(|e| e.pos)
                 {
-                    self.entries.remove(&id);
-                    self.queue_from(after, index + 1);
+                    self.queue_from(after, pos);
                 }
             }
-        }
-        // Moved on by itself to the entry queued. (Until the engine has taken a new
-        // current entry it may still report the one before, no longer held: ignored.)
-        if let Some(now) = status.current
-            && self.current != Some(now)
-            && self.entries.contains_key(&now)
-        {
-            self.current = Some(now);
-            self.entries.retain(|k, _| *k == now);
         }
         if let Some(current) = self.current
             && self.queued.is_none_or(|(after, _)| after != current)
@@ -564,8 +901,61 @@ impl Control {
         Some(status)
     }
 
-    /// Builds the state from the engine's and publishes it if it changed (or `always`).
-    /// Returns whether playback is active (for the tick rate).
+    /// Track details for `ids`, from the cache or the library; ones gone are left out.
+    fn details(&mut self, ids: &[i64]) -> Vec<QueueTrack> {
+        let missing: Vec<i64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.info.contains_key(id))
+            .collect();
+        if !missing.is_empty() {
+            if self.info.len() + missing.len() > INFO_CACHE {
+                self.info.clear();
+            }
+            match self.store.tracks(&missing) {
+                Ok(tracks) => self.info.extend(tracks.into_iter().map(|t| (t.id, t))),
+                Err(e) => self.error(e),
+            }
+        }
+        ids.iter()
+            .filter_map(|id| self.info.get(id).cloned())
+            .collect()
+    }
+
+    /// The queue's window ([`PlayerState::queue`]) and the current track's index in it.
+    fn window(&mut self) -> (Vec<QueueItem>, Option<u32>) {
+        let Some((pos, _)) = self.queue.current() else {
+            return (Vec::new(), None);
+        };
+        let first = &self.queue.blocks()[0];
+        let from = pos.track.saturating_sub(WINDOW_BEFORE);
+        let mut places: Vec<(Pos, i64)> = (from..pos.track)
+            .map(|track| {
+                (
+                    Pos {
+                        block: first.id,
+                        track,
+                    },
+                    first.tracks[track],
+                )
+            })
+            .collect();
+        let index = places.len();
+        places.extend(self.queue.upcoming(WINDOW_AFTER + 1));
+        let ids: Vec<i64> = places.iter().map(|&(_, id)| id).collect();
+        self.details(&ids);
+        let items = places
+            .into_iter()
+            .map(|(p, id)| QueueItem {
+                block: p.block,
+                index: u32::try_from(p.track).unwrap_or(u32::MAX),
+                // A track gone from the library since it was queued: a blank.
+                track: self.info.get(&id).cloned().unwrap_or_else(|| blank(id)),
+            })
+            .collect();
+        (items, u32::try_from(index).ok())
+    }
+
     /// The current entry's way out, once it's heard: before that the stream may still be
     /// one about to reopen at its rate.
     fn stream_info(&self, entry: Option<&Entry>, heard: bool) -> Option<StreamInfo> {
@@ -583,26 +973,39 @@ impl Control {
         })
     }
 
+    /// Builds the state from the engine's and the queue's and publishes it if it changed
+    /// (or `always`). Returns whether playback is active (for the tick rate).
     fn publish(&mut self, always: bool) -> bool {
         let status = self.follow();
-        let entry = self.current.and_then(|k| self.entries.get(&k));
-        let index = entry.and_then(|e| u32::try_from(e.index).ok());
+        let (queue, index) = self.window();
+        let loaded = self.resume.is_none();
+        let entry = self
+            .current
+            .filter(|_| loaded)
+            .and_then(|k| self.entries.get(&k));
         let heard = status
             .and_then(|s| s.position)
             .is_some_and(|p| Some(p.source) == self.current);
-        let position_ms = entry.map(|e| {
-            status
-                .and_then(|s| s.position)
-                .filter(|p| Some(p.source) == self.current)
-                .map_or(e.start_ms, |p| p.ms)
-        });
-        let duration_ms = entry.and_then(|e| {
-            e.duration_ms
-                .or_else(|| self.queue.get(e.index).map(|q| q.duration_ms))
+        let position_ms = match self.resume {
+            Some(ms) => Some(ms),
+            None => entry.map(|e| {
+                status
+                    .and_then(|s| s.position)
+                    .filter(|p| Some(p.source) == self.current)
+                    .map_or(e.start_ms, |p| p.ms)
+            }),
+        };
+        let duration_ms = entry.and_then(|e| e.duration_ms).or_else(|| {
+            index
+                .and_then(|i| queue.get(usize::try_from(i).ok()?))
+                .map(|q| q.track.duration_ms)
         });
         let state = PlayerState {
-            state: status.map_or(PlaybackState::Idle, |s| s.state.into()),
-            queue: self.queue.clone(),
+            // A restored queue not loaded yet: idle, at its place.
+            state: status
+                .filter(|_| loaded)
+                .map_or(PlaybackState::Idle, |s| s.state.into()),
+            queue,
             index,
             position_ms,
             duration_ms,
@@ -625,6 +1028,28 @@ impl Control {
     }
 }
 
+/// A track with no details (gone from the library since it was queued).
+fn blank(id: i64) -> QueueTrack {
+    QueueTrack {
+        id,
+        title: String::new(),
+        artist: String::new(),
+        album: String::new(),
+        album_id: 0,
+        album_artist: String::new(),
+        duration_ms: 0,
+        cover_path: None,
+    }
+}
+
+/// A shuffle's seed: the clock, for a new order each time.
+fn seed() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    now.as_secs().rotate_left(32) ^ u64::from(now.subsec_nanos())
+}
+
 fn tick(active: bool) -> Duration {
     if active { TICK_ACTIVE } else { TICK_IDLE }
 }
@@ -632,7 +1057,7 @@ fn tick(active: bool) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use tonearm::decode::{DecodeError, Format};
 
     /// Silence for `frames`, or a failure on its first chunk.
@@ -666,16 +1091,110 @@ mod tests {
         }
     }
 
-    fn track(id: i64, album: i64) -> QueueTrack {
-        QueueTrack {
-            id,
-            title: format!("t{id}"),
-            artist: String::new(),
-            album: String::new(),
-            album_id: album,
-            album_artist: String::new(),
-            duration_ms: 200,
-            cover_path: None,
+    fn album(id: i64) -> Option<Vec<i64>> {
+        match id {
+            1 => Some(vec![11, 12, 13]),
+            2 => Some(vec![21, 22, 23]),
+            3 => Some(vec![31, 32]),
+            4 => Some(vec![41]),
+            _ => None,
+        }
+    }
+
+    /// What the fake store saw and holds, shared with the test.
+    #[derive(Default)]
+    struct Shared {
+        opens: AtomicU32,
+        /// Tracks opened, with whether as part of an album.
+        opened: Mutex<Vec<(i64, bool)>>,
+        saved: Mutex<Option<(Queue, u64)>>,
+        saves: AtomicU32,
+        /// The library has tracks.
+        ready: AtomicBool,
+        /// Album 3 regrouped by a rescan: track 30 added before its tracks.
+        regrouped: AtomicBool,
+    }
+
+    /// Album 1: tracks 11, 12 (fails decoding), 13 (2 s). Album 2: tracks 21 and 22, which
+    /// don't open, and 23, whose opener panics. Album 3: 31, 32. Album 4: 41. Tracks are
+    /// 200 ms but for 13; opens of 12 are counted.
+    struct FakeStore(Arc<Shared>);
+
+    impl Store for FakeStore {
+        fn album_blocks(&self, ids: &[i64]) -> Result<Vec<NewBlock>, String> {
+            if ids == [9] {
+                return Err("gone".into());
+            }
+            Ok(ids
+                .iter()
+                .filter_map(|&id| {
+                    let mut tracks = album(id)?;
+                    if id == 3 && self.0.regrouped.load(Ordering::SeqCst) {
+                        tracks.insert(0, 30);
+                    }
+                    Some(NewBlock {
+                        kind: BlockKind::Album(id),
+                        tracks,
+                    })
+                })
+                .collect())
+        }
+        fn shuffle(&self, which: Shuffle, _: View, _: u64) -> Result<Vec<NewBlock>, String> {
+            Ok(match which {
+                Shuffle::Songs => vec![NewBlock {
+                    kind: BlockKind::Shuffle(None),
+                    tracks: vec![32, 41, 31],
+                }],
+                Shuffle::Albums => self.album_blocks(&[4, 3])?,
+            })
+        }
+        fn album_now(&self, album: i64, _: &[i64]) -> Result<Option<NewBlock>, String> {
+            Ok(self.album_blocks(&[album])?.pop())
+        }
+        fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String> {
+            Ok(ids
+                .iter()
+                .map(|&id| QueueTrack {
+                    id,
+                    title: format!("t{id}"),
+                    artist: String::new(),
+                    album: String::new(),
+                    album_id: id / 10,
+                    album_artist: String::new(),
+                    duration_ms: 200,
+                    cover_path: None,
+                })
+                .collect())
+        }
+        fn open(&self, id: i64, in_album: bool) -> Result<Box<dyn Decoder>, String> {
+            if id == 12 {
+                self.0.opens.fetch_add(1, Ordering::SeqCst);
+            }
+            self.0.opened.lock().unwrap().push((id, in_album));
+            match id {
+                21 | 22 => Err("can't open the file".into()),
+                23 => panic!("a Kotlin exception"),
+                _ => Ok(Box::new(Fake {
+                    frames: if id == 13 { 96_000 } else { 9600 },
+                    fail: id == 12,
+                })),
+            }
+        }
+        fn load(&self) -> Result<Option<(Queue, u64)>, String> {
+            if !self.0.ready.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            Ok(Some(
+                self.0.saved.lock().unwrap().clone().unwrap_or_default(),
+            ))
+        }
+        fn save(&self, queue: &Queue, position_ms: u64) -> Result<(), String> {
+            self.0.saves.fetch_add(1, Ordering::SeqCst);
+            *self.0.saved.lock().unwrap() = Some((queue.clone(), position_ms));
+            Ok(())
+        }
+        fn save_position(&self, queue: &Queue, position_ms: u64) -> Result<(), String> {
+            self.save(queue, position_ms)
         }
     }
 
@@ -694,39 +1213,22 @@ mod tests {
         }
     }
 
-    /// Album 1: tracks 11, 12 (fails decoding), 13. Album 2: tracks 21 and 22, which don't
-    /// open, and 23, whose opener panics. Track opens are counted.
-    fn player() -> (Player, Arc<Events>, Arc<AtomicU32>) {
-        let opens = Arc::new(AtomicU32::new(0));
-        let counted = Arc::clone(&opens);
-        let library = Library {
-            album: Box::new(|id| match id {
-                1 => Ok(vec![track(11, 1), track(12, 1), track(13, 1)]),
-                2 => Ok(vec![track(21, 2), track(22, 2), track(23, 2)]),
-                _ => Err("gone".into()),
-            }),
-            open: Box::new(move |id| {
-                if id == 12 {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                }
-                match id {
-                    21 | 22 => Err("can't open the file".into()),
-                    23 => panic!("a Kotlin exception"),
-                    _ => Ok(Box::new(Fake {
-                        frames: if id == 13 { 96_000 } else { 9600 },
-                        fail: id == 12,
-                    }) as Box<dyn Decoder>),
-                }
-            }),
-        };
+    fn player_with(shared: &Arc<Shared>) -> (Player, Arc<Events>) {
         let events = Arc::new(Events::default());
         let p = Player::start(
-            library,
+            Box::new(FakeStore(Arc::clone(shared))),
             Box::new(|| Box::new(tonearm::null::NullSink::new(48_000, 2))),
             Arc::clone(&events) as Arc<dyn PlayerEvents>,
         )
         .unwrap();
-        (p, events, opens)
+        (p, events)
+    }
+
+    fn player() -> (Player, Arc<Events>, Arc<Shared>) {
+        let shared = Arc::new(Shared::default());
+        shared.ready.store(true, Ordering::SeqCst);
+        let (p, events) = player_with(&shared);
+        (p, events, shared)
     }
 
     fn wait(p: &Player, what: &str, f: impl Fn(&PlayerState) -> bool) -> PlayerState {
@@ -741,29 +1243,54 @@ mod tests {
         }
     }
 
+    /// The current track's id.
+    fn now(s: &PlayerState) -> Option<i64> {
+        s.queue
+            .get(usize::try_from(s.index?).ok()?)
+            .map(|q| q.track.id)
+    }
+
+    /// The window's track ids.
+    fn ids(s: &PlayerState) -> Vec<i64> {
+        s.queue.iter().map(|q| q.track.id).collect()
+    }
+
+    /// Every track the player made current, in order, each once at each place.
+    fn heard(events: &Events) -> Vec<i64> {
+        let mut out: Vec<(u64, u32, i64)> = Vec::new();
+        for s in events.states.lock().unwrap().iter() {
+            if let Some(q) = s.index.and_then(|i| s.queue.get(usize::try_from(i).ok()?))
+                && out.last() != Some(&(q.block, q.index, q.track.id))
+            {
+                out.push((q.block, q.index, q.track.id));
+            }
+        }
+        out.into_iter().map(|(_, _, id)| id).collect()
+    }
+
     #[test]
     fn a_track_that_fails_decoding_is_skipped_once() {
-        let (p, events, opens) = player();
-        p.play_album(1, None);
+        let (p, events, shared) = player();
+        p.play_albums(vec![1], None);
         p.play();
         let end = wait(&p, "the end", |s| {
-            s.state == PlaybackState::Ended && s.index == Some(2)
+            s.state == PlaybackState::Ended && now(s) == Some(13)
         });
-        let states: Vec<(PlaybackState, Option<u32>)> = events
+        let states: Vec<(PlaybackState, Option<i64>)> = events
             .states
             .lock()
             .unwrap()
             .iter()
-            .map(|s| (s.state, s.index))
+            .map(|s| (s.state, now(s)))
             .collect();
         // The last track plays after the failure (not only becomes current).
         assert!(
-            states.contains(&(PlaybackState::Playing, Some(2))),
+            states.contains(&(PlaybackState::Playing, Some(13))),
             "{states:?}"
         );
         assert_eq!(end.index, Some(2));
         // Opened once, failed, and the track after it queued instead of it again.
-        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(shared.opens.load(Ordering::SeqCst), 1);
         assert_eq!(
             events.errors.lock().unwrap().clone(),
             ["t12: damaged audio: broken"]
@@ -773,14 +1300,13 @@ mod tests {
     #[test]
     fn an_album_that_wont_open_leaves_what_plays() {
         let (p, events, _) = player();
-        let cmd = p.play_album(1, None);
+        let cmd = p.play_albums(vec![1], None);
         wait(&p, "loaded", |s| s.last_command >= cmd);
         p.play();
         wait(&p, "playing", |s| s.state == PlaybackState::Playing);
-        let cmd = p.play_album(2, None);
+        let cmd = p.play_albums(vec![2], None);
         let s = wait(&p, "tried", |s| s.last_command >= cmd);
-        assert_eq!(s.index, Some(0));
-        assert_eq!(s.queue[0].id, 11);
+        assert_eq!(s.queue[0].track.id, 11);
         assert_eq!(s.state, PlaybackState::Playing);
         let errors = events.errors.lock().unwrap().clone();
         assert_eq!(
@@ -798,7 +1324,165 @@ mod tests {
             PlaybackState::Paused
         );
         // A gone album: reported, nothing changes.
-        let cmd = p.play_album(9, None);
-        assert_eq!(wait(&p, "gone", |s| s.last_command >= cmd).queue[0].id, 11);
+        let cmd = p.play_albums(vec![9], None);
+        assert_eq!(
+            wait(&p, "gone", |s| s.last_command >= cmd).queue[0]
+                .track
+                .id,
+            11
+        );
+    }
+
+    #[test]
+    fn blocks_play_on_into_each_other_and_leave() {
+        let (p, events, shared) = player();
+        // Two albums selected: a block each, then one added and one put next.
+        let cmd = p.play_albums(vec![3, 4], Some(32));
+        let s = wait(&p, "loaded", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), now(&s)), (vec![31, 32, 41], Some(32)));
+        p.add(vec![1]);
+        let cmd = p.play_next(vec![4]);
+        let s = wait(&p, "queued", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [31, 32, 41, 41, 11, 12, 13]);
+        p.play();
+        wait(&p, "album 1", |s| now(s) == Some(11));
+        // Album 3's block left the queue once album 4's started.
+        let s = p.state();
+        assert_eq!(ids(&s)[..2], [11, 12]);
+        assert_eq!(heard(&events)[..4], [32, 41, 41, 11]);
+        // Albums play with album gain.
+        assert!(
+            shared
+                .opened
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|&(_, album)| album)
+        );
+        // `next album` from the last block: nothing.
+        let cmd = p.next_album();
+        assert_eq!(now(&wait(&p, "still", |s| s.last_command >= cmd)), Some(11));
+    }
+
+    #[test]
+    fn put_next_while_the_next_track_is_queued() {
+        let (p, events, _) = player();
+        // 31 playing, 32 queued in the engine; album 4 put after this block, album 1 after.
+        p.play_albums(vec![3], None);
+        p.add(vec![1]);
+        p.play();
+        wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        p.play_next(vec![4]);
+        wait(&p, "album 1", |s| now(s) == Some(11));
+        assert_eq!(heard(&events)[..4], [31, 32, 41, 11]);
+    }
+
+    #[test]
+    fn shuffles_replace_the_queue() {
+        let (p, _, shared) = player();
+        p.play_albums(vec![1], None);
+        let cmd = p.shuffle(Shuffle::Songs, View::Library);
+        let s = wait(&p, "shuffled", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), now(&s)), (vec![32, 41, 31], Some(32)));
+        // A song shuffle plays with track gain.
+        assert!(shared.opened.lock().unwrap().contains(&(32, false)));
+        let cmd = p.shuffle(Shuffle::Albums, View::Library);
+        let s = wait(&p, "shuffled", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [41, 31, 32]);
+        // Skips: next into the next block, previous within it, a later block's track.
+        let cmd = p.next();
+        assert_eq!(now(&wait(&p, "next", |s| s.last_command >= cmd)), Some(31));
+        let cmd = p.next();
+        assert_eq!(now(&wait(&p, "next", |s| s.last_command >= cmd)), Some(32));
+        let cmd = p.previous();
+        assert_eq!(now(&wait(&p, "back", |s| s.last_command >= cmd)), Some(31));
+        let cmd = p.previous();
+        assert_eq!(now(&wait(&p, "start", |s| s.last_command >= cmd)), Some(31));
+        let cmd = p.shuffle(Shuffle::Albums, View::Library);
+        let s = wait(&p, "shuffled", |s| s.last_command >= cmd);
+        let later = s.queue[2].clone();
+        let cmd = p.skip_to(later.block, later.index);
+        let s = wait(&p, "skipped", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), now(&s)), (vec![31, 32], Some(32)));
+        // A place no longer queued: nothing.
+        let cmd = p.skip_to(999, 0);
+        assert_eq!(
+            now(&wait(&p, "nothing", |s| s.last_command >= cmd)),
+            Some(32)
+        );
+    }
+
+    #[test]
+    fn the_queue_comes_back_once_the_library_is_ready() {
+        let shared = Arc::new(Shared::default());
+        let mut saved = Queue::default();
+        saved.play(
+            vec![
+                NewBlock {
+                    kind: BlockKind::Album(1),
+                    tracks: vec![11, 12, 13],
+                },
+                NewBlock {
+                    kind: BlockKind::Album(3),
+                    tracks: vec![31, 32],
+                },
+            ],
+            2,
+        );
+        *shared.saved.lock().unwrap() = Some((saved, 1500));
+        // A library not scanned yet (a backup restore): nothing, and nothing saved.
+        let (p, _) = player_with(&shared);
+        let cmd = p.seek_to(0);
+        assert_eq!(ids(&wait(&p, "started", |s| s.last_command >= cmd)), []);
+        assert_eq!(shared.saves.load(Ordering::SeqCst), 0);
+        // Scanned: restored at its place, paused (idle until played).
+        shared.ready.store(true, Ordering::SeqCst);
+        let cmd = p.library_changed();
+        let s = wait(&p, "restored", |s| s.last_command >= cmd);
+        assert_eq!(
+            (now(&s), s.position_ms, s.state),
+            (Some(13), Some(1500), PlaybackState::Idle)
+        );
+        // Played: from there.
+        p.play();
+        let s = wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        assert!(s.position_ms.unwrap() >= 1500, "{s:?}");
+        wait(&p, "album 3", |s| now(s) == Some(31));
+        // Saved as it went: album 1's block is gone from it.
+        let (q, _) = shared.saved.lock().unwrap().clone().unwrap();
+        assert_eq!(q.current().unwrap().1, 31);
+    }
+
+    #[test]
+    fn a_queue_put_in_before_the_restore_stays() {
+        let shared = Arc::new(Shared::default());
+        let mut saved = Queue::default();
+        saved.add(vec![NewBlock {
+            kind: BlockKind::Album(1),
+            tracks: vec![11, 12, 13],
+        }]);
+        *shared.saved.lock().unwrap() = Some((saved, 0));
+        let (p, _) = player_with(&shared);
+        // Started (and found the library not ready) before anything is queued.
+        let cmd = p.seek_to(0);
+        wait(&p, "started", |s| s.last_command >= cmd);
+        p.add(vec![4]);
+        shared.ready.store(true, Ordering::SeqCst);
+        let cmd = p.library_changed();
+        assert_eq!(ids(&wait(&p, "kept", |s| s.last_command >= cmd)), [41]);
+    }
+
+    #[test]
+    fn queued_albums_follow_a_rescan() {
+        let (p, _, shared) = player();
+        let cmd = p.play_albums(vec![3], Some(32));
+        wait(&p, "loaded", |s| s.last_command >= cmd);
+        // Track 30 added before the current one: still on 32.
+        shared.regrouped.store(true, Ordering::SeqCst);
+        let cmd = p.library_changed();
+        let s = wait(&p, "renewed", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), now(&s)), (vec![30, 31, 32], Some(32)));
+        let (q, _) = shared.saved.lock().unwrap().clone().unwrap();
+        assert_eq!(q.blocks()[0].tracks, [30, 31, 32]);
     }
 }

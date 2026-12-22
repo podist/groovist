@@ -82,7 +82,10 @@ class MainActivity : ComponentActivity() {
 /** The track playing or paused, if any: its title shows in the accent. */
 private fun playingTrack(state: PlayerState?): Long? {
     if (state == null || state.state == PlaybackState.IDLE) return null
-    return state.index?.let { state.queue.getOrNull(it.toInt()) }?.id
+    return state.index
+        ?.let { state.queue.getOrNull(it.toInt()) }
+        ?.track
+        ?.id
 }
 
 /** The core couldn't start: say why, in place of the library. */

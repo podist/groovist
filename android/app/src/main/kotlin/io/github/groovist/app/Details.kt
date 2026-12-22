@@ -271,6 +271,7 @@ private fun signalPath(
                         ?.takeIf { it.state != PlaybackState.IDLE }
                         ?.index
                         ?.let { s.queue.getOrNull(it.toInt()) }
+                        ?.track
                         ?.id
                 val stream = s?.stream
                 if (track != null && stream != null) track to stream else null

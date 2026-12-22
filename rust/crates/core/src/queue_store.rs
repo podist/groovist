@@ -1113,7 +1113,10 @@ mod tests {
         assert_eq!(got[1].album, "One");
         assert_eq!(got[1].album_artist, "Band");
         // Its own ARTIST; none of its own: the album's. No TITLE: the file name.
-        assert_eq!((got[0].artist.as_str(), got[0].title.as_str()), ("Band", "1"));
+        assert_eq!(
+            (got[0].artist.as_str(), got[0].title.as_str()),
+            ("Band", "1")
+        );
         assert_eq!(got[1].artist, "Band");
         assert_eq!(got[0].album_artist, "Various Artists");
         // The album a block holds now, after a regroup moved its tracks.

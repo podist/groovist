@@ -13,6 +13,7 @@ use groovist_core::db::{Db, DbError};
 use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
+use groovist_core::queue::{NewBlock, Queue, View};
 use groovist_core::scan;
 
 mod details;
@@ -25,8 +26,8 @@ pub use details::{
 };
 use gain::{Gained, Level};
 pub use gain::{ReplayGain, ReplayGainMode};
-use player::{Library, Player};
-pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueTrack, StreamInfo};
+pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueItem, QueueTrack, StreamInfo};
+use player::{Player, Shuffle, Store};
 use tonearm::decode::{DecodeOptions, Decoder, SymphoniaDecoder};
 use tonearm::sink::Sink;
 
@@ -443,9 +444,13 @@ impl App {
     /// # Errors
     /// If SQLite fails.
     pub fn regroup(&self) -> Result<(), AppError> {
-        let mut db = self.db();
-        db.regroup()?;
-        self.art.prune(&db)?;
+        {
+            let mut db = self.db();
+            db.regroup()?;
+            self.art.prune(&db)?;
+        }
+        // The queue follows the library (and is restored, if it was waiting for one).
+        self.with_player(0, Player::library_changed);
         Ok(())
     }
 
@@ -621,11 +626,41 @@ impl App {
         self.start_player_with(events, opener, Box::new(default_sink))
     }
 
-    /// Plays album `album` from track `track` (its first if null), replacing what was
-    /// playing; play/pause is unchanged. Returns the command's number (see
+    /// Plays album `album` from track `track` (its first if null), replacing the current
+    /// block (QUE-1); play/pause is unchanged. Returns the command's number (see
     /// [`PlayerState::last_command`]); 0 if the player isn't started.
     pub fn play_album(&self, album: i64, track: Option<i64>) -> u64 {
-        self.with_player(0, |p| p.play_album(album, track))
+        self.with_player(0, |p| p.play_albums(vec![album], track))
+    }
+
+    /// Plays albums `albums`, one block each, replacing the current block (QUE-1).
+    pub fn play_albums(&self, albums: Vec<i64>) -> u64 {
+        self.with_player(0, |p| p.play_albums(albums, None))
+    }
+
+    /// `play next` (QUE-2): albums `albums` right after the current block.
+    pub fn play_next(&self, albums: Vec<i64>) -> u64 {
+        self.with_player(0, |p| p.play_next(albums))
+    }
+
+    /// `add to queue` (QUE-3): albums `albums` at the end.
+    pub fn add_to_queue(&self, albums: Vec<i64>) -> u64 {
+        self.with_player(0, |p| p.add(albums))
+    }
+
+    /// `shuffle songs` (QUE-5) of artist `artist`'s, or the whole library (null).
+    pub fn shuffle_songs(&self, artist: Option<i64>) -> u64 {
+        self.with_player(0, |p| p.shuffle(Shuffle::Songs, view(artist)))
+    }
+
+    /// `shuffle albums` (QUE-6) of artist `artist`'s, or the whole library (null).
+    pub fn shuffle_albums(&self, artist: Option<i64>) -> u64 {
+        self.with_player(0, |p| p.shuffle(Shuffle::Albums, view(artist)))
+    }
+
+    /// `next album` (QUE-9): the next block's start.
+    pub fn next_album(&self) -> u64 {
+        self.with_player(0, Player::next_album)
     }
 
     pub fn play(&self) -> u64 {
@@ -640,19 +675,20 @@ impl App {
         self.with_player(0, |p| p.seek_to(ms))
     }
 
-    /// The album's next track; nothing at its last.
+    /// The next track, into the next block at a block's end; nothing at the last.
     pub fn next_track(&self) -> u64 {
         self.with_player(0, Player::next)
     }
 
-    /// The track before, or this one's start once it has played 3 s (or is the first).
+    /// The track before in the block, or this one's start once it has played 3 s (or is the
+    /// block's first).
     pub fn previous_track(&self) -> u64 {
         self.with_player(0, Player::previous)
     }
 
-    /// The queue's track at `index`.
-    pub fn skip_to(&self, index: u32) -> u64 {
-        self.with_player(0, |p| p.skip_to(index))
+    /// Track `index` of block `block` (a [`QueueItem`]'s); blocks before it leave the queue.
+    pub fn skip_to(&self, block: u64, index: u32) -> u64 {
+        self.with_player(0, |p| p.skip_to(block, index))
     }
 
     /// The player's last published state; idle before it's started.
@@ -839,41 +875,100 @@ impl App {
         if player.is_some() {
             return Ok(());
         }
-        let (db, art) = (Arc::clone(&self.db), Arc::clone(&self.art));
-        let album = Box::new(move |id| album_queue(&db, &art, id));
-        let (db, level) = (Arc::clone(&self.db), Arc::clone(&self.level));
-        let open = Box::new(move |id| open_track(&db, opener.as_ref(), &level, id));
-        *player = Some(Player::start(Library { album, open }, make_sink, events)?);
+        let store = LibraryStore {
+            db: Arc::clone(&self.db),
+            art: Arc::clone(&self.art),
+            level: Arc::clone(&self.level),
+            opener,
+        };
+        *player = Some(Player::start(Box::new(store), make_sink, events)?);
         Ok(())
     }
 }
 
-/// Album `id`'s tracks, for the player.
-fn album_queue(db: &Mutex<Db>, art: &Art, id: i64) -> Result<Vec<QueueTrack>, String> {
-    let page = db
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .album_page(id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("album {id} is gone"))?;
-    let cover = page
-        .cover
-        .map(|h| art.path(&h).to_string_lossy().into_owned());
-    Ok(page
-        .tracks
-        .into_iter()
-        .map(|t| QueueTrack {
-            id: t.id,
-            title: t.title,
-            // Its own artist where it differs (a compilation), else the album's.
-            artist: t.artist.unwrap_or_else(|| page.artist.clone()),
-            album: page.title.clone(),
-            album_id: id,
-            album_artist: page.artist.clone(),
-            duration_ms: t.duration_ms,
-            cover_path: cover.clone(),
-        })
-        .collect())
+/// The view a shuffle draws from: an artist's, or the whole library.
+fn view(artist: Option<i64>) -> View {
+    artist.map_or(View::Library, View::Artist)
+}
+
+/// The player's library and saved queue.
+struct LibraryStore {
+    db: Arc<Mutex<Db>>,
+    art: Arc<Art>,
+    level: Arc<Level>,
+    opener: Arc<dyn FileOpener>,
+}
+
+impl LibraryStore {
+    fn db(&self) -> MutexGuard<'_, Db> {
+        self.db.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Store for LibraryStore {
+    fn album_blocks(&self, ids: &[i64]) -> Result<Vec<NewBlock>, String> {
+        self.db().album_blocks(ids).map_err(|e| e.to_string())
+    }
+
+    fn shuffle(&self, which: Shuffle, view: View, seed: u64) -> Result<Vec<NewBlock>, String> {
+        let db = self.db();
+        match which {
+            Shuffle::Songs => db.shuffle_songs(view, seed),
+            Shuffle::Albums => db.shuffle_albums(view, seed),
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    fn album_now(&self, album: i64, tracks: &[i64]) -> Result<Option<NewBlock>, String> {
+        self.db()
+            .album_now(album, tracks)
+            .map_err(|e| e.to_string())
+    }
+
+    fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String> {
+        let tracks = self.db().queued_tracks(ids).map_err(|e| e.to_string())?;
+        Ok(tracks
+            .into_iter()
+            .map(|t| QueueTrack {
+                id: t.id,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                album_id: t.album_id,
+                album_artist: t.album_artist,
+                duration_ms: t.duration_ms,
+                cover_path: t
+                    .cover
+                    .map(|h| self.art.path(&h).to_string_lossy().into_owned()),
+            })
+            .collect())
+    }
+
+    fn open(&self, id: i64, in_album: bool) -> Result<Box<dyn Decoder>, String> {
+        open_track(&self.db, self.opener.as_ref(), &self.level, id, in_album)
+    }
+
+    fn load(&self) -> Result<Option<(Queue, u64)>, String> {
+        let mut db = self.db();
+        // No tracks yet (a backup restored, the library not rescanned): wait for them, or
+        // every saved album would look gone.
+        if db.track_count().map_err(|e| e.to_string())? == 0 {
+            return Ok(None);
+        }
+        db.load_queue().map(Some).map_err(|e| e.to_string())
+    }
+
+    fn save(&self, queue: &Queue, position_ms: u64) -> Result<(), String> {
+        self.db()
+            .save_queue(queue, position_ms)
+            .map_err(|e| e.to_string())
+    }
+
+    fn save_position(&self, queue: &Queue, position_ms: u64) -> Result<(), String> {
+        self.db()
+            .save_queue_position(queue, position_ms)
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// Opens track `id` through Kotlin and makes its decoder: in the app (PLY-3), trimming
@@ -883,6 +978,7 @@ fn open_track(
     opener: &dyn FileOpener,
     level: &Arc<Level>,
     id: i64,
+    in_album: bool,
 ) -> Result<Box<dyn Decoder>, String> {
     let (document, gains) = {
         let db = db.lock().unwrap_or_else(PoisonError::into_inner);
@@ -902,11 +998,10 @@ fn open_track(
     };
     let decoder =
         SymphoniaDecoder::open_with(Box::new(file), options).map_err(|e| e.to_string())?;
-    // Every track plays as part of its album until the block queue (M3) adds song shuffles.
     Ok(Box::new(Gained::new(
         Box::new(decoder),
         gains,
-        true,
+        in_album,
         Arc::clone(level),
     )))
 }
@@ -1499,7 +1594,7 @@ mod tests {
             );
             // The null output names no device and no sharing mode.
             assert_eq!((stream.device_id, stream.mixed), (None, None));
-            let one = s.queue[0].id;
+            let one = s.queue[0].track.id;
             let path = app.signal_path(one, stream, None).unwrap().unwrap();
             assert_eq!(path.file.codec.as_deref(), Some("pcm"));
             assert_eq!(path.file.bit_depth, Some(16));
@@ -1546,12 +1641,15 @@ mod tests {
             let s = wait(&app, "the album", |s| s.last_command >= cmd);
             assert_eq!(s.queue.len(), 3);
             assert_eq!(
-                s.queue.iter().map(|q| q.title.as_str()).collect::<Vec<_>>(),
+                s.queue
+                    .iter()
+                    .map(|q| q.track.title.as_str())
+                    .collect::<Vec<_>>(),
                 ["One", "Two", "Three"]
             );
-            assert_eq!(s.queue[0].album, "Record");
-            assert_eq!(s.queue[0].album_artist, "Band");
-            assert_eq!(s.queue[0].artist, "Band");
+            assert_eq!(s.queue[0].track.album, "Record");
+            assert_eq!(s.queue[0].track.album_artist, "Band");
+            assert_eq!(s.queue[0].track.artist, "Band");
             assert_eq!(s.index, Some(0));
             let end = wait(&app, "the end", |s| s.state == PlaybackState::Ended);
             assert_eq!(end.index, Some(2));
@@ -1596,7 +1694,8 @@ mod tests {
                 wait(&app, "previous", |s| s.last_command >= cmd).index,
                 Some(1)
             );
-            let cmd = app.skip_to(0);
+            let block = s.queue[0].block;
+            let cmd = app.skip_to(block, 0);
             assert_eq!(
                 wait(&app, "skip to", |s| s.last_command >= cmd).index,
                 Some(0)
@@ -1607,7 +1706,7 @@ mod tests {
                 wait(&app, "restart", |s| s.last_command >= cmd).index,
                 Some(0)
             );
-            let cmd = app.skip_to(7);
+            let cmd = app.skip_to(block, 7);
             assert_eq!(
                 wait(&app, "no such", |s| s.last_command >= cmd).index,
                 Some(0)
@@ -1725,7 +1824,15 @@ mod tests {
             assert_eq!(app.seek_to(1), 0);
             assert_eq!(app.next_track(), 0);
             assert_eq!(app.previous_track(), 0);
-            assert_eq!(app.skip_to(1), 0);
+            assert_eq!(app.skip_to(1, 0), 0);
+            assert_eq!(app.play_albums(vec![1]), 0);
+            assert_eq!(app.play_next(vec![1]), 0);
+            assert_eq!(app.add_to_queue(vec![1]), 0);
+            assert_eq!(app.shuffle_songs(None), 0);
+            assert_eq!(app.shuffle_albums(Some(1)), 0);
+            assert_eq!(app.next_album(), 0);
+            // A regroup with no player: nothing to tell.
+            app.regroup().unwrap();
         }
     }
 }
