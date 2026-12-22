@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -131,7 +132,11 @@ private fun PlaybackSection(
                     ?.playerState
                     ?.value
                     ?.audioSessionId
-            launch.launch(Intent(equalizer).apply { session?.let { putExtra(AudioEffect.EXTRA_AUDIO_SESSION, it) } })
+            try {
+                launch.launch(Intent(equalizer).apply { session?.let { putExtra(AudioEffect.EXTRA_AUDIO_SESSION, it) } })
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "the equalizer is gone", e) // disabled or removed since settings opened
+            }
         }
     }
 }

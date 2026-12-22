@@ -57,6 +57,12 @@ impl Mode {
     }
 }
 
+/// Whether a tag field carries a gain or peak.
+#[must_use]
+pub fn is_gain_field(field: &str) -> bool {
+    field.starts_with("REPLAYGAIN_") || field.starts_with("R128_")
+}
+
 /// Opus's R128 gains are relative to −23 LUFS; ReplayGain's reference is about −18.
 const R128_TO_REPLAYGAIN_DB: f32 = 5.0;
 
@@ -79,7 +85,7 @@ impl Gains {
         }
         let gain = |db: Option<f32>, peak, r128: Option<f32>| match db {
             Some(db) => Some(Gain { db, peak }),
-            None => r128.map(|db| Gain { db, peak: None }),
+            None => r128.map(|db| Gain { db, peak }),
         };
         Self {
             track: gain(track_db, track_peak, track_r128),
@@ -88,7 +94,8 @@ impl Gains {
     }
 
     /// The gain `mode` applies; `in_album` says whether the track plays as part of its
-    /// album. Each falls back on the other gain when its own is missing.
+    /// album. Each falls back on the other gain when its own is missing. Its peak is the
+    /// track's (what this track reaches), else the album's (never lower).
     #[must_use]
     pub fn pick(self, mode: Mode, in_album: bool) -> Option<Gain> {
         let album_first = match mode {
@@ -97,16 +104,23 @@ impl Gains {
             Mode::Track => false,
             Mode::Album => true,
         };
-        if album_first {
+        let gain = if album_first {
             self.album.or(self.track)
         } else {
             self.track.or(self.album)
-        }
+        }?;
+        let peak = |g: Option<Gain>| g.and_then(|g| g.peak);
+        Some(Gain {
+            db: gain.db,
+            peak: peak(self.track).or(peak(self.album)),
+        })
     }
 }
 
 /// The linear factor for `gain` with `preamp_db` added, lowered if needed so the gain's
-/// peak stays at or under full scale; 1.0 without a gain (the preamp is for tagged tracks).
+/// peak stays at or under full scale; without a peak it never raises the level, as the
+/// track may already reach full scale. 1.0 without a gain (the preamp is for tagged
+/// tracks).
 #[must_use]
 pub fn factor(gain: Option<Gain>, preamp_db: f32) -> f32 {
     let Some(gain) = gain else {
@@ -115,7 +129,7 @@ pub fn factor(gain: Option<Gain>, preamp_db: f32) -> f32 {
     let factor = 10f32.powf((gain.db + preamp_db) / 20.0);
     match gain.peak {
         Some(peak) if peak > 0.0 => factor.min(1.0 / peak),
-        _ => factor,
+        _ => factor.min(1.0),
     }
 }
 
@@ -238,6 +252,15 @@ mod tests {
             })
         );
         assert_eq!(g.album, None);
+        // An R128 gain keeps a ReplayGain peak.
+        let g = gains(&[("R128_TRACK_GAIN", "0"), ("REPLAYGAIN_TRACK_PEAK", "0.5")]);
+        assert_eq!(
+            g.track,
+            Some(Gain {
+                db: 5.0,
+                peak: Some(0.5)
+            })
+        );
         // A ReplayGain tag wins over an R128 one.
         let g = gains(&[("R128_TRACK_GAIN", "0"), ("REPLAYGAIN_TRACK_GAIN", "-2 dB")]);
         assert_eq!(g.track.unwrap().db, -2.0);
@@ -273,6 +296,41 @@ mod tests {
         };
         assert_eq!(album_only.pick(Mode::Track, false), Some(a));
         assert_eq!(Gains::default().pick(Mode::Smart, true), None);
+        // The track's peak goes with the album's gain; the album's when it's the only one.
+        let peaks = Gains {
+            track: Some(Gain {
+                db: -1.0,
+                peak: Some(0.5),
+            }),
+            album: Some(Gain {
+                db: -2.0,
+                peak: Some(0.9),
+            }),
+        };
+        assert_eq!(
+            peaks.pick(Mode::Album, true),
+            Some(Gain {
+                db: -2.0,
+                peak: Some(0.5)
+            })
+        );
+        let album_peak = Gains {
+            track: Some(Gain {
+                db: -1.0,
+                peak: None,
+            }),
+            album: Some(Gain {
+                db: -2.0,
+                peak: Some(0.9),
+            }),
+        };
+        assert_eq!(
+            album_peak.pick(Mode::Track, true),
+            Some(Gain {
+                db: -1.0,
+                peak: Some(0.9)
+            })
+        );
     }
 
     #[test]
@@ -305,7 +363,13 @@ mod tests {
             db: 6.0,
             peak: None,
         };
-        assert!((factor(Some(no_peak), 0.0) - 1.995).abs() < 1e-3);
+        // No peak: never above the track's own level.
+        assert_eq!(factor(Some(no_peak), 0.0), 1.0);
+        let quiet_no_peak = Gain {
+            db: -6.0,
+            peak: None,
+        };
+        assert!((factor(Some(quiet_no_peak), 3.0) - 0.708).abs() < 1e-3);
     }
 
     #[test]
@@ -411,5 +475,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// mp3gain's APE tag beside an `ID3v2` one: its gains count; the `ID3v2` tag's win.
+    #[test]
+    fn an_mp3s_ape_tag_gives_its_gains() {
+        use lofty::config::WriteOptions;
+        use lofty::prelude::*;
+        use lofty::tag::{ItemKey, Tag, TagType};
+
+        let dir = std::env::temp_dir().join(format!("groovist-rg-ape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mp3.mp3");
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        std::fs::copy(data.join("mp3.mp3"), &path).unwrap();
+        let mut file = lofty::read_from_path(&path).unwrap();
+        file.primary_tag_mut()
+            .unwrap()
+            .insert_text(ItemKey::ReplayGainTrackPeak, "0.5".into());
+        let mut ape = Tag::new(TagType::Ape);
+        ape.insert_text(ItemKey::ReplayGainTrackGain, "-8 dB".into());
+        ape.insert_text(ItemKey::ReplayGainTrackPeak, "0.9".into());
+        file.insert_tag(ape);
+        file.save_to_path(&path, WriteOptions::default()).unwrap();
+        let track = crate::scan::read(std::fs::File::open(&path).unwrap()).unwrap();
+        let g = Gains::from_tags(track.tags.iter().map(|(f, v)| (f.as_str(), v.as_str())));
+        assert_eq!(
+            g.track,
+            Some(Gain {
+                db: -8.0,
+                peak: Some(0.5)
+            })
+        );
+        assert_eq!(track.tags.iter().filter(|(f, _)| f == "TITLE").count(), 1);
     }
 }
