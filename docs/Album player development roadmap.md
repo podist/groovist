@@ -91,7 +91,7 @@ Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking resp
 
 M3 connects browsing to playback through the block queue, which makes the app usable as a daily player.
 
-- The block queue model in the Rust core, with persistence across restarts.
+- The block queue model in the Rust core, with persistence across restarts. Model done 2026-12-22 (`core/src/queue.rs`, `queue_store.rs`): blocks of albums and song shuffles, every rule as a pure operation, built from the library (albums in track order, shuffles of the library or an artist) and saved in `userdata.db` by album identity and `track_ref`, so a saved queue follows rescans, renames and moved files. A 50,000-track shuffle saves in 0.13 s and loads in 0.03 s (desktop, release build), with indexes added on every `track_ref` reference (it took 38 s without them).
 - Tap-to-play rules, `play next`, `add to queue`, `next album`, and album selection actions.
 - `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4).
 - Now playing sheet, mini player and the queue screen.
@@ -102,7 +102,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 **Exit criteria**
 
-- [ ] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block.
+- [x] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block (`queue::tests`, 2026-12-22: tap, several albums, play next, add, both shuffles, a block ending, next, previous, next album, skip, remove, move next, restore).
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
 - [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output.
 

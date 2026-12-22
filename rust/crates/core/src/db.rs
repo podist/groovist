@@ -29,7 +29,10 @@ pub enum DbError {
 }
 
 /// `userdata.db` migrations: entry `n` takes the file from version `n` to `n + 1`.
-const USERDATA: &[&str] = &[include_str!("db/userdata_v1.sql")];
+const USERDATA: &[&str] = &[
+    include_str!("db/userdata_v1.sql"),
+    include_str!("db/userdata_v2.sql"),
+];
 
 /// `library.db` migrations (table names qualified with `library.`).
 const LIBRARY: &[&str] = &[
@@ -41,6 +44,7 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v6.sql"),
     include_str!("db/library_v7.sql"),
     include_str!("db/library_v8.sql"),
+    include_str!("db/library_v9.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -242,8 +246,8 @@ mod tests {
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 1);
-        assert_eq!(version(&db, "library"), 8);
+        assert_eq!(version(&db, "main"), 2);
+        assert_eq!(version(&db, "library"), 9);
     }
 
     #[test]
@@ -372,7 +376,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 8);
+        assert_eq!(version(&db, "library"), 9);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
