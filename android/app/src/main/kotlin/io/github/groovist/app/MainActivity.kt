@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -193,9 +194,9 @@ private fun Home(
     ) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                Screens(crashDir, core, scanner, playing, player, queueing, pivot, settings, stack, push) {
-                    settings =
-                        true
+                // Under now playing, their back handlers stand down (a selection is kept).
+                CompositionLocalProvider(LocalSheetOpen provides nowPlaying) {
+                    Screens(crashDir, core, scanner, playing, player, queueing, pivot, settings, stack, push) { settings = true }
                 }
             }
             // Under every screen while something is queued.
@@ -209,13 +210,14 @@ private fun Home(
                     state?.now(),
                     player,
                     controls,
-                    nextAlbum = { core.nextAlbum() },
                     openAlbum = {
                         nowPlaying = false
+                        settings = false
                         push(Screen.Album(it))
                     },
                     openTrack = {
                         nowPlaying = false
+                        settings = false
                         push(Screen.TrackDetails(it))
                     },
                 )

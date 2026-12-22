@@ -21,7 +21,6 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import io.github.groovist.app.core.App
 
 /**
  * Background playback (PLY-8): a Media3 library service around [RustPlayer]. Media3 runs the
@@ -45,7 +44,7 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(Notification(this))
         session =
             MediaLibrarySession
-                .Builder(this, RustPlayer(this, core, flows), Callback(core))
+                .Builder(this, RustPlayer(this, core, flows), Callback())
                 // `next album` beside next, in the notification and on the lock screen (SYS-1, QUE-9).
                 .setMediaButtonPreferences(ImmutableList.of(nextAlbumButton()))
                 .also { builder -> openApp()?.let(builder::setSessionActivity) }
@@ -98,9 +97,7 @@ class PlaybackService : MediaLibraryService() {
                 .ifEmpty { null }
     }
 
-    private class Callback(
-        private val core: App,
-    ) : MediaLibrarySession.Callback {
+    private class Callback : MediaLibrarySession.Callback {
         /** Every controller may send `next album` as well as the standard commands. */
         override fun onConnect(
             session: MediaSession,
@@ -124,7 +121,7 @@ class PlaybackService : MediaLibraryService() {
             if (customCommand.customAction != NEXT_ALBUM.customAction) {
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
-            core.nextAlbum()
+            (session.player as? RustPlayer)?.nextAlbum()
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
@@ -167,9 +164,7 @@ class PlaybackService : MediaLibraryService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems)
     }
-
-    private companion object {
-        /** Skips to the start of the next block (QUE-9). */
-        val NEXT_ALBUM = SessionCommand("io.github.groovist.NEXT_ALBUM", Bundle.EMPTY)
-    }
 }
+
+/** Skips to the start of the next block (QUE-9): the notification's button and now playing's menu. */
+internal val NEXT_ALBUM = SessionCommand("io.github.groovist.NEXT_ALBUM", Bundle.EMPTY)

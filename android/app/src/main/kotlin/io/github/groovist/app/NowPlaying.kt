@@ -248,7 +248,6 @@ fun NowPlayingScreen(
     now: Now?,
     player: StateFlow<PlayerState?>?,
     controls: Controls,
-    nextAlbum: () -> Unit,
     openAlbum: (Long) -> Unit,
     openTrack: (Long) -> Unit,
 ) {
@@ -388,7 +387,7 @@ fun NowPlayingScreen(
             }
         }
         if (menu) {
-            Menu(listOf(stringResource(R.string.action_next_album) to nextAlbum)) { menu = false }
+            Menu(listOf(stringResource(R.string.action_next_album) to controls.nextAlbum)) { menu = false }
         }
     }
 }
@@ -502,7 +501,13 @@ private fun SeekBar(
                 detectTapGestures { offset -> seekTo(offset.x / size.width) }
             }.pointerInput(Unit) {
                 try {
-                    detectHorizontalDragGestures(onDragEnd = { dragged?.let(::seekTo) }) { change, _ ->
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            dragged?.let(::seekTo)
+                            dragged = null
+                        },
+                        onDragCancel = { dragged = null },
+                    ) { change, _ ->
                         dragged = (change.position.x / size.width).coerceIn(0f, 1f)
                     }
                 } finally {

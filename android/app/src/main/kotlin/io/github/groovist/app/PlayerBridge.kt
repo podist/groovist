@@ -3,6 +3,7 @@ package io.github.groovist.app
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -142,6 +143,7 @@ class Playback(
             seekTo = { ms -> control { it.seekTo(ms) } },
             next = { control { it.seekToNext() } },
             previous = { control { it.seekToPrevious() } },
+            nextAlbum = { control { it.sendCustomCommand(NEXT_ALBUM, Bundle.EMPTY) } },
         )
 
     /** Runs [action] on the controller once it's connected. */
@@ -168,4 +170,5 @@ class Controls(
     val seekTo: (Long) -> Unit,
     val next: () -> Unit,
     val previous: () -> Unit,
+    val nextAlbum: () -> Unit,
 )

@@ -296,7 +296,7 @@ private fun ArtistAlbums(
     // Selected albums, in selection order; none once the page isn't shown.
     var selected by remember { mutableStateOf(emptyList<Long>()) }
     LaunchedEffect(shown) { if (!shown) selected = emptyList() }
-    BackHandler(enabled = shown && selected.isNotEmpty()) { selected = emptyList() }
+    BackHandler(enabled = shown && selected.isNotEmpty() && !LocalSheetOpen.current) { selected = emptyList() }
     val order = stringResource(if (ascending) R.string.order_oldest else R.string.order_newest)
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
