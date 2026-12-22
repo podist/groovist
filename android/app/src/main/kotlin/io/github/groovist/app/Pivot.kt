@@ -4,13 +4,15 @@ package io.github.groovist.app
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,11 +22,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -36,6 +39,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onSizeChanged
@@ -45,6 +51,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
@@ -259,8 +268,10 @@ private const val HEADER_REFLECTION = 0.14f
 private const val HEADER_FADE = 0.4f
 
 /**
- * Tilt on press: the item shrinks to 0.97 and tilts toward the touch point (at most 6°)
- * over 120 ms, then [onClick]. No tilt when animations are off.
+ * Tilt on press, as Windows Phone's: the item goes in (to 0.97; a small one, text, to 0.92),
+ * dims to 60% and tilts toward the touch point (at most 6°), within 50 ms. A quick tap
+ * holds that for 90 ms before [onClick], so it's seen before the screen changes; it then
+ * eases back over 120 ms. None of it when animations are off.
  */
 fun Modifier.tiltPressable(
     onClickLabel: String? = null,
@@ -272,26 +283,58 @@ fun Modifier.tiltPressable(
         val source = remember { MutableInteractionSource() }
         var pressed by remember { mutableStateOf(false) }
         var at by remember { mutableStateOf(Offset.Zero) }
-        LaunchedEffect(source) {
-            source.interactions.collect {
-                when (it) {
-                    is PressInteraction.Press -> {
-                        at = it.pressPosition
-                        pressed = true
-                    }
-                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
-                }
-            }
-        }
+        // When the finger went down (uptime), read off the gesture itself: inside a scrolling
+        // list the clickable reports its press late (after a quick tap's click). 0: no touch
+        // for the next click (TalkBack's, which runs at once).
+        var downAt by remember { mutableLongStateOf(0L) }
+        var release by remember { mutableStateOf<Job?>(null) }
         val off = animationsOff()
-        val amount by animateFloatAsState(if (pressed && !off) 1f else 0f, tween(TILT_MS), label = "tilt")
+        val clicks by rememberUpdatedState(onClick)
+        val amount by animateFloatAsState(
+            if (pressed && !off) 1f else 0f,
+            tween(if (pressed) PRESS_IN_MS else TILT_MS),
+            label = "tilt",
+        )
         var size by remember { mutableStateOf(IntSize.Zero) }
+        val small = with(LocalDensity.current) { SMALL_ITEM.roundToPx() to SMALL_WIDTH.roundToPx() }
         this
             .onSizeChanged { size = it }
-            .graphicsLayer {
-                val scale = 1f - (1f - PRESSED_SCALE) * amount
+            .pointerInput(off) {
+                awaitEachGesture {
+                    // Seen first, consumed or not: the press shows at once.
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val t0 = SystemClock.uptimeMillis()
+                    release?.cancel()
+                    downAt = t0
+                    at = down.position
+                    pressed = true
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id }
+                        if (change == null || (change.isConsumed && change.positionChanged())) {
+                            // A scroll took the gesture: no press after all.
+                            pressed = false
+                            downAt = 0L
+                            break
+                        }
+                        if (!change.pressed) {
+                            // Lifted: a quick tap holds the press until it has shown.
+                            val wait = if (off) 0L else (MIN_PRESS_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0L)
+                            release =
+                                ClickScope.launch {
+                                    delay(wait)
+                                    pressed = false
+                                }
+                            break
+                        }
+                    }
+                }
+            }.graphicsLayer {
+                val isSmall = size.height in 1 until small.first && size.width < small.second
+                val pressedScale = if (isSmall) PRESSED_SCALE_SMALL else PRESSED_SCALE
+                val scale = 1f - (1f - pressedScale) * amount
                 scaleX = scale
                 scaleY = scale
+                alpha = 1f - (1f - PRESSED_ALPHA) * amount
                 if (size.width > 0 && size.height > 0) {
                     // -1..1 from the center; the pressed side goes in.
                     val dx = (at.x / size.width - 0.5f) * 2f
@@ -305,11 +348,36 @@ fun Modifier.tiltPressable(
                 indication = null,
                 onClickLabel = onClickLabel,
                 onLongClick = onLongClick,
-                onClick = onClick,
+                onClick = {
+                    // After the press has shown, from when the finger went down (once per touch).
+                    val t0 = downAt
+                    downAt = 0L
+                    val wait = if (off || t0 == 0L) 0L else (MIN_PRESS_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0L)
+                    if (wait == 0L) {
+                        clicks()
+                    } else {
+                        // Not the item's scope: a tap isn't lost if the item goes meanwhile.
+                        ClickScope.launch {
+                            delay(wait)
+                            clicks()
+                        }
+                    }
+                },
             )
     }
 
+/** Runs held taps; outlives the items, which may leave the screen while one waits. */
+private val ClickScope = MainScope()
+
 private const val TILT_MS = 120
+private const val PRESS_IN_MS = 50
+private const val MIN_PRESS_MS = 90L
+private const val PRESSED_ALPHA = 0.6f
+
+/** Shorter than an action row and narrower than a row: text, which goes in further to show. */
+private val SMALL_ITEM = 64.dp
+private val SMALL_WIDTH = 240.dp
+private const val PRESSED_SCALE_SMALL = 0.92f
 private const val PRESSED_SCALE = 0.97f
 private const val MAX_TILT = 6f
 private const val CAMERA = 12f
