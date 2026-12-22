@@ -17,9 +17,8 @@ pub enum View {
 pub enum BlockKind {
     /// A library album, in track order (also each block of `shuffle albums`).
     Album(i64),
-    /// `shuffle songs`: the tracks of `view`, shuffled from `seed` (so drawing it again
-    /// from an unchanged library gives the same order).
-    Shuffle { view: View, seed: u64 },
+    /// `shuffle songs`, of an artist (its name) or the whole library (`None`).
+    Shuffle(Option<String>),
 }
 
 /// One block: what it is and its tracks in play order.
@@ -143,16 +142,16 @@ impl Queue {
         out
     }
 
-    /// Playback reached `pos` (the engine moved on by itself, or a skip landed there):
-    /// blocks before its block have ended and leave the queue (QUE-7). False if `pos` is
-    /// gone (nothing changes).
+    /// Playback reached `pos`, a track of the current block or the next block's start
+    /// (the engine moved on by itself, or a skip landed there): a finished block leaves the
+    /// queue (QUE-7). False for any other place (nothing changes): one the engine took from
+    /// [`Queue::after`] before blocks were put in between, which must not skip them.
     pub fn reached(&mut self, pos: Pos) -> bool {
-        let Some(i) = self.blocks.iter().position(|b| b.id == pos.block) else {
-            return false;
+        let i = match self.blocks.iter().position(|b| b.id == pos.block) {
+            Some(0) if pos.track < self.blocks[0].tracks.len() => 0,
+            Some(1) if pos.track == 0 => 1,
+            _ => return false,
         };
-        if pos.track >= self.blocks[i].tracks.len() {
-            return false;
-        }
         self.blocks.drain(..i);
         self.track = pos.track;
         true
@@ -313,10 +312,7 @@ mod tests {
 
     fn songs(tracks: &[i64]) -> NewBlock {
         NewBlock {
-            kind: BlockKind::Shuffle {
-                view: View::Library,
-                seed: 1,
-            },
+            kind: BlockKind::Shuffle(None),
             tracks: tracks.to_vec(),
         }
     }
@@ -328,7 +324,7 @@ mod tests {
             .iter()
             .map(|b| match b.kind {
                 BlockKind::Album(a) => a,
-                BlockKind::Shuffle { .. } => 0,
+                BlockKind::Shuffle(_) => 0,
             })
             .collect();
         (ids, q.current().map(|(_, t)| t))
@@ -411,8 +407,9 @@ mod tests {
         assert_eq!(t, 21);
         // Until playback gets there, album 1 stays.
         assert_eq!(shape(&q).0, [1, 2, 3]);
-        // A track past the block's end isn't a place.
-        assert!(!q.reached(Pos { track: 2, ..into_2 }));
+        // A track past the block's end isn't a place, nor one past the next block's start.
+        assert!(!q.reached(Pos { track: 3, ..start }));
+        assert!(!q.reached(Pos { track: 1, ..into_2 }));
         assert!(q.reached(into_2));
         assert_eq!(shape(&q), (vec![2, 3], Some(21)));
         // The old block is gone: its places no longer resolve.
@@ -451,6 +448,22 @@ mod tests {
         let mut e = Queue::default();
         assert!(!e.skip_next() && !e.skip_previous() && !e.next_album() && !e.skip_to(0));
         assert!(e.current().is_none() && e.upcoming(3).is_empty());
+    }
+
+    #[test]
+    fn blocks_put_next_are_not_skipped_by_a_stale_place() {
+        let mut q = three();
+        q.skip_to(2);
+        // The engine decoded ahead into album 2; then album 7 is put next.
+        let (ahead, _) = q.after(q.current().unwrap().0).unwrap();
+        q.play_next(vec![album(7, 1)]);
+        assert!(!q.reached(ahead));
+        assert_eq!(shape(&q), (vec![1, 7, 2, 3], Some(13)));
+        // What follows now is album 7's start.
+        let (next, t) = q.after(q.current().unwrap().0).unwrap();
+        assert_eq!(t, 71);
+        assert!(q.reached(next));
+        assert_eq!(shape(&q), (vec![7, 2, 3], Some(71)));
     }
 
     #[test]

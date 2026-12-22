@@ -4,12 +4,16 @@
 //!
 //! Albums are stored by identity (release ID, else title and album artist), with an anchor
 //! track as a fallback, so a queued album follows its album through rescans and regrouping.
-//! A song shuffle is stored as its view and seed and drawn again on load, which keeps the
-//! backed-up file small (BAK-2). The current track is stored as a `track_ref` (folder and
-//! path, with the content hash to find a moved file), so playback resumes on that song even
-//! if tracks before it came or went.
+//! A song shuffle's order is stored as its tracks' content hashes in one blob: small enough
+//! for the backup (BAK-2) and free of library ids, which a rebuilt library reassigns. The
+//! current track is stored as a `track_ref` (folder and path, with the content hash to find
+//! a moved file), so playback resumes on that song even if tracks before it came or went.
+
+use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::hash::LEN;
 
 use crate::db::{Db, DbError};
 use crate::library::{ALBUM_ORDER, ReleaseGroup, fold};
@@ -42,13 +46,15 @@ impl Db {
     /// # Errors
     /// If SQLite fails.
     pub fn shuffle_songs(&self, view: View, seed: u64) -> Result<Vec<NewBlock>, DbError> {
-        let mut tracks = match view {
+        let (mut tracks, name) = match view {
             View::Library => {
                 let mut stmt = self.conn.prepare(
                     "SELECT id FROM library.track WHERE album_id IS NOT NULL ORDER BY id",
                 )?;
-                stmt.query_map([], |r| r.get(0))?
-                    .collect::<Result<Vec<i64>, _>>()?
+                let tracks = stmt
+                    .query_map([], |r| r.get(0))?
+                    .collect::<Result<Vec<i64>, _>>()?;
+                (tracks, None)
             }
             View::Artist(id) => {
                 let Some(ArtistAlbums { name, own, appears }) = self.artist_albums(id)? else {
@@ -63,7 +69,7 @@ impl Db {
                 }
                 // A fixed order before shuffling, so a seed always gives the same shuffle.
                 tracks.sort_unstable();
-                tracks
+                (tracks, Some(name))
             }
         };
         if tracks.is_empty() {
@@ -71,7 +77,7 @@ impl Db {
         }
         shuffle(&mut tracks, seed);
         Ok(vec![NewBlock {
-            kind: BlockKind::Shuffle { view, seed },
+            kind: BlockKind::Shuffle(name),
             tracks,
         }])
     }
@@ -115,10 +121,11 @@ impl Db {
                  RETURNING id",
             )?;
             let mut shuffled = tx.prepare_cached(
-                "INSERT INTO queue_block (position, kind, artist_id, seed)
+                "INSERT INTO queue_block (position, kind, title, tracks)
                  VALUES (?1, 'shuffle', ?2, ?3)
                  RETURNING id",
             )?;
+            let mut hashes: Option<HashMap<i64, Vec<u8>>> = None;
             for (position, block) in queue.blocks().iter().enumerate() {
                 let id: Option<i64> = match &block.kind {
                     BlockKind::Album(album_id) => {
@@ -134,19 +141,20 @@ impl Db {
                             None => None,
                         }
                     }
-                    BlockKind::Shuffle { view, seed } => {
-                        let artist = match view {
-                            View::Library => None,
-                            View::Artist(a) => Some(*a),
+                    BlockKind::Shuffle(name) => {
+                        let hashes = match &mut hashes {
+                            Some(h) => h,
+                            None => hashes.insert(track_hashes(&tx)?),
                         };
-                        Some(shuffled.query_row(
-                            params![
-                                int(position),
-                                artist,
-                                i64::from_ne_bytes(seed.to_ne_bytes())
-                            ],
-                            |r| r.get(0),
-                        )?)
+                        // Tracks gone since it was drawn (no hash) are left out.
+                        let blob: Vec<u8> = block
+                            .tracks
+                            .iter()
+                            .filter_map(|t| hashes.get(t))
+                            .flatten()
+                            .copied()
+                            .collect();
+                        Some(shuffled.query_row(params![int(position), name, blob], |r| r.get(0))?)
                     }
                 };
                 // A block gone from the library since it was queued isn't saved.
@@ -157,24 +165,34 @@ impl Db {
         }
         // Where playback is, in the playing block; if that one wasn't saved, the next saved
         // block's start.
-        match saved.first() {
+        let current = match saved.first() {
             Some(&(0, id)) => {
                 let (track, r) = current_ref(&tx, queue)?;
                 set_state(&tx, Some(id), track, position_ms, r)?;
+                queue.blocks().first().map(|b| (b.id, id))
             }
-            first => set_state(&tx, first.map(|&(_, id)| id), 0, 0, None)?,
-        }
+            first => {
+                set_state(&tx, first.map(|&(_, id)| id), 0, 0, None)?;
+                None
+            }
+        };
         drop_unreferenced(&tx)?;
         tx.commit()?;
+        self.saved_block = current;
         Ok(())
     }
 
-    /// Saves where playback is in the saved queue after a move within its current block
-    /// (the blocks as saved): the current track, `position_ms` into it.
+    /// Saves where playback is (the current track, `position_ms` into it), cheaply if the
+    /// current block is the one saved as current; otherwise (playback moved into the next
+    /// block, or the saved place is out of date) the whole queue is saved.
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn save_queue_position(&mut self, queue: &Queue, position_ms: u64) -> Result<(), DbError> {
+        let current = queue.blocks().first().map(|b| b.id);
+        if current.is_none() || current != self.saved_block.map(|(id, _)| id) {
+            return self.save_queue(queue, position_ms);
+        }
         let tx = self.conn.transaction()?;
         let (track, r) = current_ref(&tx, queue)?;
         tx.execute(
@@ -187,14 +205,14 @@ impl Db {
     }
 
     /// The saved queue, matched to the library as it is now, and the position into its
-    /// current track. Blocks whose album is gone are left out, and song shuffles are drawn
-    /// again. Playback resumes on the saved track if it's still in its block (else at its
-    /// place, from the start); if the playing block is gone, at the next block's start, which
-    /// is saved as the new place.
+    /// current track. Blocks whose album or tracks are gone are left out. Playback resumes on
+    /// the saved track if it's still in its block (else at its place, from the start); if the
+    /// playing block is gone, at the next block's start. Nothing is written: with the library
+    /// still scanning, what's missing now may come back.
     ///
     /// # Errors
     /// If SQLite fails.
-    pub fn load_queue(&self) -> Result<(Queue, u64), DbError> {
+    pub fn load_queue(&mut self) -> Result<(Queue, u64), DbError> {
         let (current, track, position_ms, current_ref): (Option<i64>, i64, i64, Option<i64>) =
             self.conn.query_row(
                 "SELECT block_id, track, position_ms, track_ref_id FROM queue_state",
@@ -202,7 +220,7 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
         let mut stmt = self.conn.prepare(
-            "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id, b.artist_id, b.seed,
+            "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id, b.tracks,
                     r.folder, r.rel_path, r.content_hash
              FROM queue_block b LEFT JOIN track_ref r ON r.id = b.track_ref_id
              ORDER BY b.position",
@@ -215,12 +233,11 @@ impl Db {
                     title: r.get(2)?,
                     artist: r.get(3)?,
                     mb_release_id: r.get(4)?,
-                    artist_id: r.get(5)?,
-                    seed: r.get(6)?,
+                    tracks: r.get(5)?,
                     anchor: Ref {
-                        folder: r.get(7)?,
-                        rel_path: r.get(8)?,
-                        hash: r.get(9)?,
+                        folder: r.get(6)?,
+                        rel_path: r.get(7)?,
+                        hash: r.get(8)?,
                     },
                 })
             })?
@@ -229,6 +246,7 @@ impl Db {
         let start = rows.iter().position(|b| Some(b.id) == current).unwrap_or(0);
         let mut blocks = Vec::new();
         let mut first_row = None;
+        let mut by_hash: Option<HashMap<Vec<u8>, i64>> = None;
         for saved in rows.iter().skip(start) {
             let block = match saved.kind.as_str() {
                 "album" => match self.find_album(saved)? {
@@ -236,14 +254,32 @@ impl Db {
                     None => Vec::new(),
                 },
                 "shuffle" => {
-                    let view = saved.artist_id.map_or(View::Library, View::Artist);
-                    let seed = u64::from_ne_bytes(saved.seed.unwrap_or(0).to_ne_bytes());
-                    self.shuffle_songs(view, seed)?
+                    let by_hash = match &mut by_hash {
+                        Some(h) => h,
+                        None => by_hash.insert(
+                            track_hashes(&self.conn)?
+                                .into_iter()
+                                .map(|(id, h)| (h, id))
+                                .collect(),
+                        ),
+                    };
+                    vec![NewBlock {
+                        kind: BlockKind::Shuffle(saved.title.clone()),
+                        tracks: saved
+                            .tracks
+                            .as_deref()
+                            .unwrap_or_default()
+                            .as_chunks::<LEN>()
+                            .0
+                            .iter()
+                            .filter_map(|h| by_hash.get(h.as_slice()).copied())
+                            .collect(),
+                    }]
                 }
                 // Playlist blocks come with playlists (M4).
                 _ => Vec::new(),
             };
-            if let Some(block) = block.into_iter().next() {
+            if let Some(block) = block.into_iter().find(|b| !b.tracks.is_empty()) {
                 first_row.get_or_insert(saved.id);
                 blocks.push(block);
             }
@@ -254,17 +290,22 @@ impl Db {
                 Some(r) => self.ref_track(r)?,
                 None => None,
             };
-            if let Some(i) = heard.and_then(|t| tracks.iter().position(|&x| x == t)) {
-                let ms = u64::try_from(position_ms).unwrap_or(0);
-                return Ok((Queue::restored(blocks, i), ms));
-            }
-            // The track it was on is gone: its place, from the start.
-            let i = usize::try_from(track).unwrap_or(0).min(tracks.len() - 1);
-            return Ok((Queue::restored(blocks, i), 0));
+            let (i, ms) = match heard.and_then(|t| tracks.iter().position(|&x| x == t)) {
+                Some(i) => (i, u64::try_from(position_ms).unwrap_or(0)),
+                // The track it was on is gone: its place, from the start.
+                None => (usize::try_from(track).unwrap_or(0).min(tracks.len() - 1), 0),
+            };
+            let queue = Queue::restored(blocks, i);
+            self.saved_block = queue
+                .blocks()
+                .first()
+                .zip(current)
+                .map(|(b, row)| (b.id, row));
+            return Ok((queue, ms));
         }
-        // The playing block is gone: the next one's start, saved so that later position
-        // saves land on it.
-        set_state(&self.conn, first_row, 0, 0, None)?;
+        // The playing block is gone: the next one's start. The saved place is left alone (the
+        // block may come back once the library is scanned); the first save replaces it.
+        self.saved_block = None;
         Ok((Queue::restored(blocks, 0), 0))
     }
 
@@ -392,6 +433,15 @@ impl Db {
     }
 }
 
+/// Every library track's content hash, by track id.
+fn track_hashes(conn: &Connection) -> Result<HashMap<i64, Vec<u8>>, DbError> {
+    let mut stmt =
+        conn.prepare("SELECT id, content_hash FROM library.track WHERE length(content_hash) = ?1")?;
+    Ok(stmt
+        .query_map([int(LEN)], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Album `id`'s tracks in play order; empty if it's gone.
 fn album_tracks(conn: &Connection, id: i64) -> Result<Vec<i64>, DbError> {
     let mut stmt = conn.prepare_cached(
@@ -481,8 +531,8 @@ struct SavedBlock {
     title: Option<String>,
     artist: Option<String>,
     mb_release_id: Option<String>,
-    artist_id: Option<i64>,
-    seed: Option<i64>,
+    /// A shuffle's content hashes.
+    tracks: Option<Vec<u8>>,
     anchor: Ref,
 }
 
@@ -503,7 +553,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
-            content_hash: path.as_bytes().to_vec(),
+            content_hash: hash(path),
             picture: None,
             cover: None,
         };
@@ -514,6 +564,11 @@ mod tests {
         };
         db.picked("f");
         db.store_track("f", &e, &t).unwrap();
+    }
+
+    /// A content hash for the file at `path`: unique, and as long as a real one.
+    fn hash(path: &str) -> Vec<u8> {
+        format!("{path:<16}").into_bytes()
     }
 
     /// Band: "One" (3 tracks, with a release ID) and "Two" (2); Other: "Solo"; and a
@@ -606,8 +661,8 @@ mod tests {
             .query_row(
                 "INSERT INTO library.track (folder, rel_path, size, mtime_ms, content_hash,
                                             album_id, number)
-                 VALUES ('f', ?1, 1, 1, CAST(?1 AS BLOB), ?2, ?3) RETURNING id",
-                params![path, album(db, title), number],
+                 VALUES ('f', ?1, 1, 1, ?2, ?3, ?4) RETURNING id",
+                params![path, hash(path), album(db, title), number],
                 |r| r.get(0),
             )
             .unwrap()
@@ -639,13 +694,7 @@ mod tests {
             .collect();
         let songs = db.shuffle_songs(View::Library, 7).unwrap();
         assert_eq!(songs.len(), 1);
-        assert_eq!(
-            songs[0].kind,
-            BlockKind::Shuffle {
-                view: View::Library,
-                seed: 7
-            }
-        );
+        assert_eq!(songs[0].kind, BlockKind::Shuffle(None));
         assert_eq!(sorted(songs[0].tracks.clone()), sorted(all));
         // The same seed, the same order; another seed, another.
         assert_eq!(db.shuffle_songs(View::Library, 7).unwrap(), songs);
@@ -653,13 +702,7 @@ mod tests {
         // An artist: its own albums' tracks and its own from the compilation.
         let artist = View::Artist(band(&db));
         let band_songs = db.shuffle_songs(artist, 7).unwrap();
-        assert_eq!(
-            band_songs[0].kind,
-            BlockKind::Shuffle {
-                view: artist,
-                seed: 7
-            }
-        );
+        assert_eq!(band_songs[0].kind, BlockKind::Shuffle(Some("Band".into())));
         let want = [
             "one/1.flac",
             "one/2.flac",
@@ -727,7 +770,13 @@ mod tests {
         let (loaded, ms) = db.load_queue().unwrap();
         assert_eq!(loaded.current().unwrap().1, track(&db, "one/3.flac"));
         assert_eq!(ms, 99);
-        // A whole-library shuffle, drawn again the same.
+        // Into the next block, with only a position save: the queue is saved whole.
+        q.skip_next();
+        db.save_queue_position(&q, 5).unwrap();
+        let (loaded, ms) = db.load_queue().unwrap();
+        assert_eq!(shape(&loaded), shape(&q));
+        assert_eq!(ms, 5);
+        // A whole-library shuffle, saved in its order.
         let mut lib = Queue::default();
         lib.replace(db.shuffle_songs(View::Library, 5).unwrap());
         db.save_queue(&lib, 0).unwrap();
@@ -757,11 +806,36 @@ mod tests {
             loaded.blocks()[0].kind,
             BlockKind::Album(album(&db, "One (remaster)"))
         );
-        // The shuffle drawn again from what the artist has now.
+        // The shuffle in its order, the deleted track left out.
         let mut want = q.blocks()[1].tracks.clone();
         let gone = track_gone(&db, &want);
         want.retain(|&t| t != gone);
-        assert_eq!(sorted(loaded.blocks()[1].tracks.clone()), sorted(want));
+        assert_eq!(loaded.blocks()[1].tracks, want);
+        // A file rescanned under a new id (moved, or a rebuilt library): found by its hash,
+        // in its place.
+        let at = want
+            .iter()
+            .position(|&t| t == track(&db, "moved/1.flac"))
+            .unwrap();
+        db.conn
+            .execute(
+                "DELETE FROM library.track WHERE rel_path = 'moved/1.flac'",
+                [],
+            )
+            .unwrap();
+        let renewed: i64 = db
+            .conn
+            .query_row(
+                "INSERT INTO library.track (folder, rel_path, size, mtime_ms, content_hash,
+                                            album_id)
+                 VALUES ('f', 'again/1.flac', 1, 1, ?1, ?2)
+                 RETURNING id",
+                params![hash("mix/1.flac"), album(&db, "Mix")],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let (loaded, _) = db.load_queue().unwrap();
+        assert_eq!(loaded.blocks()[1].tracks[at], renewed);
         assert_eq!(
             loaded.blocks()[2].kind,
             BlockKind::Album(album(&db, "Deux"))
@@ -958,8 +1032,8 @@ mod tests {
                 tx.execute(
                     "INSERT INTO library.track (folder, rel_path, size, mtime_ms, content_hash,
                                                 album_id, number)
-                     VALUES ('f', ?1, 1, 1, CAST(?1 AS BLOB), ?2, ?3)",
-                    params![path, a, t],
+                     VALUES ('f', ?1, 1, 1, ?2, ?3, ?4)",
+                    params![path, hash(&path), a, t],
                 )
                 .unwrap();
             }

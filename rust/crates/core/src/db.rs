@@ -53,6 +53,9 @@ pub struct Db {
     pub(crate) conn: Connection,
     /// Search's index, built on demand; a regroup drops it.
     pub(crate) search: Option<crate::library::SearchIndex>,
+    /// The queue's current block as last saved or loaded: its id in the queue and its row,
+    /// so a position save can tell whether the saved current block is still current.
+    pub(crate) saved_block: Option<(u64, i64)>,
 }
 
 impl Db {
@@ -83,7 +86,11 @@ impl Db {
             }
             attach_library(&conn, &library)?;
         }
-        Ok(Self { conn, search: None })
+        Ok(Self {
+            conn,
+            search: None,
+            saved_block: None,
+        })
     }
 
     /// Both databases in memory, for tests.
@@ -96,7 +103,11 @@ impl Db {
         migrate(&conn, "main", USERDATA)?;
         conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
         migrate(&conn, "library", LIBRARY)?;
-        Ok(Self { conn, search: None })
+        Ok(Self {
+            conn,
+            search: None,
+            saved_block: None,
+        })
     }
 
     /// Reads a setting; `None` if it was never set.
@@ -417,7 +428,7 @@ mod tests {
                  INSERT INTO queue_block (id, position, kind, track_ref_id, title, artist)
                    VALUES (1, 0, 'album', 1, 'A', 'X');
                  INSERT INTO queue_block (id, position, kind, playlist_id) VALUES (2, 1, 'playlist', 1);
-                 INSERT INTO queue_block (id, position, kind, seed) VALUES (3, 2, 'shuffle', 7);
+                 INSERT INTO queue_block (id, position, kind, tracks) VALUES (3, 2, 'shuffle', x'00');
                  UPDATE queue_state SET block_id = 2;",
             )
             .unwrap();
