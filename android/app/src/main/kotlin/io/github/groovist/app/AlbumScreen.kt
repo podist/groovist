@@ -127,8 +127,9 @@ private fun Album(
                             },
                     )
                     BasicText(facts(page), style = Type.meta, modifier = Modifier.padding(top = 8.dp))
-                    // The format line opens the album's formats (DET-6).
-                    formatLine(page)?.let {
+                    // The format line opens the album's formats (DET-6); "mixed formats" when
+                    // the tracks share nothing, so the details still open.
+                    (formatLine(page) ?: stringResource(R.string.format_mixed)).let {
                         BasicText(
                             it,
                             style = Type.meta,
