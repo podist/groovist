@@ -198,6 +198,7 @@ The post-1.0 work centres on audiophile output, then broader format and metadata
 5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
 6. **AcoustID fallback (LTR-5)** for albums `fix this album` can’t match, per album and opt-in.
 7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
+8. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
 
 ## Risks and open items
 

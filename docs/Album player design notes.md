@@ -366,6 +366,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | The player opens files by the document ID the scanner saw | A provider's IDs needn't follow paths; Kotlin opens the file and hands Rust the descriptor |
 | Album and artist pages may take their accent from the artwork (BRW-13), an exception to "one accent" | The user's choice (2026-12-21): the art is what those pages are about; elsewhere the user's accent stays. Stretch goal for M3; the color must still read on black |
 | 32-bit FLAC unsupported for now (PLY-2) | The user's choice (2026-12-22): symphonia can't decode it, none are in the library; such a file is reported as damaged and skipped |
+| No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources

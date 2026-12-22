@@ -217,6 +217,7 @@ These are planned for after 1.0 or still need a decision; the roadmap places the
 | LTR-5 | AcoustID fingerprint matching as a per-album fallback for `fix this album`. | Needs a registered application key |
 | LTR-6 | ReplayGain (EBU R128) analysis on the phone for untagged albums. |  |
 | LTR-7 | An events list from MusicBrainz events, filtered on the phone by a city the user types. | MusicBrainz event data is sparse |
+| LTR-8 | Optional signal-path diagnostics (stretch goal): with root, or adb-level access, the signal path (DET-4) also shows the Bluetooth codec in use, with its rate and bit depth, and the rate Android's mixer really runs at for every output, read from `dumpsys`. An advanced setting, off by default; parsing is best-effort and falls back to what Android reports publicly. | Android has no public API for the codec (`BluetoothA2dp.getCodecStatus` is a system API). Test both access routes first: root (`su`), and adb-granted `DUMP` or Shizuku |
 
 ### Settled questions
 
