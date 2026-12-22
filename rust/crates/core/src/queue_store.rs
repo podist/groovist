@@ -4,16 +4,11 @@
 //!
 //! Albums are stored by identity (release ID, else title and album artist), with an anchor
 //! track as a fallback, so a queued album follows its album through rescans and regrouping.
-//! A song shuffle's order is stored as its tracks' content hashes in one blob: small enough
-//! for the backup (BAK-2) and free of library ids, which a rebuilt library reassigns. The
-//! current track is stored as a `track_ref` (folder and path, with the content hash to find
+//! A song shuffle isn't saved: it lasts until the app closes, and a restart goes on from the
+//! next album block. The current track is stored as a `track_ref` (folder and path, with the content hash to find
 //! a moved file), so playback resumes on that song even if tracks before it came or went.
 
-use std::collections::HashMap;
-
 use rusqlite::{Connection, OptionalExtension, params};
-
-use crate::hash::LEN;
 
 use crate::db::{Db, DbError};
 use crate::library::{ALBUM_ORDER, ReleaseGroup, fold};
@@ -102,8 +97,9 @@ impl Db {
         self.album_blocks(&ids)
     }
 
-    /// Saves the queue's blocks and where it is (`position_ms` into its current track),
-    /// replacing what was saved. Run after the queue's blocks change; a move within the
+    /// Saves the queue's album blocks and where it is (`position_ms` into its current track),
+    /// replacing what was saved. Song shuffles aren't saved: if one is playing, the next
+    /// album block's start is saved as the place. Run after the queue's blocks change; a move within the
     /// current block is [`Db::save_queue_position`].
     ///
     /// # Errors
@@ -120,12 +116,6 @@ impl Db {
                  FROM library.album WHERE id = ?3
                  RETURNING id",
             )?;
-            let mut shuffled = tx.prepare_cached(
-                "INSERT INTO queue_block (position, kind, title, tracks)
-                 VALUES (?1, 'shuffle', ?2, ?3)
-                 RETURNING id",
-            )?;
-            let mut hashes: Option<HashMap<i64, Vec<u8>>> = None;
             for (position, block) in queue.blocks().iter().enumerate() {
                 let id: Option<i64> = match &block.kind {
                     BlockKind::Album(album_id) => {
@@ -141,23 +131,10 @@ impl Db {
                             None => None,
                         }
                     }
-                    BlockKind::Shuffle(name) => {
-                        let hashes = match &mut hashes {
-                            Some(h) => h,
-                            None => hashes.insert(track_hashes(&tx)?),
-                        };
-                        // Tracks gone since it was drawn (no hash) are left out.
-                        let blob: Vec<u8> = block
-                            .tracks
-                            .iter()
-                            .filter_map(|t| hashes.get(t))
-                            .flatten()
-                            .copied()
-                            .collect();
-                        Some(shuffled.query_row(params![int(position), name, blob], |r| r.get(0))?)
-                    }
+                    BlockKind::Shuffle(_) => None,
                 };
                 // A block gone from the library since it was queued isn't saved.
+                // Neither is a song shuffle.
                 if let Some(id) = id {
                     saved.push((position, id));
                 }
@@ -184,11 +161,23 @@ impl Db {
 
     /// Saves where playback is (the current track, `position_ms` into it), cheaply if the
     /// current block is the one saved as current; otherwise (playback moved into the next
-    /// block, or the saved place is out of date) the whole queue is saved.
+    /// block, or the saved place is out of date) the whole queue is saved. In a song shuffle,
+    /// which isn't saved, nothing (once the place has moved past it).
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn save_queue_position(&mut self, queue: &Queue, position_ms: u64) -> Result<(), DbError> {
+        if queue
+            .blocks()
+            .first()
+            .is_some_and(|b| matches!(b.kind, BlockKind::Shuffle(_)))
+        {
+            // Just moved into it from a saved block: the next album block becomes the place.
+            if self.saved_block.is_some() {
+                return self.save_queue(queue, position_ms);
+            }
+            return Ok(());
+        }
         let current = queue.blocks().first().map(|b| b.id);
         if current.is_none() || current != self.saved_block.map(|(id, _)| id) {
             return self.save_queue(queue, position_ms);
@@ -220,7 +209,7 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
         let mut stmt = self.conn.prepare(
-            "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id, b.tracks,
+            "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id,
                     r.folder, r.rel_path, r.content_hash
              FROM queue_block b LEFT JOIN track_ref r ON r.id = b.track_ref_id
              ORDER BY b.position",
@@ -233,11 +222,10 @@ impl Db {
                     title: r.get(2)?,
                     artist: r.get(3)?,
                     mb_release_id: r.get(4)?,
-                    tracks: r.get(5)?,
                     anchor: Ref {
-                        folder: r.get(6)?,
-                        rel_path: r.get(7)?,
-                        hash: r.get(8)?,
+                        folder: r.get(5)?,
+                        rel_path: r.get(6)?,
+                        hash: r.get(7)?,
                     },
                 })
             })?
@@ -246,36 +234,12 @@ impl Db {
         let start = rows.iter().position(|b| Some(b.id) == current).unwrap_or(0);
         let mut blocks = Vec::new();
         let mut first_row = None;
-        let mut by_hash: Option<HashMap<Vec<u8>, i64>> = None;
         for saved in rows.iter().skip(start) {
             let block = match saved.kind.as_str() {
                 "album" => match self.find_album(saved)? {
                     Some(album) => self.album_blocks(&[album])?,
                     None => Vec::new(),
                 },
-                "shuffle" => {
-                    let by_hash = match &mut by_hash {
-                        Some(h) => h,
-                        None => by_hash.insert(
-                            track_hashes(&self.conn)?
-                                .into_iter()
-                                .map(|(id, h)| (h, id))
-                                .collect(),
-                        ),
-                    };
-                    vec![NewBlock {
-                        kind: BlockKind::Shuffle(saved.title.clone()),
-                        tracks: saved
-                            .tracks
-                            .as_deref()
-                            .unwrap_or_default()
-                            .as_chunks::<LEN>()
-                            .0
-                            .iter()
-                            .filter_map(|h| by_hash.get(h.as_slice()).copied())
-                            .collect(),
-                    }]
-                }
                 // Playlist blocks come with playlists (M4).
                 _ => Vec::new(),
             };
@@ -394,8 +358,8 @@ impl Db {
     }
 
     /// The library album a saved album block names: by release ID, else title and album
-    /// artist (preferring the edition that has a release ID only if the saved one had one,
-    /// then its anchor track's), else the album of its anchor track.
+    /// artist (preferring its anchor track's album, then the edition that has a release ID
+    /// only if the saved one had one), else the album of its anchor track.
     fn find_album(&self, saved: &SavedBlock) -> Result<Option<i64>, DbError> {
         let anchor_album: Option<i64> = match self.track_of(&saved.anchor)? {
             Some(track) => self.conn.query_row(
@@ -423,7 +387,7 @@ impl Db {
             .conn
             .query_row(
                 "SELECT id FROM library.album WHERE title = ?1 AND artist = ?2
-                 ORDER BY (mb_release_id IS NULL) = (?3 IS NULL) DESC, id = ?4 DESC, id
+                 ORDER BY id = ?4 DESC, (mb_release_id IS NULL) = (?3 IS NULL) DESC, id
                  LIMIT 1",
                 params![saved.title, saved.artist, saved.mb_release_id, anchor_album],
                 |r| r.get(0),
@@ -431,15 +395,6 @@ impl Db {
             .optional()?;
         Ok(id.or(anchor_album))
     }
-}
-
-/// Every library track's content hash, by track id.
-fn track_hashes(conn: &Connection) -> Result<HashMap<i64, Vec<u8>>, DbError> {
-    let mut stmt =
-        conn.prepare("SELECT id, content_hash FROM library.track WHERE length(content_hash) = ?1")?;
-    Ok(stmt
-        .query_map([int(LEN)], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?)
 }
 
 /// Album `id`'s tracks in play order; empty if it's gone.
@@ -531,8 +486,6 @@ struct SavedBlock {
     title: Option<String>,
     artist: Option<String>,
     mb_release_id: Option<String>,
-    /// A shuffle's content hashes.
-    tracks: Option<Vec<u8>>,
     anchor: Ref,
 }
 
@@ -553,7 +506,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
-            content_hash: hash(path),
+            content_hash: path.as_bytes().to_vec(),
             picture: None,
             cover: None,
         };
@@ -564,11 +517,6 @@ mod tests {
         };
         db.picked("f");
         db.store_track("f", &e, &t).unwrap();
-    }
-
-    /// A content hash for the file at `path`: unique, and as long as a real one.
-    fn hash(path: &str) -> Vec<u8> {
-        format!("{path:<16}").into_bytes()
     }
 
     /// Band: "One" (3 tracks, with a release ID) and "Two" (2); Other: "Solo"; and a
@@ -661,8 +609,8 @@ mod tests {
             .query_row(
                 "INSERT INTO library.track (folder, rel_path, size, mtime_ms, content_hash,
                                             album_id, number)
-                 VALUES ('f', ?1, 1, 1, ?2, ?3, ?4) RETURNING id",
-                params![path, hash(path), album(db, title), number],
+                 VALUES ('f', ?1, 1, 1, CAST(?1 AS BLOB), ?2, ?3) RETURNING id",
+                params![path, album(db, title), number],
                 |r| r.get(0),
             )
             .unwrap()
@@ -746,6 +694,18 @@ mod tests {
         )
     }
 
+    /// What a restart brings back of `q`: its album blocks (a song shuffle isn't saved).
+    fn saved(q: &Queue) -> (Vec<(BlockKind, Vec<i64>)>, Option<i64>) {
+        let (blocks, current) = shape(q);
+        (
+            blocks
+                .into_iter()
+                .filter(|(kind, _)| matches!(kind, BlockKind::Album(_)))
+                .collect(),
+            current,
+        )
+    }
+
     /// Album One at its second track, 1234 ms in, a Band song shuffle, then album Two.
     fn queued(db: &mut Db) -> Queue {
         let mut q = Queue::default();
@@ -762,7 +722,7 @@ mod tests {
         assert_eq!(db.load_queue().unwrap(), (Queue::default(), 0));
         let mut q = queued(&mut db);
         let (loaded, ms) = db.load_queue().unwrap();
-        assert_eq!(shape(&loaded), shape(&q));
+        assert_eq!(shape(&loaded), saved(&q));
         assert_eq!(ms, 1234);
         // A move within the block.
         q.skip_to(2);
@@ -770,17 +730,33 @@ mod tests {
         let (loaded, ms) = db.load_queue().unwrap();
         assert_eq!(loaded.current().unwrap().1, track(&db, "one/3.flac"));
         assert_eq!(ms, 99);
-        // Into the next block, with only a position save: the queue is saved whole.
+        // Into the song shuffle, with only position saves: a restart starts album Two.
         q.skip_next();
         db.save_queue_position(&q, 5).unwrap();
+        q.skip_to(1);
+        db.save_queue_position(&q, 6).unwrap();
+        let two = db.album_blocks(&[album(&db, "Two")]).unwrap();
         let (loaded, ms) = db.load_queue().unwrap();
-        assert_eq!(shape(&loaded), shape(&q));
-        assert_eq!(ms, 5);
-        // A whole-library shuffle, saved in its order.
+        assert_eq!(loaded.blocks().len(), 1);
+        assert_eq!(
+            (
+                loaded.blocks()[0].tracks.clone(),
+                loaded.current().unwrap().0.track,
+                ms
+            ),
+            (two[0].tracks.clone(), 0, 0)
+        );
+        // Into album Two: saved whole again.
+        q.next_album();
+        q.skip_to(1);
+        db.save_queue_position(&q, 7).unwrap();
+        let (loaded, ms) = db.load_queue().unwrap();
+        assert_eq!((shape(&loaded), ms), (saved(&q), 7));
+        // A whole-library shuffle alone: nothing comes back.
         let mut lib = Queue::default();
         lib.replace(db.shuffle_songs(View::Library, 5).unwrap());
         db.save_queue(&lib, 0).unwrap();
-        assert_eq!(shape(&db.load_queue().unwrap().0), shape(&lib));
+        assert_eq!(db.load_queue().unwrap(), (Queue::default(), 0));
         // An emptied queue saves as empty.
         db.save_queue(&Queue::default(), 0).unwrap();
         assert_eq!(db.load_queue().unwrap(), (Queue::default(), 0));
@@ -789,55 +765,23 @@ mod tests {
     #[test]
     fn the_saved_queue_follows_the_library() {
         let mut db = library();
-        let q = queued(&mut db);
+        queued(&mut db);
         // A rescan: One renamed (its release ID still matches), Two renamed and re-tagged
-        // (found by its anchor track), a shuffled file moved and one deleted.
+        // (found by its anchor track).
         db.conn
             .execute_batch(
                 "UPDATE library.album SET title = 'One (remaster)' WHERE title = 'One';
-                 UPDATE library.album SET title = 'Deux', artist = 'Bande' WHERE title = 'Two';
-                 UPDATE library.track SET rel_path = 'moved/1.flac' WHERE rel_path = 'mix/1.flac';
-                 DELETE FROM library.track WHERE rel_path = 'mix/3.flac';",
+                 UPDATE library.album SET title = 'Deux', artist = 'Bande' WHERE title = 'Two';",
             )
             .unwrap();
         let (loaded, ms) = db.load_queue().unwrap();
-        assert_eq!(loaded.blocks().len(), 3);
+        assert_eq!(loaded.blocks().len(), 2);
         assert_eq!(
             loaded.blocks()[0].kind,
             BlockKind::Album(album(&db, "One (remaster)"))
         );
-        // The shuffle in its order, the deleted track left out.
-        let mut want = q.blocks()[1].tracks.clone();
-        let gone = track_gone(&db, &want);
-        want.retain(|&t| t != gone);
-        assert_eq!(loaded.blocks()[1].tracks, want);
-        // A file rescanned under a new id (moved, or a rebuilt library): found by its hash,
-        // in its place.
-        let at = want
-            .iter()
-            .position(|&t| t == track(&db, "moved/1.flac"))
-            .unwrap();
-        db.conn
-            .execute(
-                "DELETE FROM library.track WHERE rel_path = 'moved/1.flac'",
-                [],
-            )
-            .unwrap();
-        let renewed: i64 = db
-            .conn
-            .query_row(
-                "INSERT INTO library.track (folder, rel_path, size, mtime_ms, content_hash,
-                                            album_id)
-                 VALUES ('f', 'again/1.flac', 1, 1, ?1, ?2)
-                 RETURNING id",
-                params![hash("mix/1.flac"), album(&db, "Mix")],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let (loaded, _) = db.load_queue().unwrap();
-        assert_eq!(loaded.blocks()[1].tracks[at], renewed);
         assert_eq!(
-            loaded.blocks()[2].kind,
+            loaded.blocks()[1].kind,
             BlockKind::Album(album(&db, "Deux"))
         );
         assert_eq!(
@@ -854,23 +798,6 @@ mod tests {
             .unwrap();
         let (loaded, _) = db.load_queue().unwrap();
         assert_eq!(loaded.blocks()[0].kind, BlockKind::Album(album(&db, "One")));
-    }
-
-    /// The one of `tracks` no longer in the library.
-    fn track_gone(db: &Db, tracks: &[i64]) -> i64 {
-        *tracks
-            .iter()
-            .find(|&&t| {
-                db.conn
-                    .query_row(
-                        "SELECT count(*) FROM library.track WHERE id = ?1",
-                        [t],
-                        |r| r.get::<_, i64>(0),
-                    )
-                    .unwrap()
-                    == 0
-            })
-            .unwrap()
     }
 
     #[test]
@@ -904,21 +831,21 @@ mod tests {
     fn a_gone_playing_block_moves_playback_to_the_next() {
         let mut db = library();
         let mut q = queued(&mut db);
-        // Gone before a save: the shuffle's start is saved as the place, not One's track.
+        // Gone before a save: album Two's start is saved as the place, not One's track.
         db.conn
             .execute("DELETE FROM library.track WHERE rel_path LIKE 'one/%'", [])
             .unwrap();
         q.skip_to(2);
         db.save_queue(&q, 5000).unwrap();
         let (loaded, ms) = db.load_queue().unwrap();
-        assert_eq!(loaded.blocks().len(), 2);
+        assert_eq!(loaded.blocks().len(), 1);
         let first = loaded.blocks()[0].tracks[0];
         assert_eq!((loaded.current().unwrap().1, ms), (first, 0));
         // Its album row gone too (no identity or anchor matches): the same.
         db.conn
             .execute("DELETE FROM library.album WHERE title = 'One'", [])
             .unwrap();
-        assert_eq!(db.load_queue().unwrap().0.blocks().len(), 2);
+        assert_eq!(db.load_queue().unwrap().0.blocks().len(), 1);
         // Gone after the save: the same, and position saves then land on the new place.
         let mut db = library();
         queued(&mut db);
@@ -986,6 +913,43 @@ mod tests {
     }
 
     #[test]
+    fn the_anchor_picks_the_edition_once_its_release_id_is_gone() {
+        let mut db = library();
+        // "One" (release ID AAAA) and a deluxe "One" by Band with another release ID.
+        db.conn
+            .execute_batch(
+                "INSERT INTO library.album (id, title, artist, mb_release_id, track_count,
+                                            duration_ms)
+                 VALUES (-5, 'One', 'Band', 'DDDD', 1, 0);
+                 INSERT INTO library.track (folder, rel_path, size, mtime_ms, album_id)
+                 VALUES ('f', 'deluxe/1.flac', 1, 1, -5);",
+            )
+            .unwrap();
+        let one: i64 = db
+            .conn
+            .query_row(
+                "SELECT id FROM library.album WHERE mb_release_id = 'AAAA'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut q = Queue::default();
+        q.play(db.album_blocks(&[one]).unwrap(), 0);
+        db.save_queue(&q, 0).unwrap();
+        // Its release ID removed from the tags.
+        db.conn
+            .execute(
+                "UPDATE library.album SET mb_release_id = NULL WHERE id = ?1",
+                [one],
+            )
+            .unwrap();
+        assert_eq!(
+            db.load_queue().unwrap().0.blocks()[0].kind,
+            BlockKind::Album(one)
+        );
+    }
+
+    #[test]
     fn unreferenced_track_refs_are_dropped() {
         let mut db = library();
         queued(&mut db);
@@ -998,7 +962,7 @@ mod tests {
                 .map(Result::unwrap)
                 .collect()
         };
-        // The two albums' anchors and the current track: no track per shuffled song.
+        // The two albums' anchors and the current track.
         assert_eq!(paths(&db), ["one/1.flac", "one/2.flac", "two/1.flac"]);
         // An edit keeps its track's reference.
         db.conn
@@ -1016,7 +980,7 @@ mod tests {
 
     #[test]
     #[ignore = "timing: run with --ignored --nocapture"]
-    fn a_whole_library_shuffle_saves_and_loads_in_time() {
+    fn a_large_queue_saves_and_loads_in_time() {
         let mut db = Db::open_in_memory().unwrap();
         db.picked("f");
         let tx = db.conn.transaction().unwrap();
@@ -1032,8 +996,8 @@ mod tests {
                 tx.execute(
                     "INSERT INTO library.track (folder, rel_path, size, mtime_ms, content_hash,
                                                 album_id, number)
-                     VALUES ('f', ?1, 1, 1, ?2, ?3, ?4)",
-                    params![path, hash(&path), a, t],
+                     VALUES ('f', ?1, 1, 1, CAST(?1 AS BLOB), ?2, ?3)",
+                    params![path, a, t],
                 )
                 .unwrap();
             }
@@ -1047,10 +1011,6 @@ mod tests {
         let mut q = Queue::default();
         time("shuffle songs (50,000)", &mut || {
             q.replace(db.shuffle_songs(View::Library, 1).unwrap());
-        });
-        time("save", &mut || db.save_queue(&q, 0).unwrap());
-        time("load", &mut || {
-            assert_eq!(db.load_queue().unwrap().0.blocks()[0].tracks.len(), 50_000);
         });
         time("shuffle albums (5,000)", &mut || {
             q.replace(db.shuffle_albums(View::Library, 1).unwrap());

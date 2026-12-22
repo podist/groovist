@@ -428,7 +428,7 @@ mod tests {
                  INSERT INTO queue_block (id, position, kind, track_ref_id, title, artist)
                    VALUES (1, 0, 'album', 1, 'A', 'X');
                  INSERT INTO queue_block (id, position, kind, playlist_id) VALUES (2, 1, 'playlist', 1);
-                 INSERT INTO queue_block (id, position, kind, tracks) VALUES (3, 2, 'shuffle', x'00');
+                 INSERT INTO queue_block (id, position, kind) VALUES (3, 2, 'shuffle');
                  UPDATE queue_state SET block_id = 2;",
             )
             .unwrap();

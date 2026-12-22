@@ -231,7 +231,7 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 | `shuffle songs` | The whole queue is replaced by one block: every track in the current view, shuffled. |
 | `shuffle albums` | The whole queue is replaced by one block per album in the current view, in random order, each in track order. |
 
-“Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. On an artist, `shuffle albums` plays only the artist's own albums, never a whole compilation it appears on, and `shuffle songs` plays every track of the artist's own albums plus the artist's own tracks from those compilations. The queue and position persist across app restarts.
+“Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. On an artist, `shuffle albums` plays only the artist's own albums, never a whole compilation it appears on, and `shuffle songs` plays every track of the artist's own albums plus the artist's own tracks from those compilations. The queue and position persist across app restarts, except a song shuffle, which lasts until the app closes; a restart goes on from the next queued album.
 
 Several albums selected and played, put next or added go in as one block each, in selection order: `play` replaces the current block with the first and puts the rest right after it. Removing the playing block in the queue screen skips to the start of the next one.
 
@@ -372,6 +372,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Album and artist pages may take their accent from the artwork (BRW-13), an exception to "one accent" | The user's choice (2026-12-21): the art is what those pages are about; elsewhere the user's accent stays. Stretch goal for M3; the color must still read on black |
 | 32-bit FLAC unsupported for now (PLY-2) | The user's choice (2026-12-22): symphonia can't decode it, none are in the library; such a file is reported as damaged and skipped |
 | No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
+| A song shuffle isn't restored after a restart (PLY-11) | The user's choice (2026-12-22): a shuffle can be ephemeral. Saving its order cost a 50,000-track list in the backup and broke on re-tags and duplicate files |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources
