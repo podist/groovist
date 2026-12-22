@@ -119,9 +119,16 @@ impl Db {
             for (position, block) in queue.blocks().iter().enumerate() {
                 let id: Option<i64> = match &block.kind {
                     BlockKind::Album(album_id) => {
+                        // The album its tracks are in now: a rescan can give a gone album's id
+                        // to another.
+                        let album_id = block_album(&tx, *album_id, &block.tracks)?;
                         // The album's first track as it is now (the block's may be stale).
-                        let anchor = match album_tracks(&tx, *album_id)?.first() {
-                            Some(&track) => track_ref(&tx, track)?,
+                        let anchor = match album_id {
+                            Some(id) => album_tracks(&tx, id)?.first().copied(),
+                            None => None,
+                        };
+                        let anchor = match anchor {
+                            Some(track) => track_ref(&tx, track)?,
                             None => None,
                         };
                         match anchor {
@@ -142,45 +149,37 @@ impl Db {
         }
         // Where playback is, in the playing block; if that one wasn't saved, the next saved
         // block's start.
-        let current = match saved.first() {
+        let live = match saved.first() {
             Some(&(0, id)) => {
                 let (track, r) = current_ref(&tx, queue)?;
                 set_state(&tx, Some(id), track, position_ms, r)?;
-                queue.blocks().first().map(|b| (b.id, id))
+                true
             }
             first => {
                 set_state(&tx, first.map(|&(_, id)| id), 0, 0, None)?;
-                None
+                false
             }
         };
         drop_unreferenced(&tx)?;
         tx.commit()?;
-        self.saved_block = current;
+        self.saved_block = Some((queue.blocks().first().map(|b| b.id), live));
         Ok(())
     }
 
     /// Saves where playback is (the current track, `position_ms` into it), cheaply if the
     /// current block is the one saved as current; otherwise (playback moved into the next
-    /// block, or the saved place is out of date) the whole queue is saved. In a song shuffle,
-    /// which isn't saved, nothing (once the place has moved past it).
+    /// block, or the saved place is out of date) the whole queue is saved. Nothing while the
+    /// queue is as last saved or loaded but its current block isn't saved (a song shuffle,
+    /// an album gone from the library, an empty queue).
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn save_queue_position(&mut self, queue: &Queue, position_ms: u64) -> Result<(), DbError> {
-        if queue
-            .blocks()
-            .first()
-            .is_some_and(|b| matches!(b.kind, BlockKind::Shuffle(_)))
-        {
-            // Just moved into it from a saved block: the next album block becomes the place.
-            if self.saved_block.is_some() {
-                return self.save_queue(queue, position_ms);
-            }
-            return Ok(());
-        }
         let current = queue.blocks().first().map(|b| b.id);
-        if current.is_none() || current != self.saved_block.map(|(id, _)| id) {
-            return self.save_queue(queue, position_ms);
+        match self.saved_block {
+            Some((first, true)) if first == current => {}
+            Some((first, false)) if first == current => return Ok(()),
+            _ => return self.save_queue(queue, position_ms),
         }
         let tx = self.conn.transaction()?;
         let (track, r) = current_ref(&tx, queue)?;
@@ -197,7 +196,8 @@ impl Db {
     /// current track. Blocks whose album or tracks are gone are left out. Playback resumes on
     /// the saved track if it's still in its block (else at its place, from the start); if the
     /// playing block is gone, at the next block's start. Nothing is written: with the library
-    /// still scanning, what's missing now may come back.
+    /// still scanning, what's missing now may come back. Call it once the library is scanned
+    /// (after a restore, once it's rematched): the next queue change saves what it returned.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -260,16 +260,17 @@ impl Db {
                 None => (usize::try_from(track).unwrap_or(0).min(tracks.len() - 1), 0),
             };
             let queue = Queue::restored(blocks, i);
-            self.saved_block = queue
-                .blocks()
-                .first()
-                .zip(current)
-                .map(|(b, row)| (b.id, row));
+            self.saved_block = Some((queue.blocks().first().map(|b| b.id), true));
             return Ok((queue, ms));
         }
         // The playing block is gone: the next one's start. The saved place is left alone (the
-        // block may come back once the library is scanned); the first save replaces it.
-        self.saved_block = None;
+        // block may come back once the library is scanned); the first save replaces it. With
+        // nothing to play, nothing changed: position saves leave it alone too.
+        self.saved_block = if blocks.is_empty() {
+            Some((None, false))
+        } else {
+            None
+        };
         Ok((Queue::restored(blocks, 0), 0))
     }
 
@@ -395,6 +396,25 @@ impl Db {
             .optional()?;
         Ok(id.or(anchor_album))
     }
+}
+
+/// The album a queued album block holds now: `album` if any of its `tracks` is still in it,
+/// else the album of one of them (regrouped); `None` if they're all gone.
+fn block_album(conn: &Connection, album: i64, tracks: &[i64]) -> Result<Option<i64>, DbError> {
+    let ids = tracks
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(conn
+        .query_row(
+            "SELECT album_id FROM library.track
+             WHERE id IN (SELECT value FROM json_each(?1)) AND album_id IS NOT NULL
+             ORDER BY album_id = ?2 DESC, album_id LIMIT 1",
+            params![format!("[{ids}]"), album],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Album `id`'s tracks in play order; empty if it's gone.
@@ -947,6 +967,70 @@ mod tests {
             db.load_queue().unwrap().0.blocks()[0].kind,
             BlockKind::Album(one)
         );
+    }
+
+    #[test]
+    fn a_reused_album_id_saves_what_the_block_holds() {
+        let mut db = library();
+        let mut q = Queue::default();
+        q.play(db.album_blocks(&[album(&db, "Solo")]).unwrap(), 0);
+        q.add(db.album_blocks(&[album(&db, "Two")]).unwrap());
+        // Solo deleted by a rescan and its id given to a new album; Two's tracks regrouped
+        // into another album.
+        let solo = album(&db, "Solo");
+        db.conn
+            .execute_batch(&format!(
+                "DELETE FROM library.track WHERE album_id = {solo};
+                 UPDATE library.album SET title = 'New' WHERE id = {solo};
+                 INSERT INTO library.track (folder, rel_path, size, mtime_ms, album_id)
+                 VALUES ('f', 'new/1.flac', 1, 1, {solo});
+                 INSERT INTO library.album (id, title, artist, track_count, duration_ms)
+                 VALUES (-7, 'Two (disc)', 'Band', 2, 0);
+                 UPDATE library.track SET album_id = -7 WHERE rel_path LIKE 'two/%';"
+            ))
+            .unwrap();
+        db.save_queue(&q, 0).unwrap();
+        let (loaded, _) = db.load_queue().unwrap();
+        assert_eq!(shape(&loaded).0.len(), 1);
+        assert_eq!(loaded.blocks()[0].kind, BlockKind::Album(-7));
+    }
+
+    #[test]
+    fn position_saves_leave_a_place_they_cant_improve() {
+        let mut db = library();
+        let mut q = queued(&mut db);
+        let state = |db: &Db| -> i64 {
+            db.conn
+                .query_row("SELECT position_ms FROM queue_state", [], |r| r.get(0))
+                .unwrap()
+        };
+        let blocks = |db: &Db| -> i64 {
+            db.conn
+                .query_row("SELECT count(*) FROM queue_block", [], |r| r.get(0))
+                .unwrap()
+        };
+        // The playing album gone: saved once with Two as the place, then left alone.
+        db.conn
+            .execute("DELETE FROM library.track WHERE rel_path LIKE 'one/%'", [])
+            .unwrap();
+        db.save_queue(&q, 10).unwrap();
+        db.conn
+            .execute("UPDATE queue_state SET position_ms = 4242", [])
+            .unwrap();
+        q.skip_to(2);
+        db.save_queue_position(&q, 20).unwrap();
+        assert_eq!(state(&db), 4242);
+        // A library with nothing in it yet (a restore, before the scan): nothing loads, and
+        // position saves don't replace the saved queue with the empty one.
+        let mut db = library();
+        queued(&mut db);
+        db.conn
+            .execute_batch("DELETE FROM library.track; DELETE FROM library.album;")
+            .unwrap();
+        let (empty, _) = db.load_queue().unwrap();
+        assert_eq!(empty, Queue::default());
+        db.save_queue_position(&empty, 0).unwrap();
+        assert_eq!(blocks(&db), 2);
     }
 
     #[test]

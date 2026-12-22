@@ -53,9 +53,10 @@ pub struct Db {
     pub(crate) conn: Connection,
     /// Search's index, built on demand; a regroup drops it.
     pub(crate) search: Option<crate::library::SearchIndex>,
-    /// The queue's current block as last saved or loaded: its id in the queue and its row,
-    /// so a position save can tell whether the saved current block is still current.
-    pub(crate) saved_block: Option<(u64, i64)>,
+    /// The queue's first block as last saved or loaded (`None` inside: the queue was empty),
+    /// and whether it's saved as the current block; `None` if the saved place is out of date.
+    /// A position save checks it to know whether the saved place still holds.
+    pub(crate) saved_block: Option<(Option<u64>, bool)>,
 }
 
 impl Db {
