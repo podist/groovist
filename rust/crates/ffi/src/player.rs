@@ -513,6 +513,10 @@ impl Control {
                 if self.ended() && self.queue.skip_next() {
                     self.go();
                 }
+                // Nothing loaded (the queue emptied): the engine's last item stays silent.
+                if self.current.is_none() {
+                    return;
+                }
                 if let Some(e) = self.engine.as_mut() {
                     e.play();
                 }
@@ -723,8 +727,13 @@ impl Control {
         if self.queue.is_empty() {
             self.stop();
         } else if self.queue.current().map(|(p, _)| p.block) != before {
-            // The current block went: the next one's start.
-            self.go();
+            // The current block went: the next one's start; none of it opening, silence
+            // (not the removed one playing on).
+            if self.load(0) {
+                self.save_position();
+            } else {
+                self.stop();
+            }
         } else if let Some(current) = self.current.filter(|_| self.resume.is_none() && !ended) {
             self.queue_after(current);
         }
@@ -1733,5 +1742,35 @@ mod tests {
         wait(&p, "album 4", |s| now(s) == Some(41));
         let s = wait(&p, "its end", |s| s.state == PlaybackState::Ended);
         assert_eq!(now(&s), Some(41));
+    }
+
+    #[test]
+    fn removing_everything_while_playing_stays_silent() {
+        let (p, _, _) = player();
+        p.play_albums(vec![3], None);
+        p.play();
+        let s = wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        let block = s.queue[0].block;
+        p.remove(vec![block]);
+        // Kotlin's play right after (with focus) finds nothing to play.
+        let cmd = p.play();
+        let s = wait(&p, "handled", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), s.index), (vec![], None));
+        assert_ne!(s.state, PlaybackState::Playing);
+    }
+
+    #[test]
+    fn removing_the_current_block_before_one_that_wont_open_goes_silent() {
+        let (p, events, _) = player();
+        p.play_albums(vec![3], None);
+        p.add(vec![2]);
+        p.play();
+        let s = wait(&p, "playing", |s| {
+            s.state == PlaybackState::Playing && now(s) == Some(31)
+        });
+        let cmd = p.remove(vec![s.queue[0].block]);
+        let s = wait(&p, "removed", |s| s.last_command >= cmd);
+        assert_ne!(s.state, PlaybackState::Playing);
+        assert!(!events.errors.lock().unwrap().is_empty());
     }
 }
