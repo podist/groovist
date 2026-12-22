@@ -100,6 +100,7 @@
     <string name="length_track">%1$d:%2$02d</string>
     <string name="format_bits">%1$d-bit</string>
     <string name="format_khz">%1$s kHz</string>
+    <string name="format_mixed">formats</string>
     <string name="codec_flac" translatable="false">FLAC</string>
     <string name="codec_alac" translatable="false">ALAC</string>
     <string name="codec_pcm" translatable="false">PCM</string>
@@ -107,6 +108,71 @@
     <string name="codec_aac" translatable="false">AAC</string>
     <string name="codec_opus" translatable="false">Opus</string>
     <string name="codec_vorbis" translatable="false">Vorbis</string>
+
+    <!-- Details (DET-1, DET-3) and the signal path (DET-4, DET-5). -->
+    <string name="unknown">unknown</string>
+    <string name="details_gone">gone from the library: a rescan removed it</string>
+    <string name="details_file">file</string>
+    <string name="details_container">container</string>
+    <string name="details_codec">codec</string>
+    <string name="details_quality">quality</string>
+    <string name="details_lossless">lossless</string>
+    <string name="details_lossy">lossy</string>
+    <string name="details_bits">bit depth</string>
+    <string name="details_rate">sample rate</string>
+    <string name="details_channels">channels</string>
+    <string name="details_bitrate">average bitrate</string>
+    <string name="details_kbps">%1$d kbps</string>
+    <string name="details_length">length</string>
+    <string name="details_size">size</string>
+    <string name="details_path">path</string>
+    <string name="details_format">format</string>
+    <plurals name="details_all_tracks">
+        <item quantity="one">the album’s only track</item>
+        <item quantity="other">all %1$d tracks</item>
+    </plurals>
+    <plurals name="details_some_tracks">
+        <item quantity="one">%1$d of %2$d track</item>
+        <item quantity="other">%1$d of %2$d tracks</item>
+    </plurals>
+    <string name="details_differ">differs</string>
+    <string name="details_tracks">tracks</string>
+    <string name="channels_mono">mono</string>
+    <string name="channels_stereo">stereo</string>
+    <plurals name="channels_count">
+        <item quantity="one">%1$d channel</item>
+        <item quantity="other">%1$d channels</item>
+    </plurals>
+    <string name="container_flac" translatable="false">FLAC</string>
+    <string name="container_wav" translatable="false">WAV</string>
+    <string name="container_aiff" translatable="false">AIFF</string>
+    <string name="container_mp4" translatable="false">MP4</string>
+    <string name="container_mp3" translatable="false">MP3</string>
+    <string name="container_adts" translatable="false">ADTS</string>
+    <string name="container_ogg" translatable="false">Ogg</string>
+    <string name="signal_path">signal path</string>
+    <string name="signal_file">file</string>
+    <string name="signal_decoded">decoded</string>
+    <!-- "32-bit float · 96 kHz · stereo" -->
+    <string name="signal_decoded_value">32-bit float · %1$s kHz · %2$s</string>
+    <string name="signal_app">groovist</string>
+    <string name="signal_app_kept">at the file’s rate, unchanged</string>
+    <!-- The device refused the file's rate: "resampled to 48 kHz (the device refused 96 kHz)" -->
+    <string name="signal_app_resampled">resampled to %1$s kHz (the device refused %2$s kHz)</string>
+    <string name="signal_android">android</string>
+    <string name="signal_mixed">mixed with other apps</string>
+    <string name="signal_not_mixed">not mixed</string>
+    <string name="signal_mixed_unknown">mixing unknown</string>
+    <string name="signal_rate_kept">kept at %1$s kHz</string>
+    <string name="signal_rate_to">resampled to %1$s kHz</string>
+    <string name="signal_rate_changed">resampled</string>
+    <string name="signal_rate_unknown">rate unknown</string>
+    <string name="signal_output">output</string>
+    <string name="device_speaker">phone speaker</string>
+    <string name="device_wired">wired headphones</string>
+    <string name="device_bluetooth">bluetooth</string>
+    <string name="device_usb">usb audio</string>
+    <string name="device_other">other device</string>
 
     <string name="settings_crash">crash reports</string>
     <string name="crash_none">no crash reports</string>

@@ -58,6 +58,7 @@ fun AlbumScreen(
     playing: Long?,
     play: (track: Long?) -> Unit,
     openArtist: (Long) -> Unit,
+    openFormats: () -> Unit,
 ) {
     val loaded by produceState<Loaded>(Loaded.Loading, id) {
         value =
@@ -77,7 +78,7 @@ fun AlbumScreen(
                 style = Type.body.copy(color = Palette.secondary),
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
-        is Loaded.Page -> Album(l.page, playing, play, openArtist)
+        is Loaded.Page -> Album(l.page, playing, play, openArtist, openFormats)
     }
 }
 
@@ -87,6 +88,7 @@ private fun Album(
     playing: Long?,
     play: (track: Long?) -> Unit,
     openArtist: (Long) -> Unit,
+    openFormats: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val art = maxWidth - Space.margin * 2
@@ -125,7 +127,20 @@ private fun Album(
                             },
                     )
                     BasicText(facts(page), style = Type.meta, modifier = Modifier.padding(top = 8.dp))
-                    formatLine(page)?.let { BasicText(it, style = Type.meta) }
+                    // The format line opens the album's formats (DET-6); plain "formats" when the
+                    // tracks share none, or it is unknown, so the details still open.
+                    (formatLine(page) ?: stringResource(R.string.format_mixed)).let {
+                        BasicText(
+                            it,
+                            style = Type.meta,
+                            modifier =
+                                Modifier
+                                    .semantics { role = Role.Button }
+                                    .tiltPressable(onClick = openFormats)
+                                    .heightIn(min = Space.touch)
+                                    .wrapContentHeight(Alignment.CenterVertically),
+                        )
+                    }
                     Spacer(Modifier.height(Space.rowGap))
                 }
             }
@@ -168,30 +183,7 @@ internal fun length(ms: ULong): String {
 
 /** “FLAC · 24-bit · 96 kHz”: only what every track shares; null if nothing is. */
 @Composable
-private fun formatLine(page: AlbumPage): String? {
-    val parts = mutableListOf<String>()
-    page.codec?.let { parts += codecName(it) }
-    page.bitDepth?.let { parts += stringResource(R.string.format_bits, it.toInt()) }
-    page.sampleRate?.let { hz ->
-        val khz = hz.toInt() / 1000.0
-        val text = if (khz % 1.0 == 0.0) khz.toInt().toString() else khz.toString()
-        parts += stringResource(R.string.format_khz, text)
-    }
-    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-}
-
-@Composable
-private fun codecName(codec: String): String =
-    when (codec) {
-        "flac" -> stringResource(R.string.codec_flac)
-        "alac" -> stringResource(R.string.codec_alac)
-        "pcm" -> stringResource(R.string.codec_pcm)
-        "mp3" -> stringResource(R.string.codec_mp3)
-        "aac" -> stringResource(R.string.codec_aac)
-        "opus" -> stringResource(R.string.codec_opus)
-        "vorbis" -> stringResource(R.string.codec_vorbis)
-        else -> codec
-    }
+private fun formatLine(page: AlbumPage): String? = formatText(page.codec, page.bitDepth, page.sampleRate)
 
 /** “disc 2”, only on multi-disc albums. */
 @Composable
@@ -249,7 +241,7 @@ private fun TrackRowView(
 
 /** “3:07”. */
 @Composable
-private fun trackLength(ms: ULong): String {
+internal fun trackLength(ms: ULong): String {
     val seconds = ((ms.toLong() + 500) / 1000).toInt()
     return stringResource(R.string.length_track, seconds / 60, seconds % 60)
 }

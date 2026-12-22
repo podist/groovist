@@ -32,6 +32,7 @@ import io.github.groovist.app.core.App
 import io.github.groovist.app.core.PlaybackState
 import io.github.groovist.app.core.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -59,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     val playing by remember {
                         (app.player?.playerState ?: MutableStateFlow(null)).map(::playingTrack).distinctUntilChanged()
                     }.collectAsState(null)
-                    Home(app.crashDir, core, scanner, playing, playback::play)
+                    Home(app.crashDir, core, scanner, playing, app.player?.playerState, playback::play)
                 }
             }
         }
@@ -110,6 +111,16 @@ private sealed interface Screen {
     ) : Screen
 
     data object Search : Screen
+
+    /** An album's formats (DET-3). */
+    data class AlbumDetails(
+        val id: Long,
+    ) : Screen
+
+    /** A track's details (DET-1). */
+    data class TrackDetails(
+        val id: Long,
+    ) : Screen
 }
 
 /** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
@@ -124,7 +135,12 @@ private fun parseStack(saved: String): List<Screen> =
     saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
         if (s == "s0") return@mapNotNull Screen.Search
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
-        if (s[0] == 'a') Screen.Album(id) else Screen.Artist(id)
+        when (s[0]) {
+            'a' -> Screen.Album(id)
+            'f' -> Screen.AlbumDetails(id)
+            'd' -> Screen.TrackDetails(id)
+            else -> Screen.Artist(id)
+        }
     }
 
 private fun saveStack(stack: List<Screen>): String =
@@ -133,6 +149,8 @@ private fun saveStack(stack: List<Screen>): String =
             is Screen.Album -> "a${it.id}"
             is Screen.Artist -> "r${it.id}"
             Screen.Search -> "s0"
+            is Screen.AlbumDetails -> "f${it.id}"
+            is Screen.TrackDetails -> "d${it.id}"
         }
     }
 
@@ -143,6 +161,7 @@ private fun Home(
     core: App,
     scanner: Scanner,
     playing: Long?,
+    player: StateFlow<PlayerState?>?,
     play: (album: Long, track: Long?) -> Unit,
 ) {
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -170,7 +189,13 @@ private fun Home(
             key(i, screen) {
                 Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
                     when (screen) {
-                        is Screen.Album -> AlbumScreen(core, screen.id, playing, { play(screen.id, it) }, openArtist)
+                        is Screen.Album ->
+                            AlbumScreen(core, screen.id, playing, { play(screen.id, it) }, openArtist) {
+                                push(Screen.AlbumDetails(screen.id))
+                            }
+                        is Screen.AlbumDetails ->
+                            AlbumDetailsScreen(core, screen.id, player) { push(Screen.TrackDetails(it)) }
+                        is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
                         is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
                         Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
                     }

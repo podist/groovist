@@ -127,7 +127,7 @@ A playlist holds entries of two kinds: whole albums and single tracks, in the or
 
 Full-screen name-over-value rows in four groups: **file** (container, codec, lossless or lossy, bit depth, sample rate, channels, average bitrate, size, path), **tags** (every field, with where each value comes from: file or library), **musicbrainz** (IDs, when known), and **replaygain** (album and track gain and peak). While something plays, a **signal path** group sits on top.
 
-An album’s details summarise its tracks (“FLAC 24-bit / 96 kHz, all 11 tracks”) and list the exceptions. Tag rows are editable with a line field (see Library and metadata).
+An album’s details summarise its tracks (“FLAC 24-bit / 96 kHz, all 11 tracks”) and list the exceptions, then every track, each opening its own details. The album page’s format line opens them. Tag rows are editable with a line field (see Library and metadata).
 
 ### Fix this album
 
@@ -249,6 +249,14 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 
 While something plays, the details view and now playing show each stage: the file’s format, the decoded format, whether Android resamples or mixes it, and the output device (phone speaker, wired, Bluetooth with its codec where Android reports it, or a USB DAC with its rate). The app reports what Android tells it and doesn’t guess.
 
+What each stage rests on (2026-12-21):
+- **decoded**: the decoder's rate and channels, always 32-bit float.
+- **groovist**: resampled only if the stream Android granted runs at another rate than the file's (the device refused it).
+- **android**: "mixed" when AAudio granted a shared stream (exclusive streams skip the mixer). The rate after it is known only where Android reports one: the primary output's mixer rate (`PROPERTY_OUTPUT_SAMPLE_RATE`) for the speaker and wired outputs, or a device whose reported rates exclude the stream's (or list one other). Otherwise "rate unknown".
+- **output**: the device AAudio routed to, by kind, with its product name for USB and Bluetooth. The Bluetooth codec needs a runtime permission (`BLUETOOTH_CONNECT`) and isn't shown yet.
+
+The stages appear once the track is heard (before that the stream may still be about to reopen at the track's rate).
+
 ### Later
 
 Bit-perfect USB output (Android 14’s preferred mixer attributes), DSD pass-through or conversion, and MQA pass-through are on the roadmap after 1.0. Bit-perfect mode will turn off app volume, ReplayGain and the equalizer while it is on, and the setting will say so.
@@ -357,6 +365,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Output in 32-bit float only, not 32-bit integer | Float carries every 24-bit file exactly, and AAudio mixes in float anyway; 32-bit integer files (rare) keep 24 bits |
 | The player opens files by the document ID the scanner saw | A provider's IDs needn't follow paths; Kotlin opens the file and hands Rust the descriptor |
 | Album and artist pages may take their accent from the artwork (BRW-13), an exception to "one accent" | The user's choice (2026-12-21): the art is what those pages are about; elsewhere the user's accent stays. Stretch goal for M3; the color must still read on black |
+| 32-bit FLAC unsupported for now (PLY-2) | The user's choice (2026-12-22): symphonia can't decode it, none are in the library; such a file is reported as damaged and skipped |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources
