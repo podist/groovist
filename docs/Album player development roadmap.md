@@ -79,12 +79,12 @@ M2 builds the Rust playback engine and proves full-fidelity, gapless playback on
 
 Closes: PLY-1 to PLY-8, PLY-10, DET-1, DET-4 to DET-6, SYS-1, PRF-4, PRF-5.
 
-Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Signed off by the user 2026-12-22 (the device checklist): the lock screen, Bluetooth and car buttons, pausing on unplug or Bluetooth off, and gapless across a live album; ReplayGain with its test plan. Still open, carried to M3 to check with the now playing view: a call, a sample-rate change, AAC and Opus, the equalizer, and the signal path on each output.
+Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Signed off by the user 2026-12-22 (the device checklist): the lock screen, Bluetooth and car buttons, pausing on unplug or Bluetooth off, gapless across a live album, a sample-rate change (a short gap), AAC and Opus, ReplayGain with its test plan, and the equalizer. Still open, carried to M3 to check with the now playing view: a call, and the signal path on each output.
 
 **Exit criteria**
 
 - [x] Every file in the test set plays, and a bit-exact check of the decoded output matches a reference decoder. `scripts/test-set.sh` (2026-12-21) makes the set and checks it: FLAC and WAV at 16, 24 and 32 bits at every rate from 44.1 to 384 kHz, float WAV, AIFF and ALAC at 16 and 24 bits, MP3, AAC, Opus and Vorbis, each decoded as groovist plays it against ffmpeg. Every lossless file is bit-exact and every file decodes to its encoded length; the lossy ones are within 113 to 137 dB of ffmpeg (ffmpeg leaves Vorbis's end padding in; groovist follows the granule position). 32-bit FLAC is unsupported for now (the user's decision, 2026-12-22; none in their library): it fails because symphonia's FLAC decoder can't read the 33-bit side channel (it panicked; tonearm now reports the file as damaged and plays on).
-- [x] Gapless playback is clean across a live album (the user, 2026-12-22). Across tracks with different sample rates: carried to M3.
+- [x] Gapless playback is clean across a live album and across tracks with different sample rates, as far as the device allows (the user, 2026-12-22).
 - [ ] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c). Carried to M3.
 
 ## M3 Queue, shuffles and now playing
@@ -104,7 +104,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 - [ ] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block.
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
-- [ ] M2's open device checks, with the now playing view (the device checklist): a call, a sample-rate change, AAC and Opus, the equalizer, and the signal path on every output.
+- [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output.
 
 ## M4 Playlists, backup and restore
 
