@@ -78,6 +78,18 @@
     <!-- Lowercase, as every label in the app (Metro). -->
     <string name="action_cancel" tools:ignore="ButtonCase">cancel</string>
     <string name="action_next_album">next album</string>
+    <!-- Now playing and the mini player (PLY-9). -->
+    <string name="now_playing_open">open now playing</string>
+    <string name="now_playing_nothing">nothing is playing</string>
+    <string name="now_playing_play">play</string>
+    <string name="now_playing_pause">pause</string>
+    <string name="now_playing_previous">previous track</string>
+    <string name="now_playing_next">next track</string>
+    <string name="now_playing_seek">position in the track</string>
+    <string name="now_playing_more">more</string>
+    <!-- Time left in the track. -->
+    <string name="now_playing_left">−%1$s</string>
+    <string name="now_playing_track_of">track %1$d of %2$d</string>
     <string name="shuffle_albums">shuffle albums</string>
     <string name="shuffle_songs">shuffle songs</string>
     <!-- Read out on a selected album. -->

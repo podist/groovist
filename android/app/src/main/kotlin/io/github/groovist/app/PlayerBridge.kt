@@ -124,7 +124,28 @@ class Playback(
     ) = play(PlayRequest.Album(album, track))
 
     /** Plays what [request] asks for, through the session (so it gets audio focus). */
-    fun play(request: PlayRequest) {
+    fun play(request: PlayRequest) =
+        control {
+            it.setMediaItem(playItem(request))
+            it.prepare()
+            it.play()
+        }
+
+    /**
+     * Now playing's controls, through the session as the notification's are: play takes
+     * audio focus, and the session prepares a restored queue first.
+     */
+    val controls =
+        Controls(
+            play = { control { it.play() } },
+            pause = { control { it.pause() } },
+            seekTo = { ms -> control { it.seekTo(ms) } },
+            next = { control { it.seekToNext() } },
+            previous = { control { it.seekToPrevious() } },
+        )
+
+    /** Runs [action] on the controller once it's connected. */
+    private fun control(action: (MediaController) -> Unit) {
         val future = controller ?: return
         future.addListener({
             val c =
@@ -135,9 +156,16 @@ class Playback(
                 } catch (_: CancellationException) {
                     return@addListener // released meanwhile
                 }
-            c.setMediaItem(playItem(request))
-            c.prepare()
-            c.play()
+            action(c)
         }, ContextCompat.getMainExecutor(context))
     }
 }
+
+/** What the player views can do. */
+class Controls(
+    val play: () -> Unit,
+    val pause: () -> Unit,
+    val seekTo: (Long) -> Unit,
+    val next: () -> Unit,
+    val previous: () -> Unit,
+)

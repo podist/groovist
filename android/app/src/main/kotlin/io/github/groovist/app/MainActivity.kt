@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     val playing by remember {
                         (app.player?.playerState ?: MutableStateFlow(null)).map(::playingTrack).distinctUntilChanged()
                     }.collectAsState(null)
-                    Home(app.crashDir, core, scanner, playing, app.player?.playerState) { playback.play(it) }
+                    Home(app.crashDir, core, scanner, playing, app.player?.playerState, playback.controls) { playback.play(it) }
                 }
             }
         }
@@ -165,6 +165,7 @@ private fun Home(
     scanner: Scanner,
     playing: Long?,
     player: StateFlow<PlayerState?>?,
+    controls: Controls,
     play: (PlayRequest) -> Unit,
 ) {
     // Play next and add to queue go straight to Rust: they don't start playback.
@@ -181,19 +182,83 @@ private fun Home(
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
     BackHandler(enabled = !settings && stack.isNotEmpty()) { saved = saveStack(stack.dropLast(1)) }
+    // Now playing, over everything (PLY-9); back closes it first.
+    var nowPlaying by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = nowPlaying) { nowPlaying = false }
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
             .safeDrawingPadding(),
     ) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                Screens(crashDir, core, scanner, playing, player, queueing, pivot, settings, stack, push) {
+                    settings =
+                        true
+                }
+            }
+            // Under every screen while something is queued.
+            if (player != null && !nowPlaying) PlayerStrip(player, controls) { nowPlaying = true }
+        }
+        if (player != null) {
+            PlayerSheet(open = nowPlaying, onClose = { nowPlaying = false }) {
+                val state by player.collectAsState()
+                NowPlayingScreen(
+                    core,
+                    state?.now(),
+                    player,
+                    controls,
+                    nextAlbum = { core.nextAlbum() },
+                    openAlbum = {
+                        nowPlaying = false
+                        push(Screen.Album(it))
+                    },
+                    openTrack = {
+                        nowPlaying = false
+                        push(Screen.TrackDetails(it))
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** The mini player, from the player's state (four times a second while playing: only this redraws). */
+@Composable
+private fun PlayerStrip(
+    player: StateFlow<PlayerState?>,
+    controls: Controls,
+    open: () -> Unit,
+) {
+    val state by player.collectAsState()
+    val now = state?.now() ?: return
+    MiniPlayer(now, controls, open)
+}
+
+/** The library and the screens opened over it; only the top one is placed. */
+@Composable
+private fun Screens(
+    crashDir: String,
+    core: App,
+    scanner: Scanner,
+    playing: Long?,
+    player: StateFlow<PlayerState?>?,
+    queueing: Queueing,
+    pivot: PagerState,
+    settings: Boolean,
+    stack: List<Screen>,
+    push: (Screen) -> Unit,
+    openSettings: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
         val openArtist = { id: Long -> push(Screen.Artist(id)) }
         // Every layer stays composed, so the ones under the top keep their place (scroll,
         // sort, loaded lists); only the top one is placed.
         val covered = settings || stack.isNotEmpty()
         Box(Modifier.onlyIf(!covered)) {
-            Library(pivot, core, scanner, queueing, !covered, openAlbum, openArtist, { push(Screen.Search) }) { settings = true }
+            Library(pivot, core, scanner, queueing, !covered, openAlbum, openArtist, { push(Screen.Search) }, openSettings)
         }
         stack.forEachIndexed { i, screen ->
             key(i, screen) {

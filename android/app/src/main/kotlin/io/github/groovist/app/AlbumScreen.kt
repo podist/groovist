@@ -37,7 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** How strong the album page's reflection is (design notes "Album art"). */
-private const val PAGE_REFLECTION = 0.3f
+internal const val PAGE_REFLECTION = 0.3f
 
 /** The album page reads, until it loads; or the album is gone. */
 private sealed interface Loaded {

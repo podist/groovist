@@ -256,7 +256,7 @@ private fun FormatsGroup(
  * Follows the player: a new track, stream or device gives a new path.
  */
 @Composable
-private fun signalPath(
+internal fun signalPath(
     core: App,
     player: StateFlow<PlayerState?>?,
     mine: (Long) -> Boolean,
@@ -337,32 +337,43 @@ private fun SignalPathGroup(p: SignalPath) {
             false -> stringResource(R.string.signal_not_mixed)
             null -> stringResource(R.string.signal_mixed_unknown)
         }
-    val rate =
-        when (val r = p.androidRate) {
-            AndroidRate.Kept -> stringResource(R.string.signal_rate_kept, khz(p.outputRate))
-            is AndroidRate.Resampled ->
-                r.rate?.let { stringResource(R.string.signal_rate_to, khz(it)) }
-                    ?: stringResource(R.string.signal_rate_changed)
-            AndroidRate.Unknown -> stringResource(R.string.signal_rate_unknown)
+    SettingRow(stringResource(R.string.signal_android), "$mixed · ${androidRate(p) ?: stringResource(R.string.signal_rate_unknown)}")
+    SettingRow(stringResource(R.string.signal_output), p.device?.let { device(it) } ?: unknown)
+}
+
+/** What Android does to the rate; null if unknown. */
+@Composable
+private fun androidRate(p: SignalPath): String? =
+    when (val r = p.androidRate) {
+        AndroidRate.Kept -> stringResource(R.string.signal_rate_kept, khz(p.outputRate))
+        is AndroidRate.Resampled ->
+            r.rate?.let { stringResource(R.string.signal_rate_to, khz(it)) }
+                ?: stringResource(R.string.signal_rate_changed)
+        AndroidRate.Unknown -> null
+    }
+
+/** "usb audio · Studio 24c". */
+@Composable
+private fun device(device: OutputDevice): String {
+    val kind =
+        when (device.kind) {
+            DeviceKind.SPEAKER -> stringResource(R.string.device_speaker)
+            DeviceKind.WIRED -> stringResource(R.string.device_wired)
+            DeviceKind.BLUETOOTH -> stringResource(R.string.device_bluetooth)
+            DeviceKind.USB -> stringResource(R.string.device_usb)
+            DeviceKind.OTHER -> stringResource(R.string.device_other)
         }
-    SettingRow(stringResource(R.string.signal_android), "$mixed · $rate")
-    val device = p.device
-    SettingRow(
-        stringResource(R.string.signal_output),
-        if (device == null) {
-            unknown
-        } else {
-            val kind =
-                when (device.kind) {
-                    DeviceKind.SPEAKER -> stringResource(R.string.device_speaker)
-                    DeviceKind.WIRED -> stringResource(R.string.device_wired)
-                    DeviceKind.BLUETOOTH -> stringResource(R.string.device_bluetooth)
-                    DeviceKind.USB -> stringResource(R.string.device_usb)
-                    DeviceKind.OTHER -> stringResource(R.string.device_other)
-                }
-            device.name?.let { "$kind · $it" } ?: kind
-        },
-    )
+    return device.name?.let { "$kind · $it" } ?: kind
+}
+
+/**
+ * The signal path on one line, for now playing: the rate as it reaches the output, then
+ * the output ("resampled to 48 kHz · usb audio · Studio 24c"). What isn't known is left out.
+ */
+@Composable
+internal fun signalLine(p: SignalPath): String? {
+    val rate = p.appResampledTo?.let { stringResource(R.string.signal_rate_to, khz(it)) } ?: androidRate(p)
+    return listOfNotNull(rate, p.device?.let { device(it) }).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable

@@ -544,6 +544,9 @@ internal fun Reflection(
     }
 }
 
+/** The largest art whose [Reflection] still fits under it in [height]. */
+internal fun reflectedSide(height: Dp): Dp = (height - Grid.reflectionGap) / (1 + Grid.REFLECTION_DEPTH)
+
 /** Decoded thumbnails, kept while there's room (an eighth of the heap). */
 private val thumbnails =
     object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
