@@ -31,13 +31,14 @@ Playback and controls:
 Gapless and rates:
 
 - [x] A live album or continuous mix crosses its track boundaries with no click or gap (PLY-5).
-- [ ] An album that changes sample rate (e.g. 44.1 to 96 kHz) has only a short gap at the change (PLY-4).
-- [ ] AAC (`.m4a`) and Opus files play.
+- [x] An album that changes sample rate (e.g. 44.1 to 96 kHz) has only a short gap at the change (PLY-4).
+- [x] AAC (`.m4a`) and Opus files play.
 
 ReplayGain and the equalizer:
-- [ ] Tracks with ReplayGain tags play at an even level; `off` makes the difference heard (PLY-6).
+
+- [x] Tracks with ReplayGain tags play at an even level; `off` makes the difference heard (PLY-6).
   Checked in detail by the ReplayGain test plan below.
-- [ ] Settings → playback → equalizer opens the phone's equalizer, and its changes are heard (PLY-7).
+- [x] Settings → playback → equalizer opens the phone's equalizer, and its changes are heard (PLY-7).
 
 Signal path (album page → format line, while a track of the album plays; DET-4, DET-5):
 - [ ] Phone speaker: output "phone speaker", Android's rate as the phone's mixer rate.
@@ -49,7 +50,7 @@ Signal path (album page → format line, while a track of the album plays; DET-4
 ## ReplayGain test plan (PLY-6)
 
 `scripts/test-album.sh` makes three albums, "groovist test: ReplayGain 1 to 3": the same
-chord at different levels and tags, each track 8 s. Every test is a level match: a test track
+chord at different levels and tags, each track 8 s. Signed off by the user 2026-12-22: it works as intended. Every test is a level match: a test track
 should sound exactly as loud as its reference. Every mistake would be 6 dB or more, which is
 plain to hear (unlike "about right"). Each track's title says what it should match.
 Settings → playback sets the mode and the preamp. A change is heard within about 4 s (the
@@ -58,15 +59,17 @@ buffered audio plays out first).
 Until the block queue (M3), everything plays as an album, so `smart` behaves like `album`.
 
 Album 1, modes (preamp 0): A reference, the test track, B reference.
-- [ ] `track`: the test track sounds as loud as A.
-- [ ] `album`: the test track sounds as loud as B (6 dB quieter than A).
-- [ ] `smart`: as `album`.
-- [ ] `off`: the test track is the loudest of the three.
+
+- [x] `track`: the test track sounds as loud as A.
+- [x] `album`: the test track sounds as loud as B (6 dB quieter than A).
+- [x] `smart`: as `album`.
+- [x] `off`: the test track is the loudest of the three.
 
 Album 2, fallbacks and formats (preamp 0): a reference, then a FLAC with only an album gain,
 a FLAC with only a track gain, an Opus with an R128 gain, and an MP3 with ID3 gains.
-- [ ] `track` and `album`: all five tracks sound equally loud.
-- [ ] `off`: the four test tracks are louder than the reference.
+
+- [x] `track` and `album`: all five tracks sound equally loud.
+- [x] `off`: the four test tracks are louder than the reference.
 
 Album 3, peaks and preamp (mode `track` or `album`):
 1. reference, untagged: never changes
@@ -82,12 +85,13 @@ Album 3, peaks and preamp (mode `track` or `album`):
 | +12 dB | ref | = ref | = ref | 12 dB louder |
 | `off` (any preamp) | ref | 6 dB quieter | = ref | 6 dB louder |
 
-- [ ] Every row of the table holds.
-- [ ] Changing the preamp while track 4 plays changes its level within about 4 s.
+- [x] Every row of the table holds.
+- [x] Changing the preamp while track 4 plays changes its level within about 4 s.
 
 Album "groovist test: ReplayGain", real loudness (two tracks 20 dB apart, tagged from
 measured loudness):
-- [ ] Any mode but `off`: both tracks sound equally loud. `off`: the second is far quieter.
+
+- [x] Any mode but `off`: both tracks sound equally loud. `off`: the second is far quieter.
 
 groovist's own scanner and gain code give exactly these levels for these files (checked
 2026-12-22). A mismatch on the phone is a bug in playback, not in the test files. One
