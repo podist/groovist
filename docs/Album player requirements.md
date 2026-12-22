@@ -77,6 +77,8 @@ The two ways in are album and artist → album. The album grid sorts newest firs
 | BRW-9 | A tap on an album’s art plays it; a tap on a track plays the album from that track. | Must |
 | BRW-10 | Long-press selection of albums offers `play next`, `add to queue` and `add to playlist`. | Must |
 | BRW-11 | A `search` button finds albums, artists and tracks in the library, with results as you type. | Should |
+| BRW-12 | The user picks the accent color in settings → look, from Metro's accents (as podist). | Must |
+| BRW-13 | Album pages, and artist pages, can take their accent from a prominent color in the album's artwork instead, as a setting (the user's idea, 2026-12-21). | Should (stretch) |
 
 ## Playback and fidelity
 

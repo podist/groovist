@@ -96,8 +96,9 @@ M3 connects browsing to playback through the block queue, which makes the app us
 - `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4).
 - Now playing sheet, mini player and the queue screen.
 - Fine scrubbing and a toggle-able waveform in now playing, for studying a passage (PLY-12, PLY-13).
+- Settings → look with the accent picker (BRW-12); stretch: album and artist pages take their accent from the artwork (BRW-13).
 
-Closes: BRW-9, BRW-10, QUE-1 to QUE-3, QUE-5 to QUE-9 (library and artist views), PLY-9, PLY-11 to PLY-13.
+Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 (library and artist views), PLY-9, PLY-11 to PLY-13.
 
 **Exit criteria**
 
