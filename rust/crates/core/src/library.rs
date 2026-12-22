@@ -249,6 +249,14 @@ fn year_of(date: Option<&str>) -> Option<u32> {
     date.and_then(|d| d.get(..4)?.parse().ok())
 }
 
+/// A track's title: its TITLE tag, else its file name without the extension.
+pub(crate) fn title_or_file_name(title: Option<String>, rel_path: &str) -> String {
+    title.unwrap_or_else(|| {
+        let file = rel_path.rsplit('/').next().unwrap_or(rel_path);
+        file.rsplit_once('.').map_or(file, |(s, _)| s).to_owned()
+    })
+}
+
 /// The value every item shares, if they all have the same one.
 fn shared<T: PartialEq + Clone>(mut items: impl Iterator<Item = Option<T>>) -> Option<T> {
     let first = items.next()??;
@@ -310,9 +318,6 @@ impl Db {
         let mut rows = stmt.query([id])?;
         while let Some(r) = rows.next()? {
             let path: String = r.get(3)?;
-            let file = path.rsplit('/').next().unwrap_or(&path);
-            let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-            let title: Option<String> = r.get(8)?;
             let artist: Option<String> = r.get(9)?;
             formats.push((
                 r.get::<_, Option<String>>(5)?,
@@ -323,7 +328,7 @@ impl Db {
                 id: r.get(0)?,
                 disc: r.get::<_, Option<u32>>(1)?.unwrap_or(1),
                 number: r.get(2)?,
-                title: title.unwrap_or_else(|| stem.to_owned()),
+                title: title_or_file_name(r.get(8)?, &path),
                 artist: artist.filter(|a| page.compilation || fold(a) != fold(&page.artist)),
                 duration_ms: u64::try_from(r.get::<_, Option<i64>>(4)?.unwrap_or(0)).unwrap_or(0),
             });

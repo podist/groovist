@@ -15,13 +15,18 @@ use groovist_core::group;
 use groovist_core::library;
 use groovist_core::scan;
 
+mod details;
 mod gain;
 mod player;
 
+pub use details::{
+    AlbumFormats, AndroidRate, AudioFormat, DeviceKind, FormatTrack, OutputDevice, SignalPath,
+    TrackDetails,
+};
 use gain::{Gained, Level};
 pub use gain::{ReplayGain, ReplayGainMode};
 use player::{Library, Player};
-pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueTrack};
+pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueTrack, StreamInfo};
 use tonearm::decode::{DecodeOptions, Decoder, SymphoniaDecoder};
 use tonearm::sink::Sink;
 
@@ -1471,6 +1476,59 @@ mod tests {
                 assert!(Instant::now() < until, "waited for {what}: {s:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        #[test]
+        fn details_and_the_signal_path() {
+            let (app, _events, album) = album(
+                "details",
+                &[("01 - One", 44_100, 2000), ("02 - Two", 96_000, 300)],
+            );
+            app.play_album(album, None);
+            app.play();
+            // Reported once heard, at the track's own rate.
+            let s = wait(&app, "a stream", |s| s.stream.is_some());
+            let stream = s.stream.unwrap();
+            assert_eq!(
+                (
+                    stream.decoded_rate,
+                    stream.decoded_channels,
+                    stream.output_rate
+                ),
+                (44_100, 2, 44_100)
+            );
+            // The null output names no device and no sharing mode.
+            assert_eq!((stream.device_id, stream.mixed), (None, None));
+            let one = s.queue[0].id;
+            let path = app.signal_path(one, stream, None).unwrap().unwrap();
+            assert_eq!(path.file.codec.as_deref(), Some("pcm"));
+            assert_eq!(path.file.bit_depth, Some(16));
+            assert_eq!(path.app_resampled_to, None);
+            assert_eq!(path.android_rate, AndroidRate::Unknown);
+            // A device that refused 44.1 kHz: the app resampled to 48.
+            let resampled = StreamInfo {
+                output_rate: 48_000,
+                ..stream
+            };
+            let path = app.signal_path(one, resampled, None).unwrap().unwrap();
+            assert_eq!(path.app_resampled_to, Some(48_000));
+            assert_eq!(app.signal_path(-1, stream, None).unwrap(), None);
+
+            let d = app.track_details(one).unwrap().unwrap();
+            assert_eq!(d.title, "One");
+            assert_eq!(d.container.as_deref(), Some("wav"));
+            assert_eq!(d.lossless, Some(true));
+            assert_eq!(d.path, "Band/2020 - Record/01 - One.wav");
+            assert_eq!(app.track_details(-1).unwrap(), None);
+
+            let f = app.album_formats(album).unwrap().unwrap();
+            assert_eq!(f.common.sample_rate, Some(44_100));
+            assert_eq!(f.common_count, 1);
+            assert_eq!(
+                f.tracks.iter().map(|t| t.differs).collect::<Vec<_>>(),
+                [false, true]
+            );
+            assert_eq!(app.album_formats(-1).unwrap(), None);
         }
 
         #[test]

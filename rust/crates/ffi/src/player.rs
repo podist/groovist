@@ -87,6 +87,25 @@ pub struct PlayerState {
     pub underruns: u64,
     /// Times the device ran dry because the audio callback came late.
     pub xruns: u64,
+    /// The playing track's way to the output, for the signal path (DET-4); `None` before
+    /// the output has opened.
+    pub stream: Option<StreamInfo>,
+}
+
+/// How the playing track reaches the output (DET-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct StreamInfo {
+    /// The decoder's output: float samples at the file's rate.
+    pub decoded_rate: u32,
+    pub decoded_channels: u32,
+    /// The stream Android was handed; at another rate than the decoded one, the app
+    /// resamples (the device refused the file's).
+    pub output_rate: u32,
+    pub output_channels: u32,
+    /// Android's id of the output device (an `AudioDeviceInfo`'s), if it says.
+    pub device_id: Option<i32>,
+    /// Whether Android mixes the stream with others (shared), if it says.
+    pub mixed: Option<bool>,
 }
 
 impl PlayerState {
@@ -100,6 +119,7 @@ impl PlayerState {
         last_command: 0,
         underruns: 0,
         xruns: 0,
+        stream: None,
     };
 }
 
@@ -248,6 +268,8 @@ struct Entry {
     index: usize,
     start_ms: u64,
     duration_ms: Option<u64>,
+    /// As decoded.
+    format: tonearm::decode::Format,
 }
 
 /// The control thread's state.
@@ -445,6 +467,7 @@ impl Control {
                             index,
                             start_ms: 0,
                             duration_ms: decoder.duration_ms(),
+                            format: decoder.format(),
                         },
                     );
                     let item = Item {
@@ -543,10 +566,30 @@ impl Control {
 
     /// Builds the state from the engine's and publishes it if it changed (or `always`).
     /// Returns whether playback is active (for the tick rate).
+    /// The current entry's way out, once it's heard: before that the stream may still be
+    /// one about to reopen at its rate.
+    fn stream_info(&self, entry: Option<&Entry>, heard: bool) -> Option<StreamInfo> {
+        let entry = entry.filter(|_| heard)?;
+        let sink = self.engine.as_ref()?.sink_info();
+        (sink.sample_rate > 0).then(|| StreamInfo {
+            decoded_rate: entry.format.sample_rate,
+            decoded_channels: u32::from(entry.format.channels),
+            output_rate: sink.sample_rate,
+            output_channels: u32::from(sink.channels),
+            device_id: sink.device_id,
+            mixed: sink
+                .sharing
+                .map(|s| s == tonearm::sink::SharingMode::Shared),
+        })
+    }
+
     fn publish(&mut self, always: bool) -> bool {
         let status = self.follow();
         let entry = self.current.and_then(|k| self.entries.get(&k));
         let index = entry.and_then(|e| u32::try_from(e.index).ok());
+        let heard = status
+            .and_then(|s| s.position)
+            .is_some_and(|p| Some(p.source) == self.current);
         let position_ms = entry.map(|e| {
             status
                 .and_then(|s| s.position)
@@ -567,6 +610,7 @@ impl Control {
             last_command: self.last_command,
             underruns: status.map_or(0, |s| s.underruns),
             xruns: status.map_or(0, |s| s.xruns),
+            stream: self.stream_info(entry, heard),
         };
         let active = matches!(
             state.state,

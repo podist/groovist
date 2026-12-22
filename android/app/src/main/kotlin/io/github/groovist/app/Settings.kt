@@ -231,7 +231,7 @@ private fun LibrarySection(scanner: Scanner) {
  * A folder's name for people: its path on its volume ("Music/Rock"), from its key
  * (`authority/documentId`, see [Scanner]).
  */
-private fun folderName(key: String): String {
+internal fun folderName(key: String): String {
     val id = key.substringAfter('/')
     return id.substringAfter(':').ifEmpty { id }
 }

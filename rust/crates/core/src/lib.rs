@@ -5,6 +5,7 @@
 pub mod art;
 pub mod crash;
 pub mod db;
+pub mod details;
 pub mod folders;
 pub mod from_path;
 pub mod group;
