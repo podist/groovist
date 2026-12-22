@@ -110,7 +110,7 @@ The art as large as fits, on its reflection; the title at 28 sp Light; the artis
 
 A sheet that slides up from the mini player, as in podist: the artist as a ghost title; the art on its reflection over the same art blurred and darkened; the track title (opens details) and the album (opens it); the seek bar and times; “track 3 of 11” and the format line; then back · play/pause · forward in thin rings. A `queue` action at the foot opens the queue.
 
-For a musician or close listener working on a passage (PLY-12, PLY-13): the seek bar allows fine scrubbing, and a toggle shows the track’s waveform. Both are designed in M3; the waveform's peaks come from the Rust core, decoded once per track.
+For a musician or close listener working on a passage (PLY-12, PLY-13): the seek bar allows fine scrubbing, and a toggle shows the track’s waveform. Fine scrubbing works by distance: holding the seek bar and sliding the finger down, away from it, slows the scrub in steps (full, half, quarter, fine), the current speed shown above the bar and the time updating to the second. Both are designed in M3; the waveform's peaks come from the Rust core, decoded once per track.
 
 ### Queue
 
@@ -231,7 +231,9 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 | `shuffle songs` | The whole queue is replaced by one block: every track in the current view, shuffled. |
 | `shuffle albums` | The whole queue is replaced by one block per album in the current view, in random order, each in track order. |
 
-“Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. The queue and position persist across app restarts.
+“Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. On an artist, `shuffle albums` plays only the artist's own albums, never a whole compilation it appears on, and `shuffle songs` plays every track of the artist's own albums plus the artist's own tracks from those compilations. The queue and position persist across app restarts, except a song shuffle, which lasts until the app closes; a restart goes on from the next queued album.
+
+Several albums selected and played, put next or added go in as one block each, in selection order: `play` replaces the current block with the first and puts the rest right after it. Removing the playing block in the queue screen skips to the start of the next one.
 
 ### Gapless and ReplayGain
 
@@ -353,6 +355,9 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Sort by original release date | A remaster otherwise lands in the wrong decade |
 | Queue of blocks; tapping an album replaces only the current block | The user’s rule: the rest of the queue is kept |
 | Both shuffles act on the current view and replace the whole queue | The user’s choice: a shuffle starts a new session |
+| Several albums selected go in as one block each; removing the playing block skips to the next | The user’s choice (2026-12-22): each album leaves the queue when it finishes, as any album does |
+| An artist's shuffles: its own albums, plus its own tracks from compilations for `shuffle songs` | The user’s choice (2026-12-22): a shuffle on an artist shouldn't play other artists' songs |
+| Fine scrubbing slows as the finger slides down from the seek bar | The user’s choice (2026-12-22) over a zoomed strip or nudge buttons |
 | Playlists mix whole albums and single tracks | The user’s choice; album entries follow later fixes |
 | Playlists stored in the app, protected by backup and export | The user’s choice; no M3U files in the music folders |
 | Offline by default, online features opt-in and per action | No data collection; a library crawl would leak the library |
@@ -367,6 +372,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Album and artist pages may take their accent from the artwork (BRW-13), an exception to "one accent" | The user's choice (2026-12-21): the art is what those pages are about; elsewhere the user's accent stays. Stretch goal for M3; the color must still read on black |
 | 32-bit FLAC unsupported for now (PLY-2) | The user's choice (2026-12-22): symphonia can't decode it, none are in the library; such a file is reported as damaged and skipped |
 | No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
+| A song shuffle isn't restored after a restart (PLY-11) | The user's choice (2026-12-22): a shuffle can be ephemeral. Saving its order cost a 50,000-track list in the backup and broke on re-tags and duplicate files |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources

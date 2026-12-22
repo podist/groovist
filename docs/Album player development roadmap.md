@@ -91,7 +91,7 @@ Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking resp
 
 M3 connects browsing to playback through the block queue, which makes the app usable as a daily player.
 
-- The block queue model in the Rust core, with persistence across restarts.
+- The block queue model in the Rust core, with persistence across restarts. Model done 2026-12-22 (`core/src/queue.rs`, `queue_store.rs`): blocks of albums and song shuffles, every rule as a pure operation, built from the library (albums in track order, shuffles of the library or an artist) and saved in `userdata.db`. Albums are saved by identity with an anchor track and the current track as a `track_ref`, so a saved queue follows rescans, renames, re-tags and moved files and resumes on the same song. Song shuffles aren't saved (PLY-11, the user's choice): a restart goes on from the next album. 5,000 queued albums save in 140 ms and load in 101 ms (desktop, release build), and `userdata.db` is then 640 KB (BAK-2 wants under 5 MB). Left for the player: restore the queue only once the library is scanned (after a backup restore, rematched), and refresh album blocks' tracks after a rescan.
 - Tap-to-play rules, `play next`, `add to queue`, `next album`, and album selection actions.
 - `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4).
 - Now playing sheet, mini player and the queue screen.
@@ -102,7 +102,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 **Exit criteria**
 
-- [ ] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block.
+- [x] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block (`queue::tests`, 2026-12-22: tap, several albums, play next, add, both shuffles, a block ending, next, previous, next album, skip, remove, move next, restore).
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
 - [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output.
 

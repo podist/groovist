@@ -29,7 +29,10 @@ pub enum DbError {
 }
 
 /// `userdata.db` migrations: entry `n` takes the file from version `n` to `n + 1`.
-const USERDATA: &[&str] = &[include_str!("db/userdata_v1.sql")];
+const USERDATA: &[&str] = &[
+    include_str!("db/userdata_v1.sql"),
+    include_str!("db/userdata_v2.sql"),
+];
 
 /// `library.db` migrations (table names qualified with `library.`).
 const LIBRARY: &[&str] = &[
@@ -41,6 +44,7 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v6.sql"),
     include_str!("db/library_v7.sql"),
     include_str!("db/library_v8.sql"),
+    include_str!("db/library_v9.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -49,6 +53,10 @@ pub struct Db {
     pub(crate) conn: Connection,
     /// Search's index, built on demand; a regroup drops it.
     pub(crate) search: Option<crate::library::SearchIndex>,
+    /// The queue's first block as last saved or loaded (`None` inside: the queue was empty),
+    /// and whether it's saved as the current block; `None` if the saved place is out of date.
+    /// A position save checks it to know whether the saved place still holds.
+    pub(crate) saved_block: Option<(Option<u64>, bool)>,
 }
 
 impl Db {
@@ -79,7 +87,11 @@ impl Db {
             }
             attach_library(&conn, &library)?;
         }
-        Ok(Self { conn, search: None })
+        Ok(Self {
+            conn,
+            search: None,
+            saved_block: None,
+        })
     }
 
     /// Both databases in memory, for tests.
@@ -92,7 +104,11 @@ impl Db {
         migrate(&conn, "main", USERDATA)?;
         conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
         migrate(&conn, "library", LIBRARY)?;
-        Ok(Self { conn, search: None })
+        Ok(Self {
+            conn,
+            search: None,
+            saved_block: None,
+        })
     }
 
     /// Reads a setting; `None` if it was never set.
@@ -224,7 +240,6 @@ mod tests {
                 "playlist_entry",
                 "queue_block",
                 "queue_state",
-                "queue_track",
                 "setting",
                 "track_ref"
             ]
@@ -242,8 +257,8 @@ mod tests {
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 1);
-        assert_eq!(version(&db, "library"), 8);
+        assert_eq!(version(&db, "main"), 2);
+        assert_eq!(version(&db, "library"), 9);
     }
 
     #[test]
@@ -372,7 +387,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 8);
+        assert_eq!(version(&db, "library"), 9);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
@@ -415,7 +430,6 @@ mod tests {
                    VALUES (1, 0, 'album', 1, 'A', 'X');
                  INSERT INTO queue_block (id, position, kind, playlist_id) VALUES (2, 1, 'playlist', 1);
                  INSERT INTO queue_block (id, position, kind) VALUES (3, 2, 'shuffle');
-                 INSERT INTO queue_track (block_id, position, track_ref_id) VALUES (3, 0, 1);
                  UPDATE queue_state SET block_id = 2;",
             )
             .unwrap();
@@ -428,15 +442,13 @@ mod tests {
         ] {
             assert!(db.conn.execute(bad, []).is_err(), "{bad}");
         }
-        // Deleting a playlist takes its queued block with it (and clears the current block);
-        // a block's tracks go with it.
+        // Deleting a playlist takes its queued block with it (and clears the current block).
         db.conn
             .execute_batch(
                 "DELETE FROM playlist WHERE id = 1; DELETE FROM queue_block WHERE id = 3;",
             )
             .unwrap();
         assert_eq!(count(&db, "SELECT count(*) FROM queue_block"), 1);
-        assert_eq!(count(&db, "SELECT count(*) FROM queue_track"), 0);
         assert_eq!(
             count(
                 &db,

@@ -74,7 +74,7 @@ struct Row {
 }
 
 /// Lower case without accents: how titles and names compare.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     // Lower case first: lowering some letters adds a mark ("İ" gives "i" and a dot above).
     text.to_lowercase()
         .nfd()
@@ -263,6 +263,10 @@ fn shared<T: PartialEq + Clone>(mut items: impl Iterator<Item = Option<T>>) -> O
     items.all(|x| x.as_ref() == Some(&first)).then_some(first)
 }
 
+/// An album's play order, for `ORDER BY` over `library.track t`: by disc, then track
+/// number (unnumbered last), then path. The album page and the queue share it.
+pub(crate) const ALBUM_ORDER: &str = "coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path";
+
 impl Db {
     /// An album's page, or none if there's no such album (a rescan removed it).
     ///
@@ -305,7 +309,7 @@ impl Db {
         };
         let mut formats = Vec::new();
         let mut stmt = self.conn.prepare(
-            "SELECT t.id, t.disc, t.number, t.rel_path, t.duration_ms, t.codec, t.bit_depth,
+            &("SELECT t.id, t.disc, t.number, t.rel_path, t.duration_ms, t.codec, t.bit_depth,
                     t.sample_rate,
                     (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'TITLE'
                      ORDER BY ord LIMIT 1),
@@ -313,7 +317,9 @@ impl Db {
                        (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'ARTIST'
                         ORDER BY ord))
              FROM library.track t WHERE t.album_id = ?1
-             ORDER BY coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path",
+             ORDER BY "
+                .to_owned()
+                + ALBUM_ORDER),
         )?;
         let mut rows = stmt.query([id])?;
         while let Some(r) = rows.next()? {

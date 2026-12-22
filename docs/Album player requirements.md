@@ -96,7 +96,7 @@ Every supported file plays at its full bit depth and sample rate through the app
 | PLY-8 | Playback runs as a media session with notification, lock screen and Bluetooth controls, and survives the app being closed. | Must |
 | PLY-9 | Now playing shows the artist ghost title, art with reflection over its blurred backdrop, titles, seek bar, “track N of M”, the format line and controls. | Must |
 | PLY-10 | Audio focus is handled: pause for calls, duck or pause for notifications per Android’s rules, pause when headphones are unplugged. | Must |
-| PLY-11 | The playing position and queue are restored after the app or phone restarts. | Must |
+| PLY-11 | The playing position and queue are restored after the app or phone restarts. A song shuffle is not: it lasts until the app closes, and playback restarts at the next queued album. | Must |
 | PLY-12 | Fine scrubbing in now playing: the seek bar can be moved precisely enough to find a passage to the second, for a musician or close listener studying a specific passage (the user’s idea, 2026-12-21). | Should |
 | PLY-13 | A waveform of the playing track in now playing, shown or hidden by a toggle, for finding a passage by eye (the user’s idea, 2026-12-21). | Should |
 
