@@ -233,14 +233,14 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 
 ### Gapless and ReplayGain
 
-- **Gapless** is always on. Encoder delay and padding are trimmed from MP3 (LAME header) and AAC (iTunSMPB) files. A change of sample rate between tracks forces a new output stream; the engine prepares it before the boundary to keep the gap as short as the device allows.
+- **Gapless** is always on. Encoder delay and padding are trimmed from MP3 (LAME header), AAC (the MP4 edit list, else iTunSMPB) and Opus (its pre-skip) files. The track after the one playing is always decoded ahead. A change of sample rate between tracks forces a new output stream: the engine holds the new track before its first frame, and reopens the stream at its rate once the last of the old track has been heard, so the gap is as short as the device allows.
 - **ReplayGain** follows the block: album gain for album blocks and `shuffle albums`, track gain for `shuffle songs` and single-track playlist entries. The peak value prevents clipping. Modes: off, smart (the default, as above), track, album; plus a preamp.
 
 ### Decoding and output
 
 - **Formats in 1.0:** FLAC, WAV, AIFF, ALAC, MP3, AAC, Ogg Vorbis and Opus. FLAC and WAV are the priority and are tested up to 32-bit and 384 kHz.
-- **Decoders** run in the Rust core: Rust decoders where they cover a codec, FFmpeg (LGPL) where they don’t. The same decoders run on every phone, so behaviour doesn’t depend on the phone maker’s codecs.
-- **Output** goes to Android at the file’s own sample rate, in float or 32-bit integer, so nothing in the app reduces precision. Android may still mix and resample to the device’s rate; the signal path line says so.
+- **Decoders** run in the Rust core, all of them Rust: symphonia for FLAC, WAV, AIFF, ALAC, MP3 and Vorbis, ruopus for Opus, rusty_aac for AAC (HE-AAC included), all in tonearm. No FFmpeg. The same decoders run on every phone, so behaviour doesn’t depend on the phone maker’s codecs.
+- **Output** goes to Android at the file’s own sample rate, in 32-bit float, so nothing in the app reduces precision of files up to 24-bit; a 32-bit integer file keeps 24 bits (float’s mantissa). A rate the device refuses is resampled in the app. Android may still mix and resample to the device’s rate; the signal path line says so.
 - **The engine** sits behind a Media3 `MediaLibraryService` with a custom player, so the notification, lock screen, Bluetooth controls and Android Auto all drive the same queue.
 
 ### Signal path
@@ -351,6 +351,9 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | A 19 sp list head for sort and shuffle | Long lists put bottom actions out of reach; it follows podist’s `select all` line |
 | Staggered two-column album grid with reflections | Requested look; gives depth without shadows or cards |
 | Covers in the grid and lists get an edge light and bevel instead of a reflection; reflections stay on the album page and now playing | The user’s choice (2026-12-21) after trying reflection, bevel, scroll parallax, press tilt alone, a gyroscope lean, a light that followed the phone, and combinations on their phone: the reflection didn’t come across at grid size, and the gyroscope effects weren’t worth including |
+| Rust decoders for every format: symphonia, ruopus for Opus, rusty_aac for AAC; no FFmpeg | The user's choice (2026-12-21), after a bake-off against libopus and ffmpeg: both within float rounding of the references and hundreds of times faster than real time, where building FFmpeg for two codecs would weigh far more |
+| Output in 32-bit float only, not 32-bit integer | Float carries every 24-bit file exactly, and AAudio mixes in float anyway; 32-bit integer files (rare) keep 24 bits |
+| The player opens files by the document ID the scanner saw | A provider's IDs needn't follow paths; Kotlin opens the file and hands Rust the descriptor |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources

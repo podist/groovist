@@ -3,6 +3,10 @@
 <!-- No INTERNET here: only the standard flavour's manifest adds it (PRV-8). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Background playback with its notification (PLY-8). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
     <application
         android:name=".GroovistApplication"
         android:allowBackup="true"
@@ -18,5 +22,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Not exported yet: the app's own controller is the only one until Android Auto
+             (M5) browses it; the system's media controls use the session, not the service. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <!-- How a session token finds the service, ours included. -->
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

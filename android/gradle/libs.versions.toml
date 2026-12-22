@@ -4,6 +4,7 @@ kotlin = "2.5.0"
 composeBom = "2026.12.00"
 activityCompose = "1.13.0"
 jna = "5.19.1"
+media3 = "1.11.1"
 ktlint = "15.0.0"
 junit = "4.13.2"
 
@@ -13,6 +14,7 @@ compose-foundation = { module = "androidx.compose.foundation:foundation" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 junit = { module = "junit:junit", version.ref = "junit" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -320,7 +320,7 @@ class Scanner(
         val plans =
             withContext(Dispatchers.IO) {
                 work.map { (folder, listing) ->
-                    val entries = listing.map { (path, f) -> ScanEntry(path, f.size, f.mtimeMs) }
+                    val entries = listing.map { (path, f) -> ScanEntry(path, f.size, f.mtimeMs, f.docId) }
                     Triple(folder, listing, core.planScan(folder.docId, entries))
                 }
             }
@@ -459,7 +459,7 @@ class Scanner(
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, file.docId)
         try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                core.scanFile(folder, ScanEntry(path, file.size, file.mtimeMs), pfd.fd)
+                core.scanFile(folder, ScanEntry(path, file.size, file.mtimeMs, file.docId), pfd.fd)
             }
         } catch (_: FileNotFoundException) {
             // Gone since the listing: the next scan forgets it.

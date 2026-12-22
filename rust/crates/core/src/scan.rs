@@ -19,7 +19,7 @@ use lofty::picture::PictureType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::tag::TagType;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, DbError};
 
@@ -210,6 +210,49 @@ fn picture(tagged: &TaggedFile) -> Option<Vec<u8>> {
 }
 
 impl Db {
+    /// Records the document IDs of `folder`'s whole listing (path, ID), replacing what was
+    /// there: the player opens a track by its ID. Only audio files are kept.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn note_documents(
+        &mut self,
+        folder: &str,
+        docs: &[(String, String)],
+    ) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM library.document WHERE folder = ?1", [folder])?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT OR REPLACE INTO library.document (folder, rel_path, doc_id)
+                 VALUES (?1, ?2, ?3)",
+            )?;
+            for (path, id) in docs.iter().filter(|(path, _)| is_audio(path)) {
+                insert.execute([folder, path, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Where track `id`'s file is: its folder's key and its document ID. `None` if the
+    /// track is gone, or its folder hasn't been listed since the IDs were first kept.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_document(&self, id: i64) -> Result<Option<(String, String)>, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT t.folder, d.doc_id FROM library.track t
+                 JOIN library.document d ON d.folder = t.folder AND d.rel_path = t.rel_path
+                 WHERE t.id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Takes the whole listing of `folder` (a picked folder's key): forgets the
     /// tracks no longer in it, and returns the audio files to read, new or changed, in
     /// listing order.
@@ -658,6 +701,65 @@ mod tests {
             .query_row("SELECT count(*) FROM library.tag", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tags, i64::try_from(sample().tags.len()).unwrap());
+    }
+
+    #[test]
+    fn a_tracks_document_is_from_the_latest_listing() {
+        let mut db = Db::open_in_memory().unwrap();
+        let docs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(p, d)| ((*p).to_owned(), (*d).to_owned()))
+                .collect()
+        };
+        db.store_track("f", &entry("a/1.flac", 1, 1), &sample())
+            .unwrap();
+        db.store_track("g", &entry("a/1.flac", 1, 1), &sample())
+            .unwrap();
+        let id = |folder: &str| -> i64 {
+            db.conn
+                .query_row(
+                    "SELECT id FROM library.track WHERE folder = ?1",
+                    [folder],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let (f, g) = (id("f"), id("g"));
+        // Not listed since the IDs were kept: unknown.
+        assert_eq!(db.track_document(f).unwrap(), None);
+        db.note_documents(
+            "f",
+            &docs(&[("a/1.flac", "primary:M/a/1.flac"), ("a/c.jpg", "x")]),
+        )
+        .unwrap();
+        db.note_documents("g", &docs(&[("a/1.flac", "opaque-7")]))
+            .unwrap();
+        assert_eq!(
+            db.track_document(f).unwrap(),
+            Some(("f".to_owned(), "primary:M/a/1.flac".to_owned()))
+        );
+        assert_eq!(
+            db.track_document(g).unwrap(),
+            Some(("g".to_owned(), "opaque-7".to_owned()))
+        );
+        // Images aren't kept; a new listing replaces the folder's.
+        assert_eq!(
+            rows(
+                &db,
+                "SELECT rel_path FROM library.document WHERE folder = 'f'"
+            ),
+            ["a/1.flac"]
+        );
+        db.note_documents("f", &docs(&[("a/1.flac", "moved")]))
+            .unwrap();
+        assert_eq!(db.track_document(f).unwrap().unwrap().1, "moved");
+        db.note_documents("f", &[]).unwrap();
+        assert_eq!(db.track_document(f).unwrap(), None);
+        assert_eq!(db.track_document(9999).unwrap(), None);
+        // Removing the folder forgets them.
+        db.remove_folder("g").unwrap();
+        assert_eq!(rows(&db, "SELECT rel_path FROM library.document"), NONE);
     }
 
     #[test]
