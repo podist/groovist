@@ -187,6 +187,21 @@ fn tags(tagged: &TaggedFile) -> Vec<(String, String)> {
     let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
         return Vec::new();
     };
+    let mut all = fields(tag);
+    // ReplayGain from the file's other tags too: mp3gain writes an APE tag beside the
+    // ID3v2 one. A field the main tag has wins.
+    for other in tagged.tags() {
+        for (name, value) in fields(other) {
+            if crate::replaygain::is_gain_field(&name) && !all.iter().any(|(n, _)| *n == name) {
+                all.push((name, value));
+            }
+        }
+    }
+    all
+}
+
+/// `tag`'s fields with values, by Vorbis comment name.
+fn fields(tag: &lofty::tag::Tag) -> Vec<(String, String)> {
     tag.items()
         .filter_map(|item| {
             let value = item.value().text()?.trim();

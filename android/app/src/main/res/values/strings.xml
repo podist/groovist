@@ -12,6 +12,18 @@
     <!-- Settings. -->
     <string name="settings">settings</string>
     <string name="settings_library">library</string>
+    <!-- Settings' playback section (PLY-6, PLY-7). -->
+    <string name="settings_playback">playback</string>
+    <string name="replaygain">replaygain</string>
+    <string name="replaygain_off">off</string>
+    <string name="replaygain_smart">smart: album gain for albums, track gain for single songs</string>
+    <string name="replaygain_track">track gain</string>
+    <string name="replaygain_album">album gain</string>
+    <string name="preamp">preamp</string>
+    <!-- The preamp in dB, signed: "+3 dB", "-6 dB", "0 dB". -->
+    <string name="preamp_value">%1$s dB</string>
+    <string name="equalizer">equalizer</string>
+    <string name="equalizer_value">the phone’s equalizer</string>
     <string name="folder_value">tap to remove it from the library</string>
     <string name="folder_remove_confirm">tap again to remove it and its tracks</string>
     <string name="folder_unreachable">groovist can’t open it: tap to pick it again</string>

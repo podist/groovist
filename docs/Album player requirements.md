@@ -77,6 +77,8 @@ The two ways in are album and artist → album. The album grid sorts newest firs
 | BRW-9 | A tap on an album’s art plays it; a tap on a track plays the album from that track. | Must |
 | BRW-10 | Long-press selection of albums offers `play next`, `add to queue` and `add to playlist`. | Must |
 | BRW-11 | A `search` button finds albums, artists and tracks in the library, with results as you type. | Should |
+| BRW-12 | The user picks the accent color in settings → look, from Metro's accents (as podist). | Must |
+| BRW-13 | Album pages, and artist pages, can take their accent from a prominent color in the album's artwork instead, as a setting (the user's idea, 2026-12-21). | Should (stretch) |
 
 ## Playback and fidelity
 
@@ -95,6 +97,8 @@ Every supported file plays at its full bit depth and sample rate through the app
 | PLY-9 | Now playing shows the artist ghost title, art with reflection over its blurred backdrop, titles, seek bar, “track N of M”, the format line and controls. | Must |
 | PLY-10 | Audio focus is handled: pause for calls, duck or pause for notifications per Android’s rules, pause when headphones are unplugged. | Must |
 | PLY-11 | The playing position and queue are restored after the app or phone restarts. | Must |
+| PLY-12 | Fine scrubbing in now playing: the seek bar can be moved precisely enough to find a passage to the second, for a musician or close listener studying a specific passage (the user’s idea, 2026-12-21). | Should |
+| PLY-13 | A waveform of the playing track in now playing, shown or hidden by a toggle, for finding a passage by eye (the user’s idea, 2026-12-21). | Should |
 
 ## Queue and shuffle
 

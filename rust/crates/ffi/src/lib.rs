@@ -15,8 +15,11 @@ use groovist_core::group;
 use groovist_core::library;
 use groovist_core::scan;
 
+mod gain;
 mod player;
 
+use gain::{Gained, Level};
+pub use gain::{ReplayGain, ReplayGainMode};
 use player::{Library, Player};
 pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueTrack};
 use tonearm::decode::{DecodeOptions, Decoder, SymphoniaDecoder};
@@ -314,6 +317,8 @@ pub struct App {
     /// Made by [`App::start_player`] (the playback service): the app's other screens work
     /// without it.
     player: Mutex<Option<Player>>,
+    /// The ReplayGain settings as playback applies them.
+    level: Arc<Level>,
 }
 
 #[uniffi::export]
@@ -327,10 +332,15 @@ impl App {
         let library = PathBuf::from(config.library_dir);
         let db = Db::open(&PathBuf::from(config.userdata_dir), &library)?;
         let art = Art::new(library.join("art")).map_err(|e| AppError::Read(e.to_string()))?;
+        let replaygain = ReplayGain::from_settings(
+            db.setting(gain::MODE_KEY)?.as_deref(),
+            db.setting(gain::PREAMP_KEY)?.as_deref(),
+        );
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
             art: Arc::new(art),
             player: Mutex::new(None),
+            level: Arc::new(Level::new(replaygain)),
         })
     }
 
@@ -348,6 +358,39 @@ impl App {
     /// If SQLite fails.
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
         Ok(self.db().set_setting(key, value)?)
+    }
+
+    /// The ReplayGain settings (PLY-6).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn replaygain(&self) -> Result<ReplayGain, AppError> {
+        let db = self.db();
+        Ok(ReplayGain::from_settings(
+            db.setting(gain::MODE_KEY)?.as_deref(),
+            db.setting(gain::PREAMP_KEY)?.as_deref(),
+        ))
+    }
+
+    /// Stores the ReplayGain settings; playback follows them within its buffer (about 4 s).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn set_replaygain(&self, settings: ReplayGain) -> Result<(), AppError> {
+        let settings = ReplayGain::from_settings(
+            Some(groovist_core::replaygain::Mode::from(settings.mode).key()),
+            Some(&settings.preamp_db.to_string()),
+        );
+        {
+            let db = self.db();
+            db.set_setting(
+                gain::MODE_KEY,
+                groovist_core::replaygain::Mode::from(settings.mode).key(),
+            )?;
+            db.set_setting(gain::PREAMP_KEY, &settings.preamp_db.to_string())?;
+        }
+        self.level.set(settings);
+        Ok(())
     }
 
     /// Adds a picked folder, or updates its URI if it was picked before.
@@ -793,8 +836,8 @@ impl App {
         }
         let (db, art) = (Arc::clone(&self.db), Arc::clone(&self.art));
         let album = Box::new(move |id| album_queue(&db, &art, id));
-        let db = Arc::clone(&self.db);
-        let open = Box::new(move |id| open_track(&db, opener.as_ref(), id));
+        let (db, level) = (Arc::clone(&self.db), Arc::clone(&self.level));
+        let open = Box::new(move |id| open_track(&db, opener.as_ref(), &level, id));
         *player = Some(Player::start(Library { album, open }, make_sink, events)?);
         Ok(())
     }
@@ -833,14 +876,15 @@ fn album_queue(db: &Mutex<Db>, art: &Art, id: i64) -> Result<Vec<QueueTrack>, St
 fn open_track(
     db: &Mutex<Db>,
     opener: &dyn FileOpener,
+    level: &Arc<Level>,
     id: i64,
 ) -> Result<Box<dyn Decoder>, String> {
-    let (folder, doc_id) = db
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .track_document(id)
-        .map_err(|e| e.to_string())?
-        .ok_or("not found: rescan the library")?;
+    let (document, gains) = {
+        let db = db.lock().unwrap_or_else(PoisonError::into_inner);
+        let document = db.track_document(id).map_err(|e| e.to_string())?;
+        (document, db.track_gains(id).map_err(|e| e.to_string())?)
+    };
+    let (folder, doc_id) = document.ok_or("not found: rescan the library")?;
     let fd = opener.open(folder, doc_id);
     if fd < 0 {
         return Err("can't open the file".into());
@@ -851,9 +895,15 @@ fn open_track(
         platform_codecs: false,
         mp4_gapless: true,
     };
-    SymphoniaDecoder::open_with(Box::new(file), options)
-        .map(|d| Box::new(d) as Box<dyn Decoder>)
-        .map_err(|e| e.to_string())
+    let decoder =
+        SymphoniaDecoder::open_with(Box::new(file), options).map_err(|e| e.to_string())?;
+    // Every track plays as part of its album until the block queue (M3) adds song shuffles.
+    Ok(Box::new(Gained::new(
+        Box::new(decoder),
+        gains,
+        true,
+        Arc::clone(level),
+    )))
 }
 
 /// The audio output: AAudio on Android, a silent one elsewhere (tests).
@@ -1175,6 +1225,38 @@ mod tests {
         app.set_setting("accent", "blue").unwrap();
         assert_eq!(app.setting("accent").unwrap().as_deref(), Some("blue"));
         assert!(user.join("userdata.db").exists());
+    }
+
+    #[test]
+    fn replaygain_settings_are_kept() {
+        let config = dirs("replaygain");
+        let again = AppConfig {
+            userdata_dir: config.userdata_dir.clone(),
+            library_dir: config.library_dir.clone(),
+        };
+        let app = App::new(config).unwrap();
+        assert_eq!(
+            app.replaygain().unwrap(),
+            ReplayGain {
+                mode: ReplayGainMode::Smart,
+                preamp_db: 0
+            }
+        );
+        app.set_replaygain(ReplayGain {
+            mode: ReplayGainMode::Album,
+            preamp_db: 40,
+        })
+        .unwrap();
+        drop(app);
+        // Read back by the next start, the preamp held to its range.
+        let app = App::new(again).unwrap();
+        assert_eq!(
+            app.replaygain().unwrap(),
+            ReplayGain {
+                mode: ReplayGainMode::Album,
+                preamp_db: 12
+            }
+        );
     }
 
     #[test]
