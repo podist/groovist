@@ -116,7 +116,7 @@ For a musician or close listener working on a passage (PLY-12, PLY-13): the seek
 
 ### Queue
 
-The second page of the now playing sheet, a pivot with small headers `now playing · queue` (swipe, or tap a header); the sheet always opens on now playing. A drag down past the top of the list closes the sheet, as on the player page. The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
+The second page of the now playing sheet, a pivot with small headers `now playing · queue` (swipe, or tap a header); the sheet always opens on now playing. Swiping wraps around, as every pivot does, but a header never shows a label twice: a repeat a whole loop away is hidden, fading in as a swipe brings it on (the user's ask). A drag down past the top of the list closes the sheet, as on the player page. The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
 
 ### Playlists
 
