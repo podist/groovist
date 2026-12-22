@@ -11,7 +11,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db::{Db, DbError};
-use crate::library::{ALBUM_ORDER, ReleaseGroup, fold};
+use crate::library::{ALBUM_ORDER, ReleaseGroup, fold, title_or_file_name};
 use crate::queue::{BlockKind, NewBlock, Queue, View, shuffle};
 
 impl Db {
@@ -95,6 +95,60 @@ impl Db {
         };
         shuffle(&mut ids, seed);
         self.album_blocks(&ids)
+    }
+
+    /// Album block `album` (queued with `tracks`) as the library has it now: the album its
+    /// tracks are in (a rescan can regroup them, or give a gone album's id to another), in
+    /// track order. `None` if they're all gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn album_now(&self, album: i64, tracks: &[i64]) -> Result<Option<NewBlock>, DbError> {
+        Ok(match block_album(&self.conn, album, tracks)? {
+            Some(id) => self.album_blocks(&[id])?.pop(),
+            None => None,
+        })
+    }
+
+    /// Tracks `ids` as the player shows them, in that order; ones gone are left out.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn queued_tracks(&self, ids: &[i64]) -> Result<Vec<QueuedTrack>, DbError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.rel_path, t.duration_ms, a.id, a.title, a.artist, a.cover,
+                    (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'TITLE'
+                     ORDER BY ord LIMIT 1),
+                    (SELECT group_concat(value, ', ') FROM
+                       (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'ARTIST'
+                        ORDER BY ord))
+             FROM library.track t JOIN library.album a ON a.id = t.album_id
+             WHERE t.id = ?1",
+        )?;
+        let mut out = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let row = stmt
+                .query_row([id], |r| {
+                    let path: String = r.get(0)?;
+                    let album_artist: String = r.get(4)?;
+                    Ok(QueuedTrack {
+                        id,
+                        title: title_or_file_name(r.get(6)?, &path),
+                        artist: r
+                            .get::<_, Option<String>>(7)?
+                            .unwrap_or_else(|| album_artist.clone()),
+                        album: r.get(3)?,
+                        album_id: r.get(2)?,
+                        album_artist,
+                        duration_ms: u64::try_from(r.get::<_, Option<i64>>(1)?.unwrap_or(0))
+                            .unwrap_or(0),
+                        cover: r.get(5)?,
+                    })
+                })
+                .optional()?;
+            out.extend(row);
+        }
+        Ok(out)
     }
 
     /// Saves the queue's album blocks and where it is (`position_ms` into its current track),
@@ -483,6 +537,22 @@ fn drop_unreferenced(conn: &Connection) -> Result<(), DbError> {
 /// A count or position as SQLite's integer (saturating; none come near).
 fn int<T: TryInto<i64>>(n: T) -> i64 {
     n.try_into().unwrap_or(i64::MAX)
+}
+
+/// A queued track as the player shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedTrack {
+    pub id: i64,
+    /// TITLE, else the file name without its extension.
+    pub title: String,
+    /// Its ARTIST values joined, else the album's artist.
+    pub artist: String,
+    pub album: String,
+    pub album_id: i64,
+    pub album_artist: String,
+    pub duration_ms: u64,
+    /// The album's cover thumbnail hash.
+    pub cover: Option<Vec<u8>>,
 }
 
 /// An artist's name, its own albums, and the compilations it appears on.
@@ -1031,6 +1101,32 @@ mod tests {
         assert_eq!(empty, Queue::default());
         db.save_queue_position(&empty, 0).unwrap();
         assert_eq!(blocks(&db), 2);
+    }
+
+    #[test]
+    fn queued_tracks_show_their_album() {
+        let db = library();
+        let mix = track(&db, "mix/1.flac");
+        let one = track(&db, "one/1.flac");
+        let got = db.queued_tracks(&[mix, -1, one]).unwrap();
+        assert_eq!(got.iter().map(|t| t.id).collect::<Vec<_>>(), [mix, one]);
+        assert_eq!(got[1].album, "One");
+        assert_eq!(got[1].album_artist, "Band");
+        // Its own ARTIST; none of its own: the album's. No TITLE: the file name.
+        assert_eq!((got[0].artist.as_str(), got[0].title.as_str()), ("Band", "1"));
+        assert_eq!(got[1].artist, "Band");
+        assert_eq!(got[0].album_artist, "Various Artists");
+        // The album a block holds now, after a regroup moved its tracks.
+        let two = album(&db, "Two");
+        let tracks = db.album_blocks(&[two]).unwrap()[0].tracks.clone();
+        assert_eq!(
+            db.album_now(two, &tracks).unwrap().unwrap().kind,
+            BlockKind::Album(two)
+        );
+        db.conn
+            .execute("DELETE FROM library.track WHERE album_id = ?1", [two])
+            .unwrap();
+        assert_eq!(db.album_now(two, &tracks).unwrap(), None);
     }
 
     #[test]
