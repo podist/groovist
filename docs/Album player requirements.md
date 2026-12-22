@@ -87,7 +87,7 @@ Every supported file plays at its full bit depth and sample rate through the app
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | PLY-1 | The app plays FLAC, WAV (integer and float PCM), AIFF, ALAC, MP3, AAC, Ogg Vorbis and Opus. | Must |
-| PLY-2 | FLAC and WAV play correctly at 16, 24 and 32 bits and every standard rate from 44.1 to 384 kHz. Verified with a test file set. | Must |
+| PLY-2 | FLAC and WAV play correctly at 16, 24 and 32 bits (FLAC at 16 and 24; 32-bit FLAC is unsupported for now) and every standard rate from 44.1 to 384 kHz. Verified with a test file set. | Must |
 | PLY-3 | Decoding happens in the app (Rust decoders), not in the phone’s platform codecs. | Must |
 | PLY-4 | No stage in the app reduces precision: output goes to Android in float or 32-bit integer at the file’s sample rate when the device accepts it. | Must |
 | PLY-5 | Playback is gapless within and across albums, trimming encoder delay and padding from MP3 and AAC. | Must |
