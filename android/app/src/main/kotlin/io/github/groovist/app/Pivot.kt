@@ -4,6 +4,7 @@ package io.github.groovist.app
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
@@ -259,8 +262,10 @@ private const val HEADER_REFLECTION = 0.14f
 private const val HEADER_FADE = 0.4f
 
 /**
- * Tilt on press: the item shrinks to 0.97 and tilts toward the touch point (at most 6°)
- * over 120 ms, then [onClick]. No tilt when animations are off.
+ * Tilt on press, as Windows Phone's: the item goes in (to 0.97; a small one, text, to 0.92),
+ * dims to 60% and tilts toward the touch point (at most 6°), within 50 ms. A quick tap
+ * holds that for 90 ms before [onClick], so it's seen before the screen changes; it then
+ * eases back over 120 ms. None of it when animations are off.
  */
 fun Modifier.tiltPressable(
     onClickLabel: String? = null,
@@ -272,26 +277,46 @@ fun Modifier.tiltPressable(
         val source = remember { MutableInteractionSource() }
         var pressed by remember { mutableStateOf(false) }
         var at by remember { mutableStateOf(Offset.Zero) }
+        // When the press began (uptime): a quick tap is held to [MIN_PRESS_MS].
+        var pressedAt by remember { mutableLongStateOf(0L) }
+        val off = animationsOff()
+        val scope = rememberCoroutineScope()
+
+        fun held(): Long = if (off) 0L else (MIN_PRESS_MS - (SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0L)
         LaunchedEffect(source) {
             source.interactions.collect {
                 when (it) {
                     is PressInteraction.Press -> {
                         at = it.pressPosition
+                        pressedAt = SystemClock.uptimeMillis()
                         pressed = true
                     }
-                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
+                    is PressInteraction.Release -> {
+                        val wait = held()
+                        scope.launch {
+                            delay(wait)
+                            pressed = false
+                        }
+                    }
+                    is PressInteraction.Cancel -> pressed = false
                 }
             }
         }
-        val off = animationsOff()
-        val amount by animateFloatAsState(if (pressed && !off) 1f else 0f, tween(TILT_MS), label = "tilt")
+        val amount by animateFloatAsState(
+            if (pressed && !off) 1f else 0f,
+            tween(if (pressed) PRESS_IN_MS else TILT_MS),
+            label = "tilt",
+        )
         var size by remember { mutableStateOf(IntSize.Zero) }
+        val small = with(LocalDensity.current) { SMALL_ITEM.roundToPx() }
         this
             .onSizeChanged { size = it }
             .graphicsLayer {
-                val scale = 1f - (1f - PRESSED_SCALE) * amount
+                val pressedScale = if (size.height in 1 until small) PRESSED_SCALE_SMALL else PRESSED_SCALE
+                val scale = 1f - (1f - pressedScale) * amount
                 scaleX = scale
                 scaleY = scale
+                alpha = 1f - (1f - PRESSED_ALPHA) * amount
                 if (size.width > 0 && size.height > 0) {
                     // -1..1 from the center; the pressed side goes in.
                     val dx = (at.x / size.width - 0.5f) * 2f
@@ -305,11 +330,29 @@ fun Modifier.tiltPressable(
                 indication = null,
                 onClickLabel = onClickLabel,
                 onLongClick = onLongClick,
-                onClick = onClick,
+                onClick = {
+                    // After the press has shown (at once for TalkBack, which doesn't press).
+                    val wait = held()
+                    if (wait == 0L) {
+                        onClick()
+                    } else {
+                        scope.launch {
+                            delay(wait)
+                            onClick()
+                        }
+                    }
+                },
             )
     }
 
 private const val TILT_MS = 120
+private const val PRESS_IN_MS = 50
+private const val MIN_PRESS_MS = 90L
+private const val PRESSED_ALPHA = 0.6f
+
+/** Shorter than an action row: text, which goes in further to show. */
+private val SMALL_ITEM = 64.dp
+private const val PRESSED_SCALE_SMALL = 0.92f
 private const val PRESSED_SCALE = 0.97f
 private const val MAX_TILT = 6f
 private const val CAMERA = 12f
