@@ -52,6 +52,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -68,6 +71,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
@@ -200,10 +204,50 @@ fun PlayerSheet(
                 scope.launch { if (still) offset.snapTo(0f) else offset.animateTo(0f, tween(SLIDE_MS)) }
             }
         }
+        // A list inside (the queue) takes vertical drags first: pulled down past its top, the
+        // sheet follows, and pushed back up, the sheet goes up before the list scrolls.
+        val nested =
+            remember {
+                object : NestedScrollConnection {
+                    fun drag(dy: Float): Offset {
+                        if (!isOpen) return Offset.Zero
+                        val before = offset.value
+                        val after = (before + dy / height).coerceIn(0f, 1f)
+                        scope.launch { offset.snapTo(after) }
+                        return Offset(0f, (after - before) * height)
+                    }
+
+                    override fun onPreScroll(
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ) = if (available.y < 0 &&
+                        offset.value > 0f &&
+                        source == NestedScrollSource.UserInput
+                    ) {
+                        drag(available.y)
+                    } else {
+                        Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ) = if (available.y > 0 && source == NestedScrollSource.UserInput) drag(available.y) else Offset.Zero
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        // Pulled down: settle, and the list doesn't fling.
+                        if (!isOpen || offset.value == 0f) return Velocity.Zero
+                        settle(offset.value > CLOSE_AT || available.y > flingSpeed)
+                        return available
+                    }
+                }
+            }
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { translationY = offset.value * height }
+                .nestedScroll(nested)
                 // Takes every touch, so none reaches the screen underneath. It only watches,
                 // consuming nothing, so its controls work as before.
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }

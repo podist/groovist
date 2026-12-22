@@ -116,7 +116,7 @@ For a musician or close listener working on a passage (PLY-12, PLY-13): the seek
 
 ### Queue
 
-The second page of the now playing sheet, a pivot with small headers `now playing · queue` (swipe, or tap a header); the sheet always opens on now playing. The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
+The second page of the now playing sheet, a pivot with small headers `now playing · queue` (swipe, or tap a header); the sheet always opens on now playing. A drag down past the top of the list closes the sheet, as on the player page. The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent and those played in grey; the others are collapsed album rows (a song shuffle shows as `shuffle songs` with its artist, or `all songs`). A tap on a track, or on a later block, plays from it. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom. A long shuffle shows the stretch of its tracks around the playing one.
 
 ### Playlists
 
@@ -376,7 +376,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
 | A song shuffle isn't restored after a restart (PLY-11) | The user's choice (2026-12-22): a shuffle can be ephemeral. Saving its order cost a 50,000-track list in the backup and broke on re-tags and duplicate files |
 | `next album` in the app sits in a `⋮` menu at the top right of now playing (QUE-9) | The user's choice (2026-12-22), over a text action at the foot, a long press on forward, or a fourth ring |
-| The queue is a pivot page inside the now playing sheet (`now playing · queue`), not a screen of its own (QUE-8) | The user's choice (2026-12-22): it should feel part of the player; headers over a headerless swipe or a list sliding up over the art |
+| The queue is a pivot page inside the now playing sheet (`now playing · queue`), not a screen of its own (QUE-8) | The user's choice (2026-12-22): it should feel part of the player; headers over a headerless swipe or a list sliding up over the art. Later views don't share it: lyrics (after 1.0) would replace the art, and artist info stays on the artist page |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 
 ## Sources
