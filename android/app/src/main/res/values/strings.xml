@@ -100,7 +100,7 @@
     <string name="length_track">%1$d:%2$02d</string>
     <string name="format_bits">%1$d-bit</string>
     <string name="format_khz">%1$s kHz</string>
-    <string name="format_mixed">mixed formats</string>
+    <string name="format_mixed">formats</string>
     <string name="codec_flac" translatable="false">FLAC</string>
     <string name="codec_alac" translatable="false">ALAC</string>
     <string name="codec_pcm" translatable="false">PCM</string>

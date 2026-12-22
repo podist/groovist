@@ -80,7 +80,19 @@ fn every_file_in_the_test_set_matches_ffmpeg() {
         let lossy = ["mp3-", "aac-", "opus-", "vorbis-"]
             .iter()
             .any(|p| name.starts_with(p));
+        // 32-bit FLAC is unsupported for now (PLY-2): symphonia can't decode it, and it
+        // must fail as damaged, not hang or panic.
+        let unsupported = name.starts_with("flac-32-");
         let (ours, channels, rate) = match decode(path) {
+            Err(e) if unsupported && e.starts_with("damaged") => {
+                println!("ok   {name}: unsupported, {e}");
+                continue;
+            }
+            Ok(_) if unsupported => {
+                println!("FAIL {name}: decodes now; PLY-2 can support it");
+                failures.push(name);
+                continue;
+            }
             Ok(d) => d,
             Err(e) => {
                 println!("FAIL {name}: {e}");
