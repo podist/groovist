@@ -91,7 +91,7 @@ Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking resp
 
 M3 connects browsing to playback through the block queue, which makes the app usable as a daily player.
 
-- The block queue model in the Rust core, with persistence across restarts. Model done 2026-12-22 (`core/src/queue.rs`, `queue_store.rs`): blocks of albums and song shuffles, every rule as a pure operation, built from the library (albums in track order, shuffles of the library or an artist) and saved in `userdata.db` by album identity and `track_ref`, so a saved queue follows rescans, renames and moved files. A 50,000-track shuffle saves in 0.13 s and loads in 0.03 s (desktop, release build), with indexes added on every `track_ref` reference (it took 38 s without them).
+- The block queue model in the Rust core, with persistence across restarts. Model done 2026-12-22 (`core/src/queue.rs`, `queue_store.rs`): blocks of albums and song shuffles, every rule as a pure operation, built from the library (albums in track order, shuffles of the library or an artist) and saved in `userdata.db`. Albums are saved by identity with an anchor track, a song shuffle as its view and seed (drawn again on load), and the current track as a `track_ref`, so a saved queue follows rescans, renames, re-tags and moved files and resumes on the same song. With 5,000 album blocks queued, the whole `userdata.db` is 650 KB (BAK-2); saving a 50,000-track shuffle takes under a millisecond.
 - Tap-to-play rules, `play next`, `add to queue`, `next album`, and album selection actions.
 - `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4).
 - Now playing sheet, mini player and the queue screen.

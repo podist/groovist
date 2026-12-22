@@ -228,7 +228,6 @@ mod tests {
                 "playlist_entry",
                 "queue_block",
                 "queue_state",
-                "queue_track",
                 "setting",
                 "track_ref"
             ]
@@ -418,8 +417,7 @@ mod tests {
                  INSERT INTO queue_block (id, position, kind, track_ref_id, title, artist)
                    VALUES (1, 0, 'album', 1, 'A', 'X');
                  INSERT INTO queue_block (id, position, kind, playlist_id) VALUES (2, 1, 'playlist', 1);
-                 INSERT INTO queue_block (id, position, kind) VALUES (3, 2, 'shuffle');
-                 INSERT INTO queue_track (block_id, position, track_ref_id) VALUES (3, 0, 1);
+                 INSERT INTO queue_block (id, position, kind, seed) VALUES (3, 2, 'shuffle', 7);
                  UPDATE queue_state SET block_id = 2;",
             )
             .unwrap();
@@ -432,15 +430,13 @@ mod tests {
         ] {
             assert!(db.conn.execute(bad, []).is_err(), "{bad}");
         }
-        // Deleting a playlist takes its queued block with it (and clears the current block);
-        // a block's tracks go with it.
+        // Deleting a playlist takes its queued block with it (and clears the current block).
         db.conn
             .execute_batch(
                 "DELETE FROM playlist WHERE id = 1; DELETE FROM queue_block WHERE id = 3;",
             )
             .unwrap();
         assert_eq!(count(&db, "SELECT count(*) FROM queue_block"), 1);
-        assert_eq!(count(&db, "SELECT count(*) FROM queue_track"), 0);
         assert_eq!(
             count(
                 &db,

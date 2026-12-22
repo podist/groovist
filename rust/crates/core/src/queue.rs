@@ -5,14 +5,21 @@
 //! This is the model alone, in library track ids: the player follows it, and
 //! [`crate::db::Db`] builds blocks from the library and keeps the queue across restarts.
 
+/// What a shuffle draws from (QUE-5, QUE-6): the list it was started from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Library,
+    Artist(i64),
+}
+
 /// What a block is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockKind {
     /// A library album, in track order (also each block of `shuffle albums`).
     Album(i64),
-    /// `shuffle songs`: tracks in shuffled order, from the view named (an artist's name;
-    /// `None` for the whole library).
-    Shuffle(Option<String>),
+    /// `shuffle songs`: the tracks of `view`, shuffled from `seed` (so drawing it again
+    /// from an unchanged library gives the same order).
+    Shuffle { view: View, seed: u64 },
 }
 
 /// One block: what it is and its tracks in play order.
@@ -306,7 +313,10 @@ mod tests {
 
     fn songs(tracks: &[i64]) -> NewBlock {
         NewBlock {
-            kind: BlockKind::Shuffle(None),
+            kind: BlockKind::Shuffle {
+                view: View::Library,
+                seed: 1,
+            },
             tracks: tracks.to_vec(),
         }
     }
@@ -318,7 +328,7 @@ mod tests {
             .iter()
             .map(|b| match b.kind {
                 BlockKind::Album(a) => a,
-                BlockKind::Shuffle(_) => 0,
+                BlockKind::Shuffle { .. } => 0,
             })
             .collect();
         (ids, q.current().map(|(_, t)| t))
