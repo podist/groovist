@@ -13,6 +13,10 @@ with the date and what was seen; anything that fails goes back to Claude.
 
 ## M2 Playback engine
 
+`scripts/test-album.sh` makes two albums in `build/test-albums` for the open lines: a
+continuous chord across a 44.1 → 96 → 44.1 kHz change, AAC and Opus, and two ReplayGain-tagged
+tracks 20 dB apart. Its header says what to listen for.
+
 Signed off by the user 2026-12-22 as ticked. The open lines are carried to M3: they are
 easier to judge with the now playing view, which will show the playing format and rate.
 
