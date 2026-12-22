@@ -59,6 +59,7 @@ impl Db {
         tx.execute("DELETE FROM library.track WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM library.unreadable WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM library.image WHERE folder = ?1", [doc_id])?;
+        tx.execute("DELETE FROM library.document WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM folder WHERE doc_id = ?1", [doc_id])?;
         tx.commit()?;
         Ok(())

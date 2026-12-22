@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+package io.github.groovist.app
+
+import android.content.ComponentName
+import android.content.Context
+import android.provider.DocumentsContract
+import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import io.github.groovist.app.core.App
+import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.FileOpener
+import io.github.groovist.app.core.PlayerEvents
+import io.github.groovist.app.core.PlayerState
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.FileNotFoundException
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+
+private const val TAG = "groovist"
+
+/**
+ * Receives the Rust player's callbacks (on its thread) as flows, which the UI and the
+ * playback service collect on the main thread.
+ */
+class PlayerFlows : PlayerEvents {
+    private val state = MutableStateFlow<PlayerState?>(null)
+
+    // Events, not state: the same failure twice must reach collectors twice.
+    private val errors =
+        MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The latest player state; null until Rust reports one. */
+    val playerState: StateFlow<PlayerState?> = state.asStateFlow()
+
+    /** Tracks that couldn't play (they're skipped), and audio output failures. */
+    val playbackErrors: SharedFlow<String> = errors.asSharedFlow()
+
+    override fun playerState(state: PlayerState) {
+        val before = this.state.value
+        // For long listening tests: `adb logcat -s groovist` shows each rise.
+        if (state.underruns > (before?.underruns ?: 0uL) || state.xruns > (before?.xruns ?: 0uL)) {
+            Log.w(TAG, "underruns ${state.underruns}, xruns ${state.xruns}, track ${state.index} at ${state.positionMs} ms")
+        }
+        this.state.value = state
+    }
+
+    override fun playbackError(message: String) {
+        Log.w(TAG, "playback: $message")
+        errors.tryEmit(message)
+    }
+}
+
+/**
+ * Opens library files for the Rust player, which can't: the folder grants are the app's.
+ * Called on the player's thread.
+ */
+class DocumentOpener(
+    private val context: Context,
+    private val core: App,
+) : FileOpener {
+    override fun open(
+        folder: String,
+        docId: String,
+    ): Int {
+        val tree =
+            try {
+                core
+                    .folders()
+                    .firstOrNull { it.docId == folder }
+                    ?.treeUri
+                    ?.toUri()
+            } catch (_: AppException) {
+                null
+            } ?: return -1
+        return try {
+            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+            context.contentResolver.openFileDescriptor(uri, "r")?.detachFd() ?: -1
+        } catch (_: FileNotFoundException) {
+            -1 // moved or deleted since the scan
+        } catch (_: SecurityException) {
+            -1 // the folder's grant is gone
+        } catch (_: IllegalArgumentException) {
+            -1 // the provider doesn't know the ID
+        }
+    }
+}
+
+/**
+ * The app's handle on the playback service: albums play through Media3, so the session
+ * (notification, lock screen, Bluetooth) follows. Connected while the activity is started.
+ */
+class Playback(
+    private val context: Context,
+) {
+    private var controller: ListenableFuture<MediaController>? = null
+
+    fun connect() {
+        if (controller != null) return
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        controller = MediaController.Builder(context, token).buildAsync()
+    }
+
+    fun release() {
+        controller?.let(MediaController::releaseFuture)
+        controller = null
+    }
+
+    /** Plays album [album] from track [track] (its first if null). */
+    fun play(
+        album: Long,
+        track: Long?,
+    ) {
+        val future = controller ?: return
+        future.addListener({
+            val c =
+                try {
+                    future.get()
+                } catch (_: ExecutionException) {
+                    return@addListener // the service couldn't start (no core)
+                } catch (_: CancellationException) {
+                    return@addListener // released meanwhile
+                }
+            c.setMediaItem(playItem(album, track))
+            c.prepare()
+            c.play()
+        }, ContextCompat.getMainExecutor(context))
+    }
+}

@@ -40,6 +40,7 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v5.sql"),
     include_str!("db/library_v6.sql"),
     include_str!("db/library_v7.sql"),
+    include_str!("db/library_v8.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -234,6 +235,7 @@ mod tests {
                 "album",
                 "album_artist",
                 "artist",
+                "document",
                 "image",
                 "tag",
                 "track",
@@ -241,7 +243,7 @@ mod tests {
             ]
         );
         assert_eq!(version(&db, "main"), 1);
-        assert_eq!(version(&db, "library"), 7);
+        assert_eq!(version(&db, "library"), 8);
     }
 
     #[test]
@@ -370,7 +372,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 7);
+        assert_eq!(version(&db, "library"), 8);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
@@ -383,6 +385,7 @@ mod tests {
                 "album",
                 "album_artist",
                 "artist",
+                "document",
                 "image",
                 "tag",
                 "track",

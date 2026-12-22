@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,9 +28,14 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.App
+import io.github.groovist.app.core.PlaybackState
+import io.github.groovist.app.core.PlayerState
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
+    private val playback by lazy { Playback(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge to edge on every version, not only 15+ where it's forced, and always the dark
         // style (light icons, no light scrim): the app is black whatever the system theme.
@@ -46,7 +52,8 @@ class MainActivity : ComponentActivity() {
                 if (error != null || scanner == null || core == null) {
                     StartupError(error.orEmpty())
                 } else {
-                    Home(app.crashDir, core, scanner)
+                    val state by (app.player?.playerState ?: MutableStateFlow(null)).collectAsState()
+                    Home(app.crashDir, core, scanner, playingTrack(state), playback::play)
                 }
             }
         }
@@ -54,9 +61,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        playback.connect()
         // On app open, at most every five minutes (LIB-3).
         (application as GroovistApplication).scanner?.scanIfDue()
     }
+
+    override fun onStop() {
+        playback.release()
+        super.onStop()
+    }
+}
+
+/** The track playing or paused, if any: its title shows in the accent. */
+private fun playingTrack(state: PlayerState?): Long? {
+    if (state == null || state.state == PlaybackState.IDLE) return null
+    return state.index?.let { state.queue.getOrNull(it.toInt()) }?.id
 }
 
 /** The core couldn't start: say why, in place of the library. */
@@ -117,6 +136,8 @@ private fun Home(
     crashDir: String,
     core: App,
     scanner: Scanner,
+    playing: Long?,
+    play: (album: Long, track: Long?) -> Unit,
 ) {
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
@@ -143,7 +164,7 @@ private fun Home(
             key(i, screen) {
                 Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
                     when (screen) {
-                        is Screen.Album -> AlbumScreen(core, screen.id, openArtist)
+                        is Screen.Album -> AlbumScreen(core, screen.id, playing, { play(screen.id, it) }, openArtist)
                         is Screen.Artist -> ArtistScreen(core, screen.id, openAlbum)
                         Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
                     }

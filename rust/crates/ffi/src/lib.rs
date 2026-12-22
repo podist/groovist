@@ -4,9 +4,9 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::os::fd::{BorrowedFd, RawFd};
+use std::os::fd::{BorrowedFd, FromRawFd, RawFd};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use groovist_core::art::{self, Art, ArtError};
 use groovist_core::db::{Db, DbError};
@@ -15,7 +15,22 @@ use groovist_core::group;
 use groovist_core::library;
 use groovist_core::scan;
 
+mod player;
+
+use player::{Library, Player};
+pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueTrack};
+use tonearm::decode::{DecodeOptions, Decoder, SymphoniaDecoder};
+use tonearm::sink::Sink;
+
 uniffi::setup_scaffolding!();
+
+/// Opens a library file for the player (only Kotlin can: the folder grants are its).
+#[uniffi::export(with_foreign)]
+pub trait FileOpener: Send + Sync {
+    /// Opens document `doc_id` of picked folder `folder` (its key) for reading, and gives up
+    /// the descriptor: Rust closes it. -1 if it can't be opened.
+    fn open(&self, folder: String, doc_id: String) -> i32;
+}
 
 /// The app's version.
 #[uniffi::export]
@@ -63,6 +78,8 @@ pub struct ScanEntry {
     pub size: u64,
     /// Last modified, in ms since 1970.
     pub mtime_ms: i64,
+    /// The provider's document ID, to open it by.
+    pub doc_id: String,
 }
 
 /// An image an album without a cover would use, not read yet.
@@ -292,8 +309,11 @@ pub fn clear_crash_reports(dir: String) -> Result<(), AppError> {
 /// The app's Rust side: one per process, made by the Application.
 #[derive(uniffi::Object)]
 pub struct App {
-    db: Mutex<Db>,
-    art: Art,
+    db: Arc<Mutex<Db>>,
+    art: Arc<Art>,
+    /// Made by [`App::start_player`] (the playback service): the app's other screens work
+    /// without it.
+    player: Mutex<Option<Player>>,
 }
 
 #[uniffi::export]
@@ -308,8 +328,9 @@ impl App {
         let db = Db::open(&PathBuf::from(config.userdata_dir), &library)?;
         let art = Art::new(library.join("art")).map_err(|e| AppError::Read(e.to_string()))?;
         Ok(Self {
-            db: Mutex::new(db),
-            art,
+            db: Arc::new(Mutex::new(db)),
+            art: Arc::new(art),
+            player: Mutex::new(None),
         })
     }
 
@@ -539,6 +560,57 @@ impl App {
             duration_ms: p.duration_ms,
         }))
     }
+    /// Starts the player (the playback service, once): audio goes out through AAudio, and
+    /// `opener` opens the files.
+    ///
+    /// # Errors
+    /// If its thread can't be started.
+    pub fn start_player(
+        &self,
+        events: Arc<dyn PlayerEvents>,
+        opener: Arc<dyn FileOpener>,
+    ) -> Result<(), AppError> {
+        self.start_player_with(events, opener, Box::new(default_sink))
+    }
+
+    /// Plays album `album` from track `track` (its first if null), replacing what was
+    /// playing; play/pause is unchanged. Returns the command's number (see
+    /// [`PlayerState::last_command`]); 0 if the player isn't started.
+    pub fn play_album(&self, album: i64, track: Option<i64>) -> u64 {
+        self.with_player(0, |p| p.play_album(album, track))
+    }
+
+    pub fn play(&self) -> u64 {
+        self.with_player(0, Player::play)
+    }
+
+    pub fn pause(&self) -> u64 {
+        self.with_player(0, Player::pause)
+    }
+
+    pub fn seek_to(&self, ms: u64) -> u64 {
+        self.with_player(0, |p| p.seek_to(ms))
+    }
+
+    /// The album's next track; nothing at its last.
+    pub fn next_track(&self) -> u64 {
+        self.with_player(0, Player::next)
+    }
+
+    /// The track before, or this one's start once it has played 3 s (or is the first).
+    pub fn previous_track(&self) -> u64 {
+        self.with_player(0, Player::previous)
+    }
+
+    /// The queue's track at `index`.
+    pub fn skip_to(&self, index: u32) -> u64 {
+        self.with_player(0, |p| p.skip_to(index))
+    }
+
+    /// The player's last published state; idle before it's started.
+    pub fn player_state(&self) -> Option<PlayerState> {
+        self.with_player(None, |p| Some(p.state()))
+    }
 
     /// How many tracks the library holds.
     ///
@@ -559,8 +631,14 @@ impl App {
         folder: &str,
         entries: Vec<ScanEntry>,
     ) -> Result<Vec<String>, AppError> {
+        let docs: Vec<(String, String)> = entries
+            .iter()
+            .map(|e| (e.rel_path.clone(), e.doc_id.clone()))
+            .collect();
         let entries: Vec<scan::Entry> = entries.into_iter().map(Into::into).collect();
-        Ok(self.db().plan_scan(folder, &entries)?)
+        let mut db = self.db();
+        db.note_documents(folder, &docs)?;
+        Ok(db.plan_scan(folder, &entries)?)
     }
 
     /// Reads the file open as `fd` and stores it as `entry` of `folder`. Returns false if
@@ -692,6 +770,98 @@ impl App {
     fn db(&self) -> MutexGuard<'_, Db> {
         self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Runs `f` on the player; `default` before it's started.
+    fn with_player<T>(&self, default: T, f: impl FnOnce(&Player) -> T) -> T {
+        self.player
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or(default, f)
+    }
+
+    /// Starts the player with `make_sink` for audio output (tests use a silent one).
+    fn start_player_with(
+        &self,
+        events: Arc<dyn PlayerEvents>,
+        opener: Arc<dyn FileOpener>,
+        make_sink: player::SinkFactory,
+    ) -> Result<(), AppError> {
+        let mut player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
+        if player.is_some() {
+            return Ok(());
+        }
+        let (db, art) = (Arc::clone(&self.db), Arc::clone(&self.art));
+        let album = Box::new(move |id| album_queue(&db, &art, id));
+        let db = Arc::clone(&self.db);
+        let open = Box::new(move |id| open_track(&db, opener.as_ref(), id));
+        *player = Some(Player::start(Library { album, open }, make_sink, events)?);
+        Ok(())
+    }
+}
+
+/// Album `id`'s tracks, for the player.
+fn album_queue(db: &Mutex<Db>, art: &Art, id: i64) -> Result<Vec<QueueTrack>, String> {
+    let page = db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .album_page(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("album {id} is gone"))?;
+    let cover = page
+        .cover
+        .map(|h| art.path(&h).to_string_lossy().into_owned());
+    Ok(page
+        .tracks
+        .into_iter()
+        .map(|t| QueueTrack {
+            id: t.id,
+            title: t.title,
+            // Its own artist where it differs (a compilation), else the album's.
+            artist: t.artist.unwrap_or_else(|| page.artist.clone()),
+            album: page.title.clone(),
+            album_id: id,
+            album_artist: page.artist.clone(),
+            duration_ms: t.duration_ms,
+            cover_path: cover.clone(),
+        })
+        .collect())
+}
+
+/// Opens track `id` through Kotlin and makes its decoder: in the app (PLY-3), trimming
+/// encoder delay and padding (PLY-5).
+fn open_track(
+    db: &Mutex<Db>,
+    opener: &dyn FileOpener,
+    id: i64,
+) -> Result<Box<dyn Decoder>, String> {
+    let (folder, doc_id) = db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .track_document(id)
+        .map_err(|e| e.to_string())?
+        .ok_or("not found: rescan the library")?;
+    let fd = opener.open(folder, doc_id);
+    if fd < 0 {
+        return Err("can't open the file".into());
+    }
+    // SAFETY: `FileOpener::open` gives up a descriptor it opened: nothing else owns it.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let options = DecodeOptions {
+        platform_codecs: false,
+        mp4_gapless: true,
+    };
+    SymphoniaDecoder::open_with(Box::new(file), options)
+        .map(|d| Box::new(d) as Box<dyn Decoder>)
+        .map_err(|e| e.to_string())
+}
+
+/// The audio output: AAudio on Android, a silent one elsewhere (tests).
+fn default_sink() -> Box<dyn Sink> {
+    #[cfg(target_os = "android")]
+    return Box::new(tonearm_aaudio::AAudioSink::new());
+    #[cfg(not(target_os = "android"))]
+    Box::new(tonearm::null::NullSink::new(48_000, 2))
 }
 
 #[cfg(test)]
@@ -723,6 +893,7 @@ mod tests {
             rel_path: rel_path.to_owned(),
             size: 1,
             mtime_ms: 1,
+            doc_id: format!("doc:{rel_path}"),
         }
     }
 
@@ -1074,5 +1245,347 @@ mod tests {
         }));
         assert!(app.db.is_poisoned());
         app.set_setting("k", "v").unwrap();
+    }
+
+    /// The player, end to end: files scanned into the library, played as an album through
+    /// a silent output at real-time pace.
+    mod playback {
+        use super::*;
+        use std::path::Path;
+        use std::time::{Duration, Instant};
+
+        /// A 16-bit stereo WAV of `ms` of a tone at `rate`.
+        fn write_wav(path: &Path, rate: u32, ms: u32) {
+            let frames = rate * ms / 1000;
+            let mut b = Vec::new();
+            let data = frames * 4;
+            b.extend(b"RIFF");
+            b.extend((36 + data).to_le_bytes());
+            b.extend(b"WAVEfmt ");
+            b.extend(16u32.to_le_bytes());
+            b.extend(1u16.to_le_bytes());
+            b.extend(2u16.to_le_bytes());
+            b.extend(rate.to_le_bytes());
+            b.extend((rate * 4).to_le_bytes());
+            b.extend(4u16.to_le_bytes());
+            b.extend(16u16.to_le_bytes());
+            b.extend(b"data");
+            b.extend(data.to_le_bytes());
+            for i in 0..frames {
+                #[expect(clippy::cast_possible_truncation, reason = "within ±8000")]
+                let v = ((f64::from(i) * 0.05).sin() * 8000.0) as i16;
+                b.extend(v.to_le_bytes());
+                b.extend(v.to_le_bytes());
+            }
+            std::fs::write(path, b).unwrap();
+        }
+
+        #[derive(Default)]
+        struct Events {
+            states: Mutex<Vec<PlayerState>>,
+            errors: Mutex<Vec<String>>,
+        }
+
+        impl PlayerEvents for Events {
+            fn player_state(&self, state: PlayerState) {
+                self.states.lock().unwrap().push(state);
+            }
+            fn playback_error(&self, message: String) {
+                self.errors.lock().unwrap().push(message);
+            }
+        }
+
+        /// Opens documents as files under `root` (their ID is their path); IDs starting
+        /// with `bad` can't be opened.
+        struct Opener(PathBuf);
+
+        impl FileOpener for Opener {
+            fn open(&self, _folder: String, doc_id: String) -> i32 {
+                use std::os::fd::IntoRawFd;
+                if doc_id.starts_with("bad") {
+                    return -1;
+                }
+                File::open(self.0.join(doc_id)).map_or(-1, IntoRawFd::into_raw_fd)
+            }
+        }
+
+        /// An app whose library holds one album of `tracks` (name, rate, ms), and its
+        /// player started. Returns the album's id.
+        fn album(name: &str, tracks: &[(&str, u32, u32)]) -> (App, Arc<Events>, i64) {
+            album_with(
+                name,
+                tracks,
+                Box::new(|| Box::new(tonearm::null::NullSink::new(48_000, 2))),
+            )
+        }
+
+        fn album_with(
+            name: &str,
+            tracks: &[(&str, u32, u32)],
+            sink: player::SinkFactory,
+        ) -> (App, Arc<Events>, i64) {
+            use std::os::fd::AsRawFd;
+            let config = dirs(name);
+            let root = PathBuf::from(&config.library_dir).join("music");
+            std::fs::create_dir_all(root.join("Band/2020 - Record")).unwrap();
+            let app = App::new(config).unwrap();
+            app.add_folder(MusicFolder {
+                doc_id: "f".into(),
+                tree_uri: "content://t".into(),
+            })
+            .unwrap();
+            let entries: Vec<ScanEntry> = tracks
+                .iter()
+                .map(|(t, rate, ms)| {
+                    let rel = format!("Band/2020 - Record/{t}.wav");
+                    write_wav(&root.join(&rel), *rate, *ms);
+                    ScanEntry {
+                        doc_id: rel.clone(),
+                        rel_path: rel,
+                        size: 1,
+                        mtime_ms: 1,
+                    }
+                })
+                .collect();
+            let listing: Vec<ScanEntry> = entries
+                .iter()
+                .map(|e| ScanEntry {
+                    rel_path: e.rel_path.clone(),
+                    size: e.size,
+                    mtime_ms: e.mtime_ms,
+                    // A track whose name says so can't be opened.
+                    doc_id: if e.rel_path.contains("broken") {
+                        format!("bad{}", e.doc_id)
+                    } else {
+                        e.doc_id.clone()
+                    },
+                })
+                .collect();
+            app.plan_scan("f", listing).unwrap();
+            for e in entries {
+                let file = File::open(root.join(&e.doc_id)).unwrap();
+                assert!(app.scan_file("f", e, file.as_raw_fd()).unwrap());
+            }
+            app.regroup().unwrap();
+            let id = app.albums(AlbumSort::Title, true).unwrap()[0].albums[0].id;
+            let events = Arc::new(Events::default());
+            app.start_player_with(
+                Arc::clone(&events) as Arc<dyn PlayerEvents>,
+                Arc::new(Opener(root)),
+                sink,
+            )
+            .unwrap();
+            (app, events, id)
+        }
+
+        /// Waits for the player's state to satisfy `f`.
+        fn wait(app: &App, what: &str, f: impl Fn(&PlayerState) -> bool) -> PlayerState {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                let s = app.player_state().unwrap();
+                if f(&s) {
+                    return s;
+                }
+                assert!(Instant::now() < until, "waited for {what}: {s:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        #[test]
+        fn plays_an_album_through_across_rates() {
+            let (app, events, album) = album(
+                "play-through",
+                &[
+                    ("01 - One", 44_100, 300),
+                    ("02 - Two", 48_000, 300),
+                    ("03 - Three", 96_000, 300),
+                ],
+            );
+            let cmd = app.play_album(album, None);
+            app.play();
+            let s = wait(&app, "the album", |s| s.last_command >= cmd);
+            assert_eq!(s.queue.len(), 3);
+            assert_eq!(
+                s.queue.iter().map(|q| q.title.as_str()).collect::<Vec<_>>(),
+                ["One", "Two", "Three"]
+            );
+            assert_eq!(s.queue[0].album, "Record");
+            assert_eq!(s.queue[0].album_artist, "Band");
+            assert_eq!(s.queue[0].artist, "Band");
+            assert_eq!(s.index, Some(0));
+            let end = wait(&app, "the end", |s| s.state == PlaybackState::Ended);
+            assert_eq!(end.index, Some(2));
+            // Every track was heard, in order.
+            let heard: Vec<u32> = {
+                let states = events.states.lock().unwrap();
+                let mut v: Vec<u32> = states.iter().filter_map(|s| s.index).collect();
+                v.dedup();
+                v
+            };
+            assert_eq!(heard, [0, 1, 2]);
+            assert_eq!(events.errors.lock().unwrap().len(), 0);
+            assert_eq!(end.duration_ms, Some(300));
+        }
+
+        #[test]
+        fn next_previous_and_skip_to() {
+            let (app, _events, album) = album(
+                "controls",
+                &[
+                    ("01 - A", 44_100, 8000),
+                    ("02 - B", 44_100, 8000),
+                    ("03 - C", 44_100, 8000),
+                ],
+            );
+            let second = app.album_page(album).unwrap().unwrap().tracks[1].id;
+            let cmd = app.play_album(album, Some(second));
+            let s = wait(&app, "loaded", |s| s.last_command >= cmd);
+            assert_eq!(s.index, Some(1));
+            assert_eq!(s.state, PlaybackState::Paused);
+            let cmd = app.next_track();
+            assert_eq!(wait(&app, "next", |s| s.last_command >= cmd).index, Some(2));
+            // At the last track there's no next.
+            let cmd = app.next_track();
+            assert_eq!(
+                wait(&app, "no next", |s| s.last_command >= cmd).index,
+                Some(2)
+            );
+            // Early in a track: the one before.
+            let cmd = app.previous_track();
+            assert_eq!(
+                wait(&app, "previous", |s| s.last_command >= cmd).index,
+                Some(1)
+            );
+            let cmd = app.skip_to(0);
+            assert_eq!(
+                wait(&app, "skip to", |s| s.last_command >= cmd).index,
+                Some(0)
+            );
+            // The first track's previous is its start.
+            let cmd = app.previous_track();
+            assert_eq!(
+                wait(&app, "restart", |s| s.last_command >= cmd).index,
+                Some(0)
+            );
+            let cmd = app.skip_to(7);
+            assert_eq!(
+                wait(&app, "no such", |s| s.last_command >= cmd).index,
+                Some(0)
+            );
+            // Some seconds in: previous restarts it.
+            let cmd = app.seek_to(5000);
+            wait(&app, "seek", |s| {
+                s.last_command >= cmd && s.position_ms == Some(5000)
+            });
+            app.play();
+            wait(&app, "playing", |s| s.state == PlaybackState::Playing);
+            let cmd = app.previous_track();
+            let s = wait(&app, "back to the start", |s| {
+                s.last_command >= cmd && s.position_ms.is_some_and(|p| p < 3000)
+            });
+            assert_eq!(s.index, Some(0));
+            app.pause();
+            wait(&app, "paused", |s| s.state == PlaybackState::Paused);
+        }
+
+        #[test]
+        fn a_track_that_wont_open_is_reported_and_skipped() {
+            let (app, events, album) = album(
+                "broken",
+                &[
+                    ("01 - Fine", 44_100, 200),
+                    ("02 - broken", 44_100, 200),
+                    ("03 - Last", 44_100, 200),
+                ],
+            );
+            let cmd = app.play_album(album, None);
+            app.play();
+            wait(&app, "loaded", |s| s.last_command >= cmd);
+            let end = wait(&app, "the end", |s| s.state == PlaybackState::Ended);
+            assert_eq!(end.index, Some(2));
+            let errors = events.errors.lock().unwrap().clone();
+            assert_eq!(errors, ["broken: can't open the file"]);
+            // Starting on it: the next one plays instead.
+            let broken = app.album_page(album).unwrap().unwrap().tracks[1].id;
+            let cmd = app.play_album(album, Some(broken));
+            assert_eq!(
+                wait(&app, "skipped", |s| s.last_command >= cmd).index,
+                Some(2)
+            );
+            // An album that's gone: reported, nothing changes.
+            let cmd = app.play_album(9999, None);
+            assert_eq!(wait(&app, "gone", |s| s.last_command >= cmd).index, Some(2));
+            assert!(
+                events
+                    .errors
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .contains("gone")
+            );
+        }
+
+        /// A device that won't open.
+        struct NoDevice;
+
+        impl tonearm::sink::Sink for NoDevice {
+            fn open(
+                &mut self,
+                _: tonearm::sink::SinkConfig,
+            ) -> Result<tonearm::sink::SinkInfo, tonearm::sink::SinkError> {
+                Err(tonearm::sink::SinkError::NoDevice)
+            }
+            fn start(
+                &mut self,
+                _: Box<dyn tonearm::sink::RenderFn>,
+            ) -> Result<(), tonearm::sink::SinkError> {
+                Err(tonearm::sink::SinkError::NoDevice)
+            }
+            fn stop(&mut self) -> Result<(), tonearm::sink::SinkError> {
+                Ok(())
+            }
+            fn presented_frames(&self) -> Option<(u64, Instant)> {
+                None
+            }
+            fn session_id(&self) -> Option<i32> {
+                None
+            }
+        }
+
+        #[test]
+        fn no_audio_output_is_reported() {
+            let (app, events, album) = album_with(
+                "no-device",
+                &[("01 - A", 44_100, 200)],
+                Box::new(|| Box::new(NoDevice)),
+            );
+            // A second start keeps the first player.
+            app.start_player(
+                Arc::clone(&events) as Arc<dyn PlayerEvents>,
+                Arc::new(Opener(PathBuf::new())),
+            )
+            .unwrap();
+            let cmd = app.play_album(album, None);
+            app.play();
+            let s = wait(&app, "tried", |s| s.last_command >= cmd + 1);
+            assert_eq!(s.state, PlaybackState::Idle);
+            let errors = events.errors.lock().unwrap().clone();
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].starts_with("audio output"), "{errors:?}");
+        }
+
+        #[test]
+        fn without_the_player_nothing_happens() {
+            let app = App::new(dirs("no-player")).unwrap();
+            assert_eq!(app.player_state(), None);
+            assert_eq!(app.play_album(1, None), 0);
+            assert_eq!(app.play(), 0);
+            assert_eq!(app.pause(), 0);
+            assert_eq!(app.seek_to(1), 0);
+            assert_eq!(app.next_track(), 0);
+            assert_eq!(app.previous_track(), 0);
+            assert_eq!(app.skip_to(1), 0);
+        }
     }
 }

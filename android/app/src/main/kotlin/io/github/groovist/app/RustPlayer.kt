@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MIT
+@file:OptIn(UnstableApi::class)
+
+package io.github.groovist.app
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.media.audiofx.AudioEffect
+import android.os.Looper
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.util.UnstableApi
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import io.github.groovist.app.core.App
+import io.github.groovist.app.core.PlaybackState
+import io.github.groovist.app.core.PlayerState
+import io.github.groovist.app.core.QueueTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+private val COMMANDS =
+    Player.Commands
+        .Builder()
+        .addAll(
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_PREPARE,
+            Player.COMMAND_STOP,
+            Player.COMMAND_RELEASE,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+            // One item: an album from a track. The queue is Rust's, not edited from here.
+            Player.COMMAND_SET_MEDIA_ITEM,
+            Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_GET_METADATA,
+            Player.COMMAND_GET_TIMELINE,
+        ).build()
+
+/** The media item that plays album [album] from track [track]. */
+fun playItem(
+    album: Long,
+    track: Long?,
+): MediaItem = MediaItem.Builder().setMediaId(playItemId(album, track)).build()
+
+/**
+ * Media3's view of the Rust player (PLY-8). Rust owns playback and the queue (the album
+ * playing); this class forwards Media3's calls and builds Media3's state from Rust's
+ * [PlayerState] pushes. Each Rust control call returns a command number, and its future
+ * completes once a pushed state has handled it: until then Media3 shows the state it
+ * expects. Runs on the main looper, where the flows are collected.
+ */
+class RustPlayer(
+    private val context: Context,
+    private val core: App,
+    flows: PlayerFlows,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var rust: PlayerState? = flows.playerState.value
+
+    /** When [rust] arrived (elapsed realtime), to extrapolate its position from. */
+    private var rustAt = SystemClock.elapsedRealtime()
+    private val waiting = ArrayDeque<Pair<ULong, SettableFuture<Unit>>>()
+
+    /** Media3's prepared flag: false when idle (new or stopped). */
+    private var prepared = false
+    private var playWhenReady = false
+    private var playWhenReadyReason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+
+    /** Paused by a transient focus loss (a call): resumes when focus comes back. */
+    private var suppressed = false
+
+    private val focus = AudioFocus(context, ::onFocusChange)
+
+    /** The audio session the system equalizer was told about (PLY-7). */
+    private var effectSession: Int? = null
+
+    /** The album cover the notification shows, as bytes (the system UI can't read our files). */
+    private var artwork: Pair<String, ByteArray>? = null
+
+    /** Headphones unplugged or Bluetooth gone: pause before the music comes out loud (PLY-10). */
+    private val noisy =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
+            }
+        }
+
+    init {
+        // A protected system broadcast: no export flag needed.
+        context.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        scope.launch { flows.playerState.collect { it?.let(::onRustState) } }
+    }
+
+    private fun onRustState(state: PlayerState) {
+        rust = state
+        rustAt = SystemClock.elapsedRealtime()
+        updateEffects(state.audioSessionId)
+        // The album ended: nothing sounds until play again (which asks for focus anew).
+        if (state.state == PlaybackState.ENDED) focus.release()
+        while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
+            waiting.removeFirst().second.set(Unit)
+        }
+        state.queue
+            .firstOrNull()
+            ?.coverPath
+            ?.let(::loadArtwork)
+        invalidateState()
+    }
+
+    /** Reads an album's cover for the notification and lock screen (SYS-1), once. */
+    private fun loadArtwork(path: String) {
+        if (artwork?.first == path) return
+        artwork = path to ByteArray(0)
+        scope.launch {
+            val bytes =
+                try {
+                    withContext(Dispatchers.IO) { File(path).readBytes() }
+                } catch (_: IOException) {
+                    return@launch
+                }
+            if (artwork?.first == path) {
+                artwork = path to bytes
+                invalidateState()
+            }
+        }
+    }
+
+    /** Tells system equalizers which session we play on (PLY-7). */
+    private fun updateEffects(session: Int?) {
+        if (session == effectSession) return
+        effectSession?.let { sendEffect(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION, it) }
+        session?.let { sendEffect(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, it) }
+        effectSession = session
+    }
+
+    private fun sendEffect(
+        action: String,
+        session: Int,
+    ) {
+        context.sendBroadcast(
+            Intent(action)
+                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, session)
+                .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
+        )
+    }
+
+    private fun onFocusChange(change: FocusChange) {
+        when (change) {
+            FocusChange.LOSS -> if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+            FocusChange.LOSS_TRANSIENT ->
+                if (playWhenReady && !suppressed) {
+                    suppressed = true
+                    sound()
+                    invalidateState()
+                }
+            FocusChange.GAIN ->
+                if (suppressed) {
+                    suppressed = false
+                    sound()
+                    invalidateState()
+                }
+        }
+    }
+
+    /** Playback is no longer wanted, for [reason] (not the user's request). */
+    private fun stopWanting(reason: Int) {
+        playWhenReady = false
+        playWhenReadyReason = reason
+        suppressed = false
+        sound()
+        invalidateState()
+    }
+
+    /**
+     * Makes Rust sound or not to match Media3's state, with audio focus: playing needs it
+     * (denied: playback stops being wanted), a suppressed player keeps it to resume, and a
+     * paused one gives it back.
+     */
+    private fun sound(): ListenableFuture<*> {
+        if (prepared && playWhenReady && !suppressed) {
+            if (focus.acquire()) return handled(core.play())
+            playWhenReady = false
+            playWhenReadyReason = Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+        }
+        if (!playWhenReady) focus.release()
+        return handled(core.pause())
+    }
+
+    /** A future that completes once Rust has handled command [number]. */
+    private fun handled(number: ULong): ListenableFuture<Unit> {
+        if ((rust?.lastCommand ?: 0uL) >= number) return Futures.immediateFuture(Unit)
+        return SettableFuture.create<Unit>().also { waiting.addLast(number to it) }
+    }
+
+    private fun done(): ListenableFuture<Unit> = Futures.immediateFuture(Unit)
+
+    override fun getState(): State {
+        val builder =
+            State
+                .Builder()
+                .setAvailableCommands(COMMANDS)
+                .setPlayWhenReady(playWhenReady, playWhenReadyReason)
+                .setPlaybackSuppressionReason(
+                    if (suppressed) {
+                        Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+                    } else {
+                        Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    },
+                )
+        val r = rust
+        val index = r?.index?.toInt()
+        if (r == null || index == null || r.queue.isEmpty()) {
+            return builder.setPlaybackState(Player.STATE_IDLE).build()
+        }
+        val cover = artwork?.second?.takeIf { it.isNotEmpty() }
+        val playlist =
+            r.queue.mapIndexed { i, track ->
+                val durationMs = if (i == index) r.durationMs ?: track.durationMs else track.durationMs
+                MediaItemData
+                    .Builder(track.id)
+                    .setMediaItem(mediaItem(track, cover))
+                    .setDurationUs(durationMs.toLong() * 1000)
+                    .setIsSeekable(true)
+                    .build()
+            }
+        val positionMs = r.positionMs?.toLong() ?: 0L
+        val advancing = r.state == PlaybackState.PLAYING && playWhenReady && !suppressed
+        val position =
+            if (advancing) {
+                // From when Rust's state arrived, not from now: getState runs at other times too.
+                val at = rustAt
+                PositionSupplier { positionMs + (SystemClock.elapsedRealtime() - at) }
+            } else {
+                PositionSupplier.getConstant(positionMs)
+            }
+        val state =
+            when {
+                !prepared -> Player.STATE_IDLE
+                r.state == PlaybackState.BUFFERING -> Player.STATE_BUFFERING
+                r.state == PlaybackState.ENDED -> Player.STATE_ENDED
+                else -> Player.STATE_READY
+            }
+        return builder
+            .setPlaylist(playlist)
+            .setCurrentMediaItemIndex(index)
+            .setContentPositionMs(position)
+            .setPlaybackState(state)
+            .build()
+    }
+
+    override fun handleSetMediaItems(
+        mediaItems: List<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ): ListenableFuture<*> {
+        val item = mediaItems.getOrNull(if (startIndex == C.INDEX_UNSET) 0 else startIndex)
+        val (album, track) = item?.let { parsePlayItem(it.mediaId) } ?: return done()
+        val loading = handled(core.playAlbum(album, track))
+        // Playing on: the new album sounds too (with focus).
+        return if (prepared && playWhenReady) sound() else loading
+    }
+
+    override fun handlePrepare(): ListenableFuture<*> {
+        prepared = true
+        return sound()
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        this.playWhenReady = playWhenReady
+        playWhenReadyReason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        suppressed = false
+        // Idle: nothing may sound; prepare starts playback if it's still wanted.
+        if (!prepared) {
+            if (!playWhenReady) focus.release()
+            return done()
+        }
+        return sound()
+    }
+
+    override fun handleSeek(
+        mediaItemIndex: Int,
+        positionMs: Long,
+        seekCommand: Int,
+    ): ListenableFuture<*> {
+        val current = rust?.index?.toInt()
+        val number =
+            when (seekCommand) {
+                // Rust decides between the track before and this one's start (3 s).
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> core.previousTrack()
+                Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> core.nextTrack()
+                else ->
+                    if (mediaItemIndex != C.INDEX_UNSET && mediaItemIndex != current) {
+                        core.skipTo(mediaItemIndex.toUInt())
+                    } else {
+                        core.seekTo(if (positionMs == C.TIME_UNSET) 0uL else positionMs.toULong())
+                    }
+            }
+        // After the album's end a seek plays again: with focus, or not at all.
+        val seek = handled(number)
+        return if (prepared && playWhenReady) sound() else seek
+    }
+
+    override fun handleStop(): ListenableFuture<*> {
+        prepared = false
+        suppressed = false
+        focus.release()
+        return handled(core.pause())
+    }
+
+    override fun handleRelease(): ListenableFuture<*> {
+        // The App outlives the service: silence it, stop listening.
+        core.pause()
+        focus.release()
+        updateEffects(null)
+        context.unregisterReceiver(noisy)
+        scope.cancel()
+        waiting.forEach { it.second.set(Unit) }
+        waiting.clear()
+        return done()
+    }
+}
+
+/** A queue track as Media3 shows it: titles and the album's cover (SYS-1). */
+private fun mediaItem(
+    track: QueueTrack,
+    cover: ByteArray?,
+): MediaItem {
+    val metadata =
+        MediaMetadata
+            .Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .setAlbumArtist(track.albumArtist)
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .also { b -> cover?.let { b.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
+            .build()
+    return MediaItem
+        .Builder()
+        .setMediaId(playItemId(track.albumId, track.id))
+        .setMediaMetadata(metadata)
+        .build()
+}

@@ -17,6 +17,10 @@ class GroovistApplication : Application() {
     var core: App? = null
         private set
 
+    /** The Rust player's state and errors; null with [core], or if it couldn't start. */
+    var player: PlayerFlows? = null
+        private set
+
     /** The library scanner; null with [core]. */
     var scanner: Scanner? = null
         private set
@@ -39,6 +43,10 @@ class GroovistApplication : Application() {
             val app = App(AppConfig(userdataDir = filesDir.path, libraryDir = noBackupFilesDir.path))
             core = app
             scanner = Scanner(this, app, scope)
+            val flows = PlayerFlows()
+            // Only a thread: the audio output opens on the first album played.
+            app.startPlayer(flows, DocumentOpener(this, app))
+            player = flows
         } catch (e: AppException) {
             // A crash here would loop on every launch with no message.
             startupError = e.message.orEmpty()

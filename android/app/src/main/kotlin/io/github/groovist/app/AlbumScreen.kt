@@ -55,6 +55,8 @@ private sealed interface Loaded {
 fun AlbumScreen(
     core: App,
     id: Long,
+    playing: Long?,
+    play: (track: Long?) -> Unit,
     openArtist: (Long) -> Unit,
 ) {
     val loaded by produceState<Loaded>(Loaded.Loading, id) {
@@ -75,13 +77,15 @@ fun AlbumScreen(
                 style = Type.body.copy(color = Palette.secondary),
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
-        is Loaded.Page -> Album(l.page, openArtist)
+        is Loaded.Page -> Album(l.page, playing, play, openArtist)
     }
 }
 
 @Composable
 private fun Album(
     page: AlbumPage,
+    playing: Long?,
+    play: (track: Long?) -> Unit,
     openArtist: (Long) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -90,7 +94,8 @@ private fun Album(
             item(key = "art") {
                 Column(Modifier.padding(start = Space.margin, end = Space.margin, top = Space.margin)) {
                     val bitmap = page.coverPath?.let { thumbnail(it) }
-                    Column(Modifier.clearAndSetSemantics {}) {
+                    // Tapping the art plays the album from its start.
+                    Column(Modifier.clearAndSetSemantics {}.tiltPressable { play(null) }) {
                         Art(albumTitle(page.title), bitmap, art)
                         Reflection(albumTitle(page.title), bitmap, art, PAGE_REFLECTION)
                     }
@@ -131,7 +136,7 @@ private fun Album(
                     val d = disc
                     item(key = "d$d") { DiscHeader(d.toInt()) }
                 }
-                item(key = track.id) { TrackRowView(track) }
+                item(key = track.id) { TrackRowView(track, track.id == playing) { play(track.id) } }
             }
         }
     }
@@ -201,9 +206,16 @@ private fun DiscHeader(disc: Int) {
     )
 }
 
-/** Number, title (and the track's artist when it differs), length. */
+/**
+ * Number, title (and the track's artist when it differs), length. Tapping it plays the album
+ * from it; the playing track's title is in the accent.
+ */
 @Composable
-private fun TrackRowView(track: TrackRow) {
+private fun TrackRowView(
+    track: TrackRow,
+    playing: Boolean,
+    play: () -> Unit,
+) {
     val length = trackLength(track.durationMs)
     // One width for every row, so titles line up: two digits and a gap at the text's size,
     // which grows with the font size setting.
@@ -211,9 +223,10 @@ private fun TrackRowView(track: TrackRow) {
     Row(
         Modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .tiltPressable(onClick = play)
             .heightIn(min = Space.touch)
-            .padding(horizontal = Space.margin, vertical = 6.dp)
-            .semantics(mergeDescendants = true) {},
+            .padding(horizontal = Space.margin, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         BasicText(
@@ -222,7 +235,12 @@ private fun TrackRowView(track: TrackRow) {
             modifier = Modifier.width(numberWidth),
         )
         Column(Modifier.weight(1f)) {
-            BasicText(track.title, style = Type.item, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            BasicText(
+                track.title,
+                style = if (playing) Type.item.copy(color = accent) else Type.item,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             track.artist?.let { BasicText(it, style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         BasicText(length, style = Type.item.copy(color = Palette.secondary), modifier = Modifier.padding(start = 12.dp))

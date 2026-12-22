@@ -120,4 +120,7 @@
     <string name="accent_green">green</string>
     <string name="accent_lime">lime</string>
     <string name="accent_red">red</string>
+
+    <!-- Playback (PLY-8, SYS-1) -->
+    <string name="playback_channel">playback</string>
 </resources>

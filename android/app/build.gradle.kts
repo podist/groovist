@@ -62,5 +62,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation)
     implementation(libs.activity.compose)
+    implementation(libs.media3.session)
     testImplementation(libs.junit)
 }
