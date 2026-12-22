@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+package io.github.groovist.app
+
+// Pure media id mapping, apart from RustPlayer so JVM tests can load it.
+
+/** What the app asks Media3 to play: Rust builds the queue from it. */
+sealed interface PlayRequest {
+    /** Album [album] from track [track] (its first if null), replacing the current block (QUE-1). */
+    data class Album(
+        val album: Long,
+        val track: Long?,
+    ) : PlayRequest
+
+    /** Albums [albums], one block each, replacing the current block (a selection, QUE-1). */
+    data class Albums(
+        val albums: List<Long>,
+    ) : PlayRequest
+
+    /** `shuffle songs` or `shuffle albums` of artist [artist]'s, or the library (null): QUE-5, QUE-6. */
+    data class Shuffle(
+        val songs: Boolean,
+        val artist: Long?,
+    ) : PlayRequest
+}
+
+/** Media ids: `track:<album>:<track>`, `albums:<id>,<id>…`, `shuffle:<songs|albums>:<artist>`. */
+private const val TRACK_PREFIX = "track:"
+private const val ALBUMS_PREFIX = "albums:"
+private const val SHUFFLE_PREFIX = "shuffle:"
+private const val SONGS = "songs"
+private const val ALBUMS = "albums"
+
+/** The media id that asks for this. */
+internal fun PlayRequest.mediaId(): String =
+    when (this) {
+        is PlayRequest.Album -> "$TRACK_PREFIX$album:${track ?: ""}"
+        is PlayRequest.Albums -> ALBUMS_PREFIX + albums.joinToString(",")
+        is PlayRequest.Shuffle -> "$SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:${artist ?: ""}"
+    }
+
+/** What a media id asks for; null if it isn't one of ours. */
+internal fun parsePlayRequest(mediaId: String): PlayRequest? =
+    when {
+        mediaId.startsWith(TRACK_PREFIX) -> {
+            val parts = mediaId.removePrefix(TRACK_PREFIX).split(':')
+            val album = parts.takeIf { it.size == 2 }?.get(0)?.toLongOrNull()
+            val track = parts.getOrNull(1)?.let { if (it.isEmpty()) null else it.toLongOrNull() ?: return null }
+            album?.let { PlayRequest.Album(it, track) }
+        }
+        mediaId.startsWith(ALBUMS_PREFIX) -> {
+            val ids = mediaId.removePrefix(ALBUMS_PREFIX).split(',').map { it.toLongOrNull() ?: return null }
+            PlayRequest.Albums(ids)
+        }
+        mediaId.startsWith(SHUFFLE_PREFIX) -> {
+            val parts = mediaId.removePrefix(SHUFFLE_PREFIX).split(':')
+            val songs =
+                when (parts.getOrNull(0)) {
+                    SONGS -> true
+                    ALBUMS -> false
+                    else -> return null
+                }
+            val artist = parts.takeIf { it.size == 2 }?.get(1) ?: return null
+            PlayRequest.Shuffle(songs, if (artist.isEmpty()) null else artist.toLongOrNull() ?: return null)
+        }
+        else -> null
+    }

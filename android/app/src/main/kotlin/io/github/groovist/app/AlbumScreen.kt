@@ -56,7 +56,7 @@ fun AlbumScreen(
     core: App,
     id: Long,
     playing: Long?,
-    play: (track: Long?) -> Unit,
+    queueing: Queueing,
     openArtist: (Long) -> Unit,
     openFormats: () -> Unit,
 ) {
@@ -78,7 +78,7 @@ fun AlbumScreen(
                 style = Type.body.copy(color = Palette.secondary),
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
-        is Loaded.Page -> Album(l.page, playing, play, openArtist, openFormats)
+        is Loaded.Page -> Album(l.page, playing, queueing, openArtist, openFormats)
     }
 }
 
@@ -86,10 +86,11 @@ fun AlbumScreen(
 private fun Album(
     page: AlbumPage,
     playing: Long?,
-    play: (track: Long?) -> Unit,
+    queueing: Queueing,
     openArtist: (Long) -> Unit,
     openFormats: () -> Unit,
 ) {
+    val play = { track: Long? -> queueing.play(PlayRequest.Album(page.id, track)) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val art = maxWidth - Space.margin * 2
         LazyColumn(Modifier.fillMaxSize()) {
@@ -152,6 +153,13 @@ private fun Album(
                     item(key = "d$d") { DiscHeader(d.toInt()) }
                 }
                 item(key = track.id) { TrackRowView(track, track.id == playing) { play(track.id) } }
+            }
+            // The album's actions, 40 dp below the list (QUE-2, QUE-3).
+            item(key = "actions") {
+                Column(Modifier.padding(start = Space.margin, top = Space.sectionGap, bottom = Space.sectionGap)) {
+                    Action(stringResource(R.string.action_play_next)) { queueing.playNext(listOf(page.id)) }
+                    Action(stringResource(R.string.action_add_to_queue)) { queueing.add(listOf(page.id)) }
+                }
             }
         }
     }

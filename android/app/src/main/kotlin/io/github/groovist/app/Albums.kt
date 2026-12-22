@@ -3,6 +3,7 @@ package io.github.groovist.app
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -55,8 +56,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -112,8 +115,14 @@ private const val ORDER_KEY = "album_order"
 fun AlbumsPage(
     core: App,
     scanner: Scanner,
+    queueing: Queueing,
+    shown: Boolean,
     openAlbum: (Long) -> Unit,
 ) {
+    // Selected albums, in selection order (their play order); none once the page isn't shown.
+    var selected by remember { mutableStateOf(emptyList<Long>()) }
+    LaunchedEffect(shown) { if (!shown) selected = emptyList() }
+    BackHandler(enabled = shown && selected.isNotEmpty()) { selected = emptyList() }
     var sort by remember { mutableStateOf<AlbumSort?>(null) }
     var ascending by remember { mutableStateOf(false) }
     LaunchedEffect(core) {
@@ -164,26 +173,34 @@ fun AlbumsPage(
             }
         }
     }
-    Column(Modifier.fillMaxSize()) {
-        ListHead(
-            current,
-            ascending,
-            next = {
-                val s = AlbumSort.entries[(current.ordinal + 1) % AlbumSort.entries.size]
-                choose(s, defaultAscending(s))
-            },
-            flip = { choose(current, !ascending) },
-        )
-        val list = sections ?: return@Column
-        if (list.isEmpty()) {
-            BasicText(
-                stringResource(R.string.albums_empty),
-                style = Type.body.copy(color = Palette.secondary),
-                modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            ListHead(
+                queueing,
+                current,
+                ascending,
+                next = {
+                    val s = AlbumSort.entries[(current.ordinal + 1) % AlbumSort.entries.size]
+                    choose(s, defaultAscending(s))
+                },
+                flip = { choose(current, !ascending) },
             )
-        } else {
-            // A new sort starts at the top.
-            key(current, ascending) { AlbumGrid(list, openAlbum) }
+            val list = sections ?: return@Column
+            if (list.isEmpty()) {
+                BasicText(
+                    stringResource(R.string.albums_empty),
+                    style = Type.body.copy(color = Palette.secondary),
+                    modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
+                )
+            } else {
+                // A new sort starts at the top.
+                key(current, ascending) {
+                    AlbumGrid(list, selected, { selected = selected.toggled(it) }, openAlbum)
+                }
+            }
+        }
+        if (selected.isNotEmpty()) {
+            AlbumSelectionBar(selected, queueing, Modifier.align(Alignment.BottomCenter)) { selected = emptyList() }
         }
     }
 }
@@ -195,11 +212,13 @@ internal val settingWrites = Mutex()
 private fun defaultAscending(sort: AlbumSort) = sort != AlbumSort.YEAR
 
 /**
- * The current sort on the right: its name, which steps year → A–Z → artist (each in its
- * default direction), and its arrow, which flips ↓ and ↑.
+ * Both shuffles of the library on the left; the current sort on the right: its name, which
+ * steps year → A–Z → artist (each in its default direction), and its arrow, which flips ↓
+ * and ↑.
  */
 @Composable
 private fun ListHead(
+    queueing: Queueing,
     sort: AlbumSort,
     ascending: Boolean,
     next: () -> Unit,
@@ -222,10 +241,10 @@ private fun ListHead(
             .fillMaxWidth()
             // At least a target tall, and taller at the largest font sizes rather than clipped.
             .heightIn(min = Space.touch)
-            .padding(start = Grid.left, end = Grid.right),
-        horizontalArrangement = Arrangement.End,
+            .padding(start = Grid.left - 4.dp, end = Grid.right),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Shuffles(null, queueing, Modifier.weight(1f))
         BasicText(
             label,
             style = Type.item,
@@ -258,6 +277,8 @@ private fun ListHead(
 @Composable
 private fun AlbumGrid(
     sections: List<AlbumSection>,
+    selected: List<Long>,
+    toggle: (Long) -> Unit,
     openAlbum: (Long) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -300,7 +321,13 @@ private fun AlbumGrid(
             columns = StaggeredGridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
             state = state,
-            contentPadding = PaddingValues(start = Grid.left, end = Grid.right, bottom = Grid.spacing),
+            // Room at the foot for the selection's actions over it.
+            contentPadding =
+                PaddingValues(
+                    start = Grid.left,
+                    end = Grid.right,
+                    bottom = if (selected.isEmpty()) Grid.spacing else Space.actionRow + Grid.spacing,
+                ),
             horizontalArrangement = Arrangement.spacedBy(Grid.gutter),
             verticalItemSpacing = Grid.spacing,
         ) {
@@ -309,7 +336,12 @@ private fun AlbumGrid(
                     SectionHeader(headers.text(section.header), keys[i] != null) { jumping = true }
                 }
                 section.albums.forEachIndexed { n, album ->
-                    item(key = album.id, contentType = "album") { AlbumTileView(album, tile) { openAlbum(album.id) } }
+                    item(key = album.id, contentType = "album") {
+                        val selecting = selected.isNotEmpty()
+                        AlbumTileView(album, tile, album.id in selected, selecting, { toggle(album.id) }) {
+                            if (selecting) toggle(album.id) else openAlbum(album.id)
+                        }
+                    }
                     if (n == 0) item(key = "s:$i", contentType = "stagger") { Spacer(Modifier.height(stagger)) }
                 }
             }
@@ -379,29 +411,41 @@ internal fun SectionHeader(
 private fun AlbumTileView(
     album: AlbumTile,
     size: Dp,
-    modifier: Modifier = Modifier,
+    picked: Boolean,
+    selecting: Boolean,
+    toggle: () -> Unit,
     open: () -> Unit,
 ) {
     val caption = albumCaption(album)
     val title = albumTitle(album.title)
     val label = listOf(title, caption).joinToString(", ")
+    val selectedText = stringResource(R.string.state_selected)
+    val selectLabel = stringResource(R.string.action_select)
     Column(
-        modifier
+        Modifier
             .width(size)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
+                if (picked) stateDescription = selectedText
                 onClick {
                     open()
                     true
                 }
-            }.tiltPressable(onClick = open),
+                if (!selecting) {
+                    onLongClick(selectLabel) {
+                        toggle()
+                        true
+                    }
+                }
+            }.tiltPressable(onLongClick = toggle, onClick = open),
     ) {
         val bitmap = album.coverPath?.let { thumbnail(it) }
         Art(title, bitmap, size)
         BasicText(
             title,
-            style = Type.body,
+            // Selected: the title in the accent (no check boxes).
+            style = if (picked) Type.body.copy(color = accent) else Type.body,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),

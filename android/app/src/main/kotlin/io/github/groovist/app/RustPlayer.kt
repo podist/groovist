@@ -49,18 +49,15 @@ private val COMMANDS =
             Player.COMMAND_SEEK_TO_NEXT,
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_MEDIA_ITEM,
-            // One item: an album from a track. The queue is Rust's, not edited from here.
+            // One item: a play request (an album, albums, a shuffle). The queue is Rust's.
             Player.COMMAND_SET_MEDIA_ITEM,
             Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
             Player.COMMAND_GET_METADATA,
             Player.COMMAND_GET_TIMELINE,
         ).build()
 
-/** The media item that plays album [album] from track [track]. */
-fun playItem(
-    album: Long,
-    track: Long?,
-): MediaItem = MediaItem.Builder().setMediaId(playItemId(album, track)).build()
+/** The media item that asks for [request]. */
+fun playItem(request: PlayRequest): MediaItem = MediaItem.Builder().setMediaId(request.mediaId()).build()
 
 /**
  * Media3's view of the Rust player (PLY-8). Rust owns playback and the block queue; this
@@ -120,6 +117,11 @@ class RustPlayer(
         updateEffects(state.audioSessionId)
         // The album ended: nothing sounds until play again (which asks for focus anew).
         if (state.state == PlaybackState.ENDED) focus.release()
+        // Nothing queued any more (a rescan took it): playback isn't wanted, so what's put in
+        // next waits, paused, rather than shown as playing in silence.
+        if (state.queue.isEmpty() && playWhenReady) {
+            stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
         }
@@ -289,8 +291,15 @@ class RustPlayer(
         startPositionMs: Long,
     ): ListenableFuture<*> {
         val item = mediaItems.getOrNull(if (startIndex == C.INDEX_UNSET) 0 else startIndex)
-        val (album, track) = item?.let { parsePlayItem(it.mediaId) } ?: return done()
-        val loading = handled(core.playAlbum(album, track))
+        val request = item?.let { parsePlayRequest(it.mediaId) } ?: return done()
+        val number =
+            when (request) {
+                is PlayRequest.Album -> core.playAlbum(request.album, request.track)
+                is PlayRequest.Albums -> core.playAlbums(request.albums)
+                is PlayRequest.Shuffle ->
+                    if (request.songs) core.shuffleSongs(request.artist) else core.shuffleAlbums(request.artist)
+            }
+        val loading = handled(number)
         // Playing on: the new album sounds too (with focus).
         return if (prepared && playWhenReady) sound() else loading
     }
@@ -375,7 +384,7 @@ private fun mediaItem(
             .build()
     return MediaItem
         .Builder()
-        .setMediaId(playItemId(track.albumId, track.id))
+        .setMediaId(PlayRequest.Album(track.albumId, track.id).mediaId())
         .setMediaMetadata(metadata)
         .build()
 }

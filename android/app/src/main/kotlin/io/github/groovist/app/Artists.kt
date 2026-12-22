@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -201,6 +203,8 @@ private sealed interface LoadedArtist {
 fun ArtistScreen(
     core: App,
     id: Long,
+    queueing: Queueing,
+    shown: Boolean,
     openAlbum: (Long) -> Unit,
 ) {
     var ascending by remember { mutableStateOf<Boolean?>(null) }
@@ -231,7 +235,7 @@ fun ArtistScreen(
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
         is LoadedArtist.Page ->
-            Artist(l.page, asc, openAlbum) {
+            Artist(l.page, asc, queueing, shown, openAlbum) {
                 ascending = !asc
                 // As the albums sort: the last write saves what's current.
                 scope.launch(Dispatchers.IO) {
@@ -248,6 +252,8 @@ fun ArtistScreen(
 private fun Artist(
     page: ArtistPage,
     ascending: Boolean,
+    queueing: Queueing,
+    shown: Boolean,
     openAlbum: (Long) -> Unit,
     flip: () -> Unit,
 ) {
@@ -266,48 +272,74 @@ private fun Artist(
             pivot,
             Modifier.weight(1f),
         ) { p ->
-            if (p.mod(ARTIST_PAGES) == 0) ArtistAlbums(page, ascending, openAlbum, flip) else About(page)
+            if (p.mod(ARTIST_PAGES) == 0) {
+                ArtistAlbums(page, ascending, queueing, shown && pivot.pivotPage(ARTIST_PAGES) == 0, openAlbum, flip)
+            } else {
+                About(page)
+            }
         }
     }
 }
 
 private const val ARTIST_PAGES = 2
 
-/** The order toggle, then releases by type. */
+/** The list head (the artist's shuffles, the order toggle), then releases by type. */
 @Composable
 private fun ArtistAlbums(
     page: ArtistPage,
     ascending: Boolean,
+    queueing: Queueing,
+    shown: Boolean,
     openAlbum: (Long) -> Unit,
     flip: () -> Unit,
 ) {
+    // Selected albums, in selection order; none once the page isn't shown.
+    var selected by remember { mutableStateOf(emptyList<Long>()) }
+    LaunchedEffect(shown) { if (!shown) selected = emptyList() }
+    BackHandler(enabled = shown && selected.isNotEmpty()) { selected = emptyList() }
     val order = stringResource(if (ascending) R.string.order_oldest else R.string.order_newest)
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "order") {
-            // On the right, as the albums view's sort.
-            Box(Modifier.fillMaxWidth().padding(end = Space.margin), contentAlignment = Alignment.CenterEnd) {
-                BasicText(
-                    "$order ${if (ascending) "↑" else "↓"}",
-                    style = Type.item,
-                    modifier =
-                        Modifier
-                            .heightIn(min = Space.touch)
-                            .padding(vertical = 11.dp)
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = order
-                                stateDescription = order
-                            }.tiltPressable(onClick = flip),
-                )
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item(key = "order") {
+                // The artist's shuffles on the left; the order on the right, as the albums view's sort.
+                Row(
+                    Modifier.fillMaxWidth().padding(start = Space.margin - 4.dp, end = Space.margin),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Shuffles(page.id, queueing, Modifier.weight(1f))
+                    BasicText(
+                        "$order ${if (ascending) "↑" else "↓"}",
+                        style = Type.item,
+                        modifier =
+                            Modifier
+                                .heightIn(min = Space.touch)
+                                .padding(vertical = 11.dp)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = order
+                                    stateDescription = order
+                                }.tiltPressable(onClick = flip),
+                    )
+                }
             }
-        }
-        for (section in page.sections) {
-            item(key = "g:${section.group}") { GroupHeader(section.group) }
-            for (album in section.albums) {
-                item(key = "a:${section.group}:${album.id}") { AlbumRow(album) { openAlbum(album.id) } }
+            val selecting = selected.isNotEmpty()
+            for (section in page.sections) {
+                item(key = "g:${section.group}") { GroupHeader(section.group) }
+                for (album in section.albums) {
+                    item(key = "a:${section.group}:${album.id}") {
+                        val toggle = { selected = selected.toggled(album.id) }
+                        AlbumRow(album, album.id in selected, selecting, toggle) {
+                            if (selecting) toggle() else openAlbum(album.id)
+                        }
+                    }
+                }
             }
+            // Room at the foot for the selection's actions over it.
+            item(key = "end") { Spacer(Modifier.height(Space.sectionGap + if (selecting) Space.actionRow else 0.dp)) }
         }
-        item(key = "end") { Spacer(Modifier.height(Space.sectionGap)) }
+        if (selected.isNotEmpty()) {
+            AlbumSelectionBar(selected, queueing, Modifier.align(Alignment.BottomCenter)) { selected = emptyList() }
+        }
     }
 }
 
@@ -338,10 +370,15 @@ private fun GroupHeader(group: ReleaseGroup) {
 @Composable
 private fun AlbumRow(
     album: AlbumTile,
+    picked: Boolean,
+    selecting: Boolean,
+    toggle: () -> Unit,
     open: () -> Unit,
 ) {
     val tracks = pluralStringResource(R.plurals.album_tracks, album.trackCount.toInt(), album.trackCount.toInt())
     val facts = listOfNotNull(album.year?.toString(), tracks, length(album.durationMs)).joinToString(" · ")
+    val selectedText = stringResource(R.string.state_selected)
+    val selectLabel = stringResource(R.string.action_select)
     Row(
         Modifier
             .fillMaxWidth()
@@ -350,16 +387,29 @@ private fun AlbumRow(
             .clearAndSetSemantics {
                 contentDescription = "${album.title}, $facts"
                 role = Role.Button
+                if (picked) stateDescription = selectedText
                 onClick {
                     open()
                     true
                 }
-            }.tiltPressable(onClick = open),
+                if (!selecting) {
+                    onLongClick(selectLabel) {
+                        toggle()
+                        true
+                    }
+                }
+            }.tiltPressable(onLongClick = toggle, onClick = open),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Art(album.title, album.coverPath?.let { thumbnail(it) }, ALBUM_ROW_ART)
         Column(Modifier.padding(start = Space.rowGap)) {
-            BasicText(album.title, style = Type.listTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            BasicText(
+                album.title,
+                // Selected: the title in the accent.
+                style = if (picked) Type.listTitle.copy(color = accent) else Type.listTitle,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             BasicText(facts, style = Type.meta, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
         }
     }

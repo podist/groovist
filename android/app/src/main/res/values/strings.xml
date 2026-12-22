@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">groovist</string>
     <string name="startup_failed">groovist couldn’t open its library</string>
 
@@ -71,6 +71,17 @@
     <string name="search_track_caption">%1$s · %2$s</string>
 
     <string name="album_gone">this album isn’t in the library any more</string>
+    <!-- Queue actions (QUE-1 to QUE-6, BRW-10): the album page, selections and list heads. -->
+    <string name="action_play">play</string>
+    <string name="action_play_next">play next</string>
+    <string name="action_add_to_queue">add to queue</string>
+    <!-- Lowercase, as every label in the app (Metro). -->
+    <string name="action_cancel" tools:ignore="ButtonCase">cancel</string>
+    <string name="shuffle_albums">shuffle albums</string>
+    <string name="shuffle_songs">shuffle songs</string>
+    <!-- Read out on a selected album. -->
+    <string name="state_selected">selected</string>
+    <string name="action_select">select</string>
     <string name="album_this_release">this release %1$d</string>
     <plurals name="album_tracks">
         <item quantity="one">%d track</item>

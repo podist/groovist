@@ -121,7 +121,10 @@ class Playback(
     fun play(
         album: Long,
         track: Long?,
-    ) {
+    ) = play(PlayRequest.Album(album, track))
+
+    /** Plays what [request] asks for, through the session (so it gets audio focus). */
+    fun play(request: PlayRequest) {
         val future = controller ?: return
         future.addListener({
             val c =
@@ -132,7 +135,7 @@ class Playback(
                 } catch (_: CancellationException) {
                     return@addListener // released meanwhile
                 }
-            c.setMediaItem(playItem(album, track))
+            c.setMediaItem(playItem(request))
             c.prepare()
             c.play()
         }, ContextCompat.getMainExecutor(context))
