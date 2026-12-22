@@ -168,7 +168,12 @@ private fun PivotHeader(
     ) { measurables, constraints ->
         val placeables = measurables.map { it.measure(Constraints()) }
         layout(constraints.maxWidth, placeables.maxOf { it.height }) {
-            placeLabels(placeables, state, n, gap, margin) { p, x, _ -> p.placeRelative(x, 0) }
+            // Each label once: a repeat (a whole loop away) is hidden, fading in as a swipe
+            // brings it to within one.
+            placeLabels(placeables, state, n, gap, margin) { p, x, distance ->
+                val alpha = (n - distance).coerceIn(0f, 1f)
+                if (alpha > 0f) p.placeRelativeWithLayer(x, 0) { this.alpha = alpha }
+            }
         }
     }
 }
