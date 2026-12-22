@@ -919,9 +919,14 @@ impl Store for LibraryStore {
         .map_err(|e| e.to_string())
     }
 
-    fn album_now(&self, album: i64, tracks: &[i64]) -> Result<Option<NewBlock>, String> {
+    fn album_now(
+        &self,
+        block: u64,
+        album: i64,
+        tracks: &[i64],
+    ) -> Result<Option<NewBlock>, String> {
         self.db()
-            .album_now(album, tracks)
+            .album_now(block, album, tracks)
             .map_err(|e| e.to_string())
     }
 

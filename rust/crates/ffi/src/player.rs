@@ -176,8 +176,10 @@ pub trait Store: Send {
     fn album_blocks(&self, ids: &[i64]) -> Result<Vec<NewBlock>, String>;
     /// A shuffle of `view`, drawn from `seed`.
     fn shuffle(&self, which: Shuffle, view: View, seed: u64) -> Result<Vec<NewBlock>, String>;
-    /// Album block `album`, queued with `tracks`, as the library has it now; `None` if gone.
-    fn album_now(&self, album: i64, tracks: &[i64]) -> Result<Option<NewBlock>, String>;
+    /// Queued album block `block` (album `album`, queued with `tracks`) as the library has
+    /// it now; `None` if it's gone.
+    fn album_now(&self, block: u64, album: i64, tracks: &[i64])
+    -> Result<Option<NewBlock>, String>;
     /// Tracks `ids`' details; ones gone are left out.
     fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String>;
     /// Opens track `id` for decoding, its ReplayGain as part of an album or not (PLY-6).
@@ -521,6 +523,8 @@ impl Control {
 
     /// Queued albums as the library has them now (a rescan while the app runs).
     fn renew(&mut self) {
+        // Up to date first: the engine may have moved on since the last tick.
+        self.follow();
         self.info.clear();
         let albums: Vec<(u64, i64, Vec<i64>)> = self
             .queue
@@ -534,8 +538,9 @@ impl Control {
         if albums.is_empty() {
             return;
         }
+        let before = self.queue.current().map(|(_, track)| track);
         for (id, album, tracks) in albums {
-            match self.store.album_now(album, &tracks) {
+            match self.store.album_now(id, album, &tracks) {
                 Ok(block) => self.queue.renew(id, block),
                 Err(e) => self.error(e),
             }
@@ -558,11 +563,26 @@ impl Control {
             (Some(_), Some(_)) => {
                 let _ = self.load(0);
             }
-            // Not loaded (restored): its place may have moved.
-            (Some(_), None) if !loaded => self.resume = Some(0),
+            // Not loaded (restored): from its start if it's another track now.
+            (Some((_, track)), None) if !loaded && before != Some(track) => {
+                self.resume = Some(0);
+            }
+            // Nothing left queued: nothing plays.
+            (None, _) => self.stop(),
             _ => {}
         }
         self.save();
+    }
+
+    /// Silences the engine and forgets what it holds (the queue emptied under it).
+    fn stop(&mut self) {
+        if let Some(e) = self.engine.as_mut() {
+            e.pause();
+        }
+        self.current = None;
+        self.queued = None;
+        self.entries.clear();
+        self.resume = None;
     }
 
     fn play_albums(&mut self, albums: &[i64], track: Option<i64>) {
@@ -586,6 +606,8 @@ impl Control {
             Err(e) => return self.error(e),
         };
         self.restore_pending = false;
+        // Up to date first: the engine may have moved on since the last tick.
+        self.follow();
         let was_empty = self.queue.is_empty();
         put(&mut self.queue, blocks);
         if was_empty {
@@ -909,9 +931,13 @@ impl Control {
             .filter(|id| !self.info.contains_key(id))
             .collect();
         if !missing.is_empty() {
-            if self.info.len() + missing.len() > INFO_CACHE {
+            // Full: start over, with all of `ids` (not only the missing ones).
+            let missing = if self.info.len() + missing.len() > INFO_CACHE {
                 self.info.clear();
-            }
+                ids.to_vec()
+            } else {
+                missing
+            };
             match self.store.tracks(&missing) {
                 Ok(tracks) => self.info.extend(tracks.into_iter().map(|t| (t.id, t))),
                 Err(e) => self.error(e),
@@ -1113,6 +1139,8 @@ mod tests {
         ready: AtomicBool,
         /// Album 3 regrouped by a rescan: track 30 added before its tracks.
         regrouped: AtomicBool,
+        /// Every album gone from the library (its folder removed).
+        emptied: AtomicBool,
     }
 
     /// Album 1: tracks 11, 12 (fails decoding), 13 (2 s). Album 2: tracks 21 and 22, which
@@ -1148,7 +1176,10 @@ mod tests {
                 Shuffle::Albums => self.album_blocks(&[4, 3])?,
             })
         }
-        fn album_now(&self, album: i64, _: &[i64]) -> Result<Option<NewBlock>, String> {
+        fn album_now(&self, _: u64, album: i64, _: &[i64]) -> Result<Option<NewBlock>, String> {
+            if self.0.emptied.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
             Ok(self.album_blocks(&[album])?.pop())
         }
         fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String> {
@@ -1443,6 +1474,11 @@ mod tests {
             (now(&s), s.position_ms, s.state),
             (Some(13), Some(1500), PlaybackState::Idle)
         );
+        // The startup scan's regroup changed nothing queued: still there.
+        let cmd = p.library_changed();
+        let s = wait(&p, "renewed", |s| s.last_command >= cmd);
+        assert_eq!((now(&s), s.position_ms), (Some(13), Some(1500)));
+        assert_eq!(shared.saved.lock().unwrap().as_ref().unwrap().1, 1500);
         // Played: from there.
         p.play();
         let s = wait(&p, "playing", |s| s.state == PlaybackState::Playing);
@@ -1484,5 +1520,22 @@ mod tests {
         assert_eq!((ids(&s), now(&s)), (vec![30, 31, 32], Some(32)));
         let (q, _) = shared.saved.lock().unwrap().clone().unwrap();
         assert_eq!(q.blocks()[0].tracks, [30, 31, 32]);
+    }
+
+    #[test]
+    fn a_queue_emptied_by_a_rescan_stops() {
+        let (p, _, shared) = player();
+        p.play_albums(vec![1], None);
+        p.play();
+        wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        shared.emptied.store(true, Ordering::SeqCst);
+        let cmd = p.library_changed();
+        let s = wait(&p, "stopped", |s| s.last_command >= cmd);
+        assert_eq!((ids(&s), s.index), (vec![], None));
+        assert_ne!(s.state, PlaybackState::Playing);
+        // Something new plays as usual.
+        shared.emptied.store(false, Ordering::SeqCst);
+        let cmd = p.play_albums(vec![3], None);
+        assert_eq!(now(&wait(&p, "new", |s| s.last_command >= cmd)), Some(31));
     }
 }
