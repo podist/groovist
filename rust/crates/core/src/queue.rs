@@ -264,6 +264,29 @@ impl Queue {
         self.blocks.extend(others);
     }
 
+    /// Block `id` as the library has it now, after a rescan: its kind and tracks replaced;
+    /// `None` (its album gone) removes it, as [`Queue::remove`] does. In the current block the
+    /// current track stays current if it's still there, else its place does (clamped).
+    pub fn renew(&mut self, id: u64, block: Option<NewBlock>) {
+        let Some(i) = self.blocks.iter().position(|b| b.id == id) else {
+            return;
+        };
+        let Some(block) = block.filter(|b| !b.tracks.is_empty()) else {
+            self.remove(&[id]);
+            return;
+        };
+        if i == 0 {
+            let now = self.blocks[0].tracks[self.track];
+            self.track = block
+                .tracks
+                .iter()
+                .position(|&t| t == now)
+                .unwrap_or(self.track.min(block.tracks.len() - 1));
+        }
+        self.blocks[i].kind = block.kind;
+        self.blocks[i].tracks = block.tracks;
+    }
+
     /// `blocks` with ids, empty ones dropped.
     fn mint(&mut self, blocks: Vec<NewBlock>) -> Vec<Block> {
         blocks
@@ -307,6 +330,14 @@ mod tests {
         NewBlock {
             kind: BlockKind::Album(id),
             tracks: (1..=n).map(|t| id * 10 + t).collect(),
+        }
+    }
+
+    /// Album `id`'s block with exactly `tracks`.
+    fn with(id: i64, tracks: &[i64]) -> NewBlock {
+        NewBlock {
+            kind: BlockKind::Album(id),
+            tracks: tracks.to_vec(),
         }
     }
 
@@ -531,5 +562,47 @@ mod tests {
         shuffle(&mut one, 3);
         shuffle::<u8>(&mut [], 3);
         assert_eq!(one, [5]);
+    }
+
+    #[test]
+    fn a_renewed_block_keeps_the_current_song() {
+        let mut q = Queue::default();
+        q.play(vec![with(1, &[10, 11, 12]), with(2, &[20])], 1);
+        let first = q.blocks()[0].id;
+        let second = q.blocks()[1].id;
+        // A track added before the current one: still on 11.
+        q.renew(first, Some(with(1, &[9, 10, 11, 12])));
+        assert_eq!(
+            q.current().unwrap(),
+            (
+                Pos {
+                    block: first,
+                    track: 2
+                },
+                11
+            )
+        );
+        // The current track gone: its place.
+        q.renew(first, Some(with(1, &[9, 10, 12])));
+        assert_eq!(q.current().unwrap().1, 12);
+        // Regrouped into another album.
+        q.renew(second, Some(with(3, &[20, 21])));
+        assert_eq!(q.blocks()[1].kind, BlockKind::Album(3));
+        // Gone: removed, and playback moves to the next block's start.
+        q.renew(first, None);
+        assert_eq!(
+            q.current().unwrap(),
+            (
+                Pos {
+                    block: second,
+                    track: 0
+                },
+                20
+            )
+        );
+        q.renew(second, Some(with(3, &[])));
+        assert!(q.is_empty());
+        // A block not queued: nothing.
+        q.renew(99, None);
     }
 }

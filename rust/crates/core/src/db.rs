@@ -57,6 +57,9 @@ pub struct Db {
     /// and whether it's saved as the current block; `None` if the saved place is out of date.
     /// A position save checks it to know whether the saved place still holds.
     pub(crate) saved_block: Option<(Option<u64>, bool)>,
+    /// The saved `queue_block` row of each queued block (by its id in the queue), as last
+    /// saved or loaded: a rescan that gives an album's files new ids finds it again by it.
+    pub(crate) saved_rows: std::collections::HashMap<u64, i64>,
 }
 
 impl Db {
@@ -91,6 +94,7 @@ impl Db {
             conn,
             search: None,
             saved_block: None,
+            saved_rows: std::collections::HashMap::new(),
         })
     }
 
@@ -108,6 +112,7 @@ impl Db {
             conn,
             search: None,
             saved_block: None,
+            saved_rows: std::collections::HashMap::new(),
         })
     }
 
