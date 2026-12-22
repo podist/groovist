@@ -5,17 +5,23 @@ package io.github.groovist.app
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import io.github.groovist.app.core.App
 
 /**
  * Background playback (PLY-8): a Media3 library service around [RustPlayer]. Media3 runs the
@@ -39,10 +45,20 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(Notification(this))
         session =
             MediaLibrarySession
-                .Builder(this, RustPlayer(this, core, flows), Callback())
+                .Builder(this, RustPlayer(this, core, flows), Callback(core))
+                // `next album` beside next, in the notification and on the lock screen (SYS-1, QUE-9).
+                .setMediaButtonPreferences(ImmutableList.of(nextAlbumButton()))
                 .also { builder -> openApp()?.let(builder::setSessionActivity) }
                 .build()
     }
+
+    private fun nextAlbumButton(): CommandButton =
+        CommandButton
+            .Builder(CommandButton.ICON_ALBUM)
+            .setDisplayName(getString(R.string.action_next_album))
+            .setSessionCommand(NEXT_ALBUM)
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .build()
 
     /** Tapping the notification opens the app. */
     private fun openApp(): PendingIntent? {
@@ -82,7 +98,36 @@ class PlaybackService : MediaLibraryService() {
                 .ifEmpty { null }
     }
 
-    private class Callback : MediaLibrarySession.Callback {
+    private class Callback(
+        private val core: App,
+    ) : MediaLibrarySession.Callback {
+        /** Every controller may send `next album` as well as the standard commands. */
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult
+                .AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                        .buildUpon()
+                        .add(NEXT_ALBUM)
+                        .build(),
+                ).build()
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction != NEXT_ALBUM.customAction) {
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            core.nextAlbum()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         /** An empty library for now: Android Auto's tree comes in M5. */
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
@@ -121,5 +166,10 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems)
+    }
+
+    private companion object {
+        /** Skips to the start of the next block (QUE-9). */
+        val NEXT_ALBUM = SessionCommand("io.github.groovist.NEXT_ALBUM", Bundle.EMPTY)
     }
 }

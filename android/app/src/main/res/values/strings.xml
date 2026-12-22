@@ -77,6 +77,7 @@
     <string name="action_add_to_queue">add to queue</string>
     <!-- Lowercase, as every label in the app (Metro). -->
     <string name="action_cancel" tools:ignore="ButtonCase">cancel</string>
+    <string name="action_next_album">next album</string>
     <string name="shuffle_albums">shuffle albums</string>
     <string name="shuffle_songs">shuffle songs</string>
     <!-- Read out on a selected album. -->
