@@ -110,6 +110,8 @@ The art as large as fits, on its reflection; the title at 28 sp Light; the artis
 
 A sheet that slides up from the mini player, as in podist: the artist as a ghost title; the art on its reflection over the same art blurred and darkened; the track title (opens details) and the album (opens it); the seek bar and times; “track 3 of 11” and the format line; then back · play/pause · forward in thin rings. A `queue` action at the foot opens the queue.
 
+For a musician or close listener working on a passage (PLY-12, PLY-13): the seek bar allows fine scrubbing, and a toggle shows the track’s waveform. Both are designed in M3; the waveform's peaks come from the Rust core, decoded once per track.
+
 ### Queue
 
 The blocks in play order. The current block is expanded to show its tracks, with the playing one in the accent; the others are collapsed album rows. A long press selects blocks, with `play next`, `remove` and `cancel` at the bottom.
@@ -234,7 +236,7 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 ### Gapless and ReplayGain
 
 - **Gapless** is always on. Encoder delay and padding are trimmed from MP3 (LAME header), AAC (the MP4 edit list, else iTunSMPB) and Opus (its pre-skip) files. The track after the one playing is always decoded ahead. A change of sample rate between tracks forces a new output stream: the engine holds the new track before its first frame, and reopens the stream at its rate once the last of the old track has been heard, so the gap is as short as the device allows.
-- **ReplayGain** follows the block: album gain for album blocks and `shuffle albums`, track gain for `shuffle songs` and single-track playlist entries. The peak value prevents clipping. Modes: off, smart (the default, as above), track, album; plus a preamp.
+- **ReplayGain** follows the block: album gain for album blocks and `shuffle albums`, track gain for `shuffle songs` and single-track playlist entries. The peak value prevents clipping. Modes: off, smart (the default, as above), track, album; plus a preamp from −12 to +12 dB in 1 dB steps. Each mode falls back on the other gain when a track lacks its own (most taggers write both; some only track gain). Gains come from `REPLAYGAIN_*` tags in every format and Opus’s `R128_*` tags (moved +5 dB to ReplayGain’s level). A track with no gain plays as it is, without the preamp, which is there to balance tagged tracks against untagged ones. The gain is applied as audio is decoded, so a changed setting is heard once the buffered audio (up to 4 s) has played.
 
 ### Decoding and output
 

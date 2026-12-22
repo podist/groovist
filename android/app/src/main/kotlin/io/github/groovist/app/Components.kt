@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -145,15 +146,19 @@ fun ListPicker(
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(PICKER_MS)) }
     // The touch blocker stays put while the list rises, so nothing leaks through above it.
     Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } })
+    // Opens with the current choice in view, a few rows down (row 0 is the title).
+    val list = rememberLazyListState((selected + 1 - PICKER_ABOVE).coerceAtLeast(0))
     LazyColumn(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = shown.value
-                translationY = (1 - shown.value) * PICKER_RISE.toPx()
-            }.background(Palette.background)
-            // Takes every touch: nothing reaches the screen underneath.
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+        state = list,
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = shown.value
+                    translationY = (1 - shown.value) * PICKER_RISE.toPx()
+                }.background(Palette.background)
+                // Takes every touch: nothing reaches the screen underneath.
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         contentPadding = PaddingValues(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
     ) {
         item(key = "title") { BasicText(title, style = Type.title, modifier = Modifier.padding(bottom = Space.rowGap)) }
@@ -170,6 +175,7 @@ fun ListPicker(
 }
 
 private const val PICKER_MS = 180
+private const val PICKER_ABOVE = 4
 private val PICKER_RISE = 48.dp
 
 /** The cog's teeth, and how far round each one's top and base reach, in degrees. */

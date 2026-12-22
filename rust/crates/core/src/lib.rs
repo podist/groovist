@@ -10,6 +10,7 @@ pub mod from_path;
 pub mod group;
 pub mod hash;
 pub mod library;
+pub mod replaygain;
 pub mod scan;
 
 /// The app's version, from the workspace manifest.

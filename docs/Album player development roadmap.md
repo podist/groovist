@@ -74,12 +74,12 @@ M2 builds the Rust playback engine and proves full-fidelity, gapless playback on
 - Decoders in the Rust core: FLAC and WAV first, then AIFF, ALAC, MP3, AAC, Vorbis and Opus. Choose per codec between Rust decoders and FFmpeg (LGPL) and record why. Chosen 2026-12-21: Rust decoders for every format, no FFmpeg (decisions table). A bake-off on 30 s clips against libopus and ffmpeg: rusty_aac within float rounding (about 134 dB SNR) on AAC-LC, HE-AAC v1 and v2, where symphonia's AAC fails on HE-AAC; ruopus bit-exact on SILK and 83 to 88 dB on CELT, 420 to 650 times real time. Built in tonearm (its `music` feature), with gapless trimming of Opus's pre-skip and AAC's priming and padding (the MP4 edit list, else iTunSMPB).
 - Output to Android in float or 32-bit integer at the file’s rate; detect what the device accepts. Done 2026-12-21 in float (decisions table): each track opens the stream at its own rate, a rate the device refuses is resampled to and not asked again, and an album at one rate stays on one stream. The emulator plays a 44.1 kHz FLAC as a float track at 44,100 Hz with the music content type.
 - Gapless playback with encoder delay and padding trimmed, and sample-rate changes prepared before the boundary.
-- ReplayGain modes and preamp; audio focus; the media session with notification and lock screen. The media session, notification and lock screen, and audio focus done 2026-12-21: tapping a track plays its album from it, the art plays it from the start, and the playing title shows in the accent; the Media3 session mirrors the Rust player's queue, so next, previous, play and pause work from the notification and media keys (checked on the emulator); a call or another app pauses, a notification ducks (the system does it), unplugged headphones pause, and the system equalizer is told the audio session. `next album` waits for the block queue (M3); the cover is the 512 px thumbnail.
+- ReplayGain modes and preamp; audio focus; the media session with notification and lock screen. ReplayGain done 2026-12-21: settings → playback picks the mode and preamp, read from every format's tags (tested on FLAC, MP3, MP4, Vorbis and Opus), with peaks holding the gain under clipping; until the block queue (M3), everything plays as an album, so smart means album gain. The system equalizer (PLY-7) done 2026-12-21: settings → playback opens it on the player's audio session when the phone has one (MusicFX on the emulator). The media session, notification and lock screen, and audio focus done 2026-12-21: tapping a track plays its album from it, the art plays it from the start, and the playing title shows in the accent; the Media3 session mirrors the Rust player's queue, so next, previous, play and pause work from the notification and media keys (checked on the emulator); a call or another app pauses, a notification ducks (the system does it), unplugged headphones pause, and the system equalizer is told the audio session. `next album` waits for the block queue (M3); the cover is the 512 px thumbnail.
 - The format line and the details view’s file and signal path groups.
 
 Closes: PLY-1 to PLY-8, PLY-10, DET-1, DET-4 to DET-6, SYS-1, PRF-4, PRF-5.
 
-Device checks still open (the physical-device checklist): skip and resume latency (on the emulator, whose audio is a null device, a new track's position starts moving about 2 s after a skip; under 0.3 s on the host), the lock screen, a call, Bluetooth buttons.
+Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking respond at once (the emulator's 2 s was its null audio device). Device checks still open (the physical-device checklist): the lock screen, a call, Bluetooth buttons, and an album that changes sample rate (none in the user's library yet).
 
 **Exit criteria**
 
@@ -95,8 +95,9 @@ M3 connects browsing to playback through the block queue, which makes the app us
 - Tap-to-play rules, `play next`, `add to queue`, `next album`, and album selection actions.
 - `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4).
 - Now playing sheet, mini player and the queue screen.
+- Fine scrubbing and a toggle-able waveform in now playing, for studying a passage (PLY-12, PLY-13).
 
-Closes: BRW-9, BRW-10, QUE-1 to QUE-3, QUE-5 to QUE-9 (library and artist views), PLY-9, PLY-11.
+Closes: BRW-9, BRW-10, QUE-1 to QUE-3, QUE-5 to QUE-9 (library and artist views), PLY-9, PLY-11 to PLY-13.
 
 **Exit criteria**
 

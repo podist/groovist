@@ -2,10 +2,14 @@
 package io.github.groovist.app
 
 import android.content.Context
+import android.content.Intent
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +31,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.ReplayGain
+import io.github.groovist.app.core.ReplayGainMode
 import io.github.groovist.app.core.clearCrashReports
 import io.github.groovist.app.core.crashReportCount
 import io.github.groovist.app.core.exportCrashReports
@@ -36,24 +43,117 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** Settings (design notes, "Settings"), in sections: library and crash reports so far. */
+/** Settings (design notes, "Settings"), in sections: library, playback and crash reports so far. */
 @Composable
 fun SettingsScreen(
     crashDir: String,
+    core: App,
     scanner: Scanner,
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
-    ) {
-        BasicText(stringResource(R.string.settings), style = Type.title)
-        Spacer(Modifier.height(Space.rowGap))
-        LibrarySection(scanner)
-        Spacer(Modifier.height(Space.sectionGap))
-        CrashSection(crashDir)
+    // A list picker covers the settings while open.
+    var picker by remember { mutableStateOf<Picker?>(null) }
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
+        ) {
+            BasicText(stringResource(R.string.settings), style = Type.title)
+            Spacer(Modifier.height(Space.rowGap))
+            LibrarySection(scanner)
+            Spacer(Modifier.height(Space.sectionGap))
+            PlaybackSection(core) { picker = it }
+            Spacer(Modifier.height(Space.sectionGap))
+            CrashSection(crashDir)
+        }
+        picker?.let { p ->
+            ListPicker(p.title, p.options, p.selected, {
+                picker = null
+                p.pick(it)
+            }) { picker = null }
+        }
     }
+}
+
+/** A list picker's contents: [pick] gets the index chosen. */
+private class Picker(
+    val title: String,
+    val options: List<String>,
+    val selected: Int,
+    val pick: (Int) -> Unit,
+)
+
+/** The ReplayGain modes in the order the picker lists them. */
+private val MODES = listOf(ReplayGainMode.OFF, ReplayGainMode.SMART, ReplayGainMode.TRACK, ReplayGainMode.ALBUM)
+
+/** The preamp's steps, dB (the core holds it to ±12). */
+private val PREAMPS = (-12..12).toList()
+
+/**
+ * ReplayGain's mode and preamp (PLY-6), and the phone's equalizer (PLY-7) when it has one,
+ * opened on the player's audio session.
+ */
+@Composable
+private fun PlaybackSection(
+    core: App,
+    open: (Picker) -> Unit,
+) {
+    val context = LocalContext.current
+    var gain by remember { mutableStateOf(runCatching { core.replaygain() }.getOrNull()) }
+
+    fun store(new: ReplayGain) {
+        runCatching { core.setReplaygain(new) }
+            .onSuccess { gain = new }
+            .onFailure { Log.w(TAG, "replaygain not stored", it) }
+    }
+    SectionTitle(stringResource(R.string.settings_playback))
+    gain?.let { g ->
+        val names = MODES.map { stringResource(modeName(it)) }
+        val title = stringResource(R.string.replaygain)
+        SettingRow(title, stringResource(modeName(g.mode))) {
+            open(Picker(title, names, MODES.indexOf(g.mode)) { store(g.copy(mode = MODES[it])) })
+        }
+        val preamps = PREAMPS.map { stringResource(R.string.preamp_value, signed(it)) }
+        val preamp = stringResource(R.string.preamp)
+        SettingRow(preamp, stringResource(R.string.preamp_value, signed(g.preampDb))) {
+            open(Picker(preamp, preamps, PREAMPS.indexOf(g.preampDb)) { store(g.copy(preampDb = PREAMPS[it])) })
+        }
+    }
+    val equalizer = remember { equalizerIntent(context) }
+    val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    if (equalizer != null) {
+        SettingRow(stringResource(R.string.equalizer), stringResource(R.string.equalizer_value)) {
+            // The player's session, so the equalizer applies to it; none before anything has played.
+            val session =
+                (context.applicationContext as GroovistApplication)
+                    .player
+                    ?.playerState
+                    ?.value
+                    ?.audioSessionId
+            launch.launch(Intent(equalizer).apply { session?.let { putExtra(AudioEffect.EXTRA_AUDIO_SESSION, it) } })
+        }
+    }
+}
+
+private fun modeName(mode: ReplayGainMode): Int =
+    when (mode) {
+        ReplayGainMode.OFF -> R.string.replaygain_off
+        ReplayGainMode.SMART -> R.string.replaygain_smart
+        ReplayGainMode.TRACK -> R.string.replaygain_track
+        ReplayGainMode.ALBUM -> R.string.replaygain_album
+    }
+
+/** "+3", "-6", "0". */
+internal fun signed(db: Int): String = if (db > 0) "+$db" else "$db"
+
+/** The intent that opens the phone's equalizer, or null if it has none. */
+private fun equalizerIntent(context: Context): Intent? {
+    val intent =
+        Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+            .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+            .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+    return intent.takeIf { it.resolveActivity(context.packageManager) != null }
 }
 
 /**
@@ -258,6 +358,8 @@ private fun export(
     }
     return CrashResult.Failed(failure.message.orEmpty())
 }
+
+private const val TAG = "groovist"
 
 private const val CRASH_TYPE = "text/plain"
 private const val CRASH_NAME = "groovist-crashes.txt"

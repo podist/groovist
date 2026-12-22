@@ -177,7 +177,7 @@ private fun Home(
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, scanner)
+        if (settings) SettingsScreen(crashDir, core, scanner)
     }
 }
 
