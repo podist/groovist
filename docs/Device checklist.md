@@ -54,6 +54,25 @@ Signal path (album page → format line, while a track of the album plays; DET-4
 - [ ] Settings → library → `export library data` to a file on the phone; then Android settings → apps → groovist → storage → clear storage; pick the music folder again; `import library data` from the file: the playlists, ReplayGain mode and accent come back, and the report finds every entry (BAK-6).
 - [ ] `ANDROID_SERIAL=<phone> scripts/test-backup.sh` with the phone on USB (BAK-7), then open groovist: it asks for the folders again, and after `done` the report finds every entry (BAK-4, BAK-5).
 
+## M5 Android Auto
+
+The emulator has no Google Play services, so Android Auto and the Desktop Head Unit run only
+with the phone: Android Auto's developer settings › start head unit server, then
+`adb forward tcp:5277 tcp:5277` and `~/Library/Android/sdk/extras/google/auto/desktop-head-unit`.
+Screenshots only in the DHU.
+
+- [ ] Settings › android auto › set up: the steps match the phone's screens, and `open android auto settings` opens Android Auto (AUT-9). Afterwards groovist is listed in the car.
+- [ ] The root shows `albums`, `artists`, `playlists`, `queue`; albums are a grid with covers and “artist · year” (AUT-2, AUT-3, AUT-5).
+- [ ] An album plays whole from its tile; opened, a track plays the album from there (AUT-3, AUT-4).
+- [ ] Artists show “N albums” and open a grid of their albums (AUT-5).
+- [ ] A playlist plays whole; opened, an entry plays the playlist from there (AUT-4).
+- [ ] `queue` lists the phone's queue; a block skips there; the phone agrees (AUT-4).
+- [ ] The playback screen offers `next album`, `shuffle albums`, `shuffle songs`, and each does what it says (AUT-6).
+- [ ] Search by text finds albums, then artists, then songs; nonsense shows an empty list rather than spinning (AUT-7).
+- [ ] “Play <album> on groovist” plays it; “play <artist> on groovist” shuffles their albums (AUT-7, provisional).
+- [ ] After a phone restart, the car shows titles and covers straight away (AUT-8).
+- [ ] A week of drives: no titles missing, no disagreement between car and phone about what's next.
+
 ## ReplayGain test plan (PLY-6)
 
 `scripts/test-album.sh` makes three albums, "groovist test: ReplayGain 1 to 3": the same

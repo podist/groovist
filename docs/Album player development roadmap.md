@@ -96,6 +96,7 @@ M3 connects browsing to playback through the block queue, which makes the app us
 - `shuffle songs` and `shuffle albums` for the library and artist views (playlists follow in M4). Done 2026-12-22: in the list heads of `albums` and the artist page.
 - Now playing sheet, mini player and the queue screen. Now playing and the mini player done 2026-12-22 (ported from podist): the mini player under every screen (a tap or a swipe up opens now playing), and now playing as designed, with the signal path line; the queue done 2026-12-22, as now playing's second pivot page (`now playing · queue`): the current block expanded (its played tracks in grey, the playing one in the accent) and the later blocks collapsed; a tap on a track or a later block plays from it, and a long press selects blocks for `play next` or `remove`.
 - Fine scrubbing and a toggle-able waveform in now playing, for studying a passage (PLY-12, PLY-13). Fine scrubbing done 2026-12-22: sliding down from the seek bar slows it to half, quarter, then a tenth, the speed shown above the bar and the times following. The waveform done 2026-12-22: `show waveform` in `⋮` draws the track's loudness, decoded in Rust (`core/src/waveform.rs`), in place of the seek line.
+- Follow-up to circle back to (the user's idea, 2026-12-23; not yet scheduled): fine scrubbing should show and sound more. With the waveform shown, each finer step zooms it in around the play position, so the passage being studied fills the bar. And while scrubbing, play the audio under the finger slowed down, as Reaper's scrub does. Likely approach: short decoded snippets around the position played at the scrub speed (varispeed, the pitch dropping like tape), with no time-stretching. Needs a tonearm hook to play a snippet outside the queue.
 - Settings → look with the accent picker (BRW-12). Done 2026-12-22: `look` › `accent` lists Metro's six, the pick applies everywhere at once and is kept (read before the first frame, so it never flashes magenta). Stretch: album and artist pages take their accent from the artwork (BRW-13). Done 2026-12-22: `accent from artwork` in look (off by default) gives album pages their cover's accent and artist pages their newest album's (`core/src/accent.rs`).
 
 Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 (library and artist views), PLY-9, PLY-11 to PLY-13.
@@ -127,10 +128,11 @@ Closes: PLS-1 to PLS-4, QUE-4, QUE-5 and QUE-6 (playlists), BAK-1 to BAK-7.
 
 M5 brings the full library and the block queue to the car, which completes the offline player.
 
-- The browse tree with `albums`, `artists`, `playlists` and `queue` tabs, album grids, subtitles and artwork.
-- Playable and browsable albums and playlists under the same queue rules.
-- Custom commands, search that always answers, and rebuilding items from media IDs.
-- Setup help for builds not installed from the Play Store.
+- [x] The browse tree with `albums`, `artists`, `playlists` and `queue` tabs, album grids, subtitles and artwork (JVM-tested; the emulator has no Google Play services, so the DHU check is the user's).
+- [x] Playable and browsable albums and playlists under the same queue rules.
+- [x] Custom commands, search that always answers, and rebuilding items from media IDs.
+- [x] Setup help for builds not installed from the Play Store (settings › android auto, shown when Android Auto is installed).
+- [x] SYS-2: the launcher icon is a white mark on black whatever the accent (the placeholder ring; the final mark is the 1.0 item).
 
 Closes: AUT-1 to AUT-9, SYS-2.
 

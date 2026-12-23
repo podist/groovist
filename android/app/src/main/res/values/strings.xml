@@ -88,8 +88,11 @@
     <!-- Now playing's pivot (the user's choice): the player, and the queue. -->
     <string name="now_playing_page">now playing</string>
     <string name="now_playing_queue">queue</string>
+    <!-- Android Auto: between a subtitle's parts, “artist · 1973”. -->
+    <string name="browse_separator">" · "</string>
     <string name="action_cancel" tools:ignore="ButtonCase">cancel</string>
     <string name="action_next_album">next album</string>
+    <string name="action_close">close</string>
     <!-- Now playing and the mini player (PLY-9). -->
     <string name="now_playing_open">open now playing</string>
     <string name="now_playing_nothing">nothing is playing</string>
@@ -265,6 +268,11 @@
     <string name="device_other">other device</string>
 
     <string name="settings_crash">crash reports</string>
+    <string name="settings_android_auto">android auto</string>
+    <string name="auto_setup">set up</string>
+    <string name="auto_setup_value">show groovist in your car</string>
+    <string name="auto_help">Android Auto only shows apps from the Play Store unless you allow others. This is a one-time setup.\n\n1. Open Android Auto’s settings. On Pixel: Settings › Apps › Android Auto › Additional settings in the app. On Samsung: Settings › Apps › Android Auto › Configure in Android Auto.\n\n2. Scroll down and tap “Version” about 10 times until developer mode turns on.\n\n3. Tap the ⋮ menu › Developer settings, and turn on “Unknown sources”.\n\n4. Back in Android Auto settings, open “Customize launcher” and tick groovist.\n\n5. Reconnect your phone to the car.\n\nMenu names vary by phone and Android Auto version.</string>
+    <string name="auto_open">open android auto settings</string>
     <string name="crash_none">no crash reports</string>
     <string name="crash_none_value">groovist hasn’t crashed, or the reports were cleared</string>
     <string name="crash_export">export</string>

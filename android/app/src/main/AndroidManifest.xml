@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
 <!-- No INTERNET here: only the standard flavour's manifest adds it (PRV-8). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Background playback with its notification (PLY-8). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
-    <!-- Whether the phone has an equalizer to offer in settings (PLY-7). -->
+    <!-- Whether the phone has an equalizer (PLY-7) or Android Auto (AUT-9) to offer in settings. -->
     <queries>
         <intent>
             <action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" />
         </intent>
+        <package android:name="com.google.android.projection.gearhead" />
     </queries>
 
     <application
@@ -21,6 +23,10 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.Groovist">
+        <!-- Android Auto lists a media app only with this declaration (AUT-1). -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -28,18 +34,34 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- “Play X on groovist” from the Assistant (AUT-7). -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
-        <!-- Not exported yet: the app's own controller is the only one until Android Auto
-             (M5) browses it; the system's media controls use the session, not the service. -->
+        <!-- Exported for Android Auto (AUT-1). No permission: Android Auto holds none to ask
+             for. Media3 vets each controller in the session, and the queue's own commands
+             stay the app's. -->
         <service
             android:name=".PlaybackService"
-            android:exported="false"
+            android:exported="true"
+            tools:ignore="ExportedService"
             android:foregroundServiceType="mediaPlayback">
             <!-- How a session token finds the service, ours included. -->
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- Cover thumbnails for Android Auto, which can't read the app's files: read only,
+             and only by an app granted a URI (the browser asking). -->
+        <provider
+            android:name=".ArtworkProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

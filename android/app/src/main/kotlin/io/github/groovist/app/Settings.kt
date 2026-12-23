@@ -4,6 +4,7 @@ package io.github.groovist.app
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -59,6 +60,7 @@ fun SettingsScreen(
     var picker by remember { mutableStateOf<Picker?>(null) }
     // Bumped by an import: the sections read their settings again.
     var imports by remember { mutableIntStateOf(0) }
+    var autoHelp by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -76,9 +78,11 @@ fun SettingsScreen(
                 Spacer(Modifier.height(Space.sectionGap))
                 LookSection { picker = it }
             }
+            AndroidAutoSection { autoHelp = true }
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
         }
+        if (autoHelp) AndroidAutoHelp { autoHelp = false }
         picker?.let { p ->
             ListPicker(p.title, p.options, p.selected, {
                 picker = null
@@ -542,6 +546,64 @@ private fun export(
         // Best effort: the provider may not allow it.
     }
     return CrashResult.Failed(failure.message.orEmpty())
+}
+
+/** Android Auto's package: its section shows only when it's installed (AUT-9). */
+private const val ANDROID_AUTO = "com.google.android.projection.gearhead"
+
+/** Android Auto's setup help (AUT-9), when Android Auto is on the phone. */
+@Composable
+private fun AndroidAutoSection(open: () -> Unit) {
+    val context = LocalContext.current
+    val installed =
+        remember {
+            try {
+                context.packageManager.getPackageInfo(ANDROID_AUTO, 0)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
+    if (!installed) return
+    Spacer(Modifier.height(Space.sectionGap))
+    SectionTitle(stringResource(R.string.settings_android_auto))
+    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), open)
+}
+
+/**
+ * How to let Android Auto show an app that isn't from the Play Store (AUT-9), and a way to
+ * its settings, as podist has it.
+ */
+@Composable
+private fun AndroidAutoHelp(dismiss: () -> Unit) {
+    val context = LocalContext.current
+    FullScreen(dismiss) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.margin, vertical = 20.dp),
+        ) {
+            BasicText(stringResource(R.string.settings_android_auto), style = Type.title)
+            Spacer(Modifier.height(Space.rowGap))
+            BasicText(stringResource(R.string.auto_help), style = Type.body)
+            Spacer(Modifier.height(Space.rowGap))
+            Action(stringResource(R.string.auto_open)) { openAndroidAuto(context) }
+            Action(stringResource(R.string.action_close), onClick = dismiss)
+        }
+    }
+}
+
+/** Android Auto's own screen if it has one to launch, else its app info (step 1's way). */
+private fun openAndroidAuto(context: Context) {
+    val intent =
+        context.packageManager.getLaunchIntentForPackage(ANDROID_AUTO)
+            ?: Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ANDROID_AUTO, null))
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Log.w(TAG, "android auto is gone", e) // uninstalled since settings opened
+    }
 }
 
 private const val TAG = "groovist"

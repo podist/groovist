@@ -33,6 +33,11 @@ sealed interface PlayRequest {
         val track: Long,
     ) : PlayRequest
 
+    /** The queue's block [block] (the car's queue tab): playback skips to its start. */
+    data class QueueBlock(
+        val block: Long,
+    ) : PlayRequest
+
     /** `shuffle songs` or `shuffle albums` of playlist [playlist] (QUE-5, QUE-6). */
     data class PlaylistShuffle(
         val songs: Boolean,
@@ -42,7 +47,7 @@ sealed interface PlayRequest {
 
 /**
  * Media ids: `track:<album>:<track>`, `albums:<id>,<id>…`, `shuffle:<songs|albums>:<artist>`,
- * `playlist:<id>:<entry>`, `playlist-shuffle:<songs|albums>:<id>`, `song:<id>`.
+ * `playlist:<id>:<entry>`, `playlist-shuffle:<songs|albums>:<id>`, `song:<id>`, `queue:<block>`.
  */
 private const val TRACK_PREFIX = "track:"
 private const val ALBUMS_PREFIX = "albums:"
@@ -50,6 +55,7 @@ private const val SHUFFLE_PREFIX = "shuffle:"
 private const val PLAYLIST_PREFIX = "playlist:"
 private const val PLAYLIST_SHUFFLE_PREFIX = "playlist-shuffle:"
 private const val SONG_PREFIX = "song:"
+private const val QUEUE_PREFIX = "queue:"
 private const val SONGS = "songs"
 private const val ALBUMS = "albums"
 
@@ -62,6 +68,7 @@ internal fun PlayRequest.mediaId(): String =
         is PlayRequest.Playlist -> "$PLAYLIST_PREFIX$playlist:${entry ?: ""}"
         is PlayRequest.PlaylistShuffle -> "$PLAYLIST_SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:$playlist"
         is PlayRequest.Track -> "$SONG_PREFIX$track"
+        is PlayRequest.QueueBlock -> "$QUEUE_PREFIX$block"
     }
 
 /** What a media id asks for; null if it isn't one of ours. */
@@ -107,5 +114,6 @@ internal fun parsePlayRequest(mediaId: String): PlayRequest? =
             PlayRequest.Playlist(playlist, entry)
         }
         mediaId.startsWith(SONG_PREFIX) -> mediaId.removePrefix(SONG_PREFIX).toLongOrNull()?.let { PlayRequest.Track(it) }
+        mediaId.startsWith(QUEUE_PREFIX) -> mediaId.removePrefix(QUEUE_PREFIX).toLongOrNull()?.let { PlayRequest.QueueBlock(it) }
         else -> null
     }

@@ -132,6 +132,9 @@ class Playback(
             it.play()
         }
 
+    /** “Play X” from the Assistant: the session picks what X is and plays it if anything matches (AUT-7). */
+    fun playSearch(query: String) = control { it.sendCustomCommand(PLAY_SEARCH, Bundle().apply { putString(ARG_QUERY, query) }) }
+
     /**
      * Now playing's controls, through the session as the notification's are: play takes
      * audio focus, and the session prepares a restored queue first.

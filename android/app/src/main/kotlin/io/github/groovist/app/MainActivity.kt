@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import android.app.SearchManager
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -41,6 +44,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.PlaybackState
 import io.github.groovist.app.core.PlayerState
@@ -62,6 +66,10 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         super.onCreate(savedInstanceState)
+        // Recreated after the process died: the Assistant's request was handled the first time.
+        if (savedInstanceState != null && intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            intent.action = Intent.ACTION_MAIN
+        }
         val app = application as GroovistApplication
         val error = app.startupError
         val scanner = app.scanner
@@ -88,11 +96,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Already showing: onStart won't run again.
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) playIfSearched()
+    }
+
     override fun onStart() {
         super.onStart()
         playback.connect()
+        playIfSearched()
         // On app open, at most every five minutes (LIB-3).
         (application as GroovistApplication).scanner?.scanIfDue()
+    }
+
+    /**
+     * “Play X on groovist” from the Assistant (AUT-7). Once: the action goes, and a relaunch
+     * from Recents (which replays the task's first intent) doesn't count.
+     */
+    private fun playIfSearched() {
+        val intent = intent ?: return
+        if (intent.action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        intent.action = Intent.ACTION_MAIN
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        playback.playSearch(intent.getStringExtra(SearchManager.QUERY).orEmpty())
     }
 
     override fun onStop() {
