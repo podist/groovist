@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.groovist.app.core.PlaylistItem
 
 /** What the library's screens can do with albums (QUE-1 to QUE-6). */
 class Queueing(
@@ -31,6 +32,9 @@ class Queueing(
     val playNext: (List<Long>) -> Unit,
     /** `add to queue` (QUE-3). */
     val add: (List<Long>) -> Unit,
+    /** `play next` and `add to queue` on a playlist. */
+    val playlistNext: (Long) -> Unit,
+    val playlistAdd: (Long) -> Unit,
 )
 
 /** Now playing is open over the screens: their back handlers stand down, so back closes it first. */
@@ -41,7 +45,8 @@ internal fun <T> List<T>.toggled(id: T): List<T> = if (id in this) this - id els
 
 /**
  * Actions on the selected albums along the bottom (BRW-10): `play`, `play next`,
- * `add to queue`, `cancel`. Each acts in selection order and ends the selection.
+ * `add to queue`, `add to playlist`, `cancel`. Each acts in selection order and ends the
+ * selection.
  */
 @Composable
 fun AlbumSelectionBar(
@@ -50,6 +55,13 @@ fun AlbumSelectionBar(
     modifier: Modifier = Modifier,
     clear: () -> Unit,
 ) {
+    var picking by remember { mutableStateOf(false) }
+    if (picking) {
+        AddToPlaylist(selected.map { PlaylistItem.Album(it) }) {
+            picking = false
+            clear()
+        }
+    }
     SelectionBar(
         modifier,
         listOf(
@@ -65,6 +77,7 @@ fun AlbumSelectionBar(
                 queueing.add(selected)
                 clear()
             },
+            stringResource(R.string.action_add_to_playlist) to { picking = true },
             stringResource(R.string.action_cancel) to clear,
         ),
     )
@@ -104,18 +117,25 @@ fun ShuffleMenu(
     queueing: Queueing,
     modifier: Modifier = Modifier,
 ) {
+    MoreMenu(
+        listOf(
+            stringResource(R.string.shuffle_albums) to { queueing.play(PlayRequest.Shuffle(songs = false, artist)) },
+            stringResource(R.string.shuffle_songs) to { queueing.play(PlayRequest.Shuffle(songs = true, artist)) },
+        ),
+        modifier,
+    )
+}
+
+/** `⋮`, dropping a menu of [actions] under it. */
+@Composable
+fun MoreMenu(
+    actions: List<Pair<String, () -> Unit>>,
+    modifier: Modifier = Modifier,
+) {
     var open by remember { mutableStateOf(false) }
     // The menu drops from this box, under the button.
     Box(modifier) {
         MoreButton(Modifier) { open = true }
-        if (open) {
-            Menu(
-                listOf(
-                    stringResource(R.string.shuffle_albums) to { queueing.play(PlayRequest.Shuffle(songs = false, artist)) },
-                    stringResource(R.string.shuffle_songs) to { queueing.play(PlayRequest.Shuffle(songs = true, artist)) },
-                ),
-                inset = 0.dp,
-            ) { open = false }
-        }
+        if (open) Menu(actions, inset = 0.dp) { open = false }
     }
 }

@@ -198,6 +198,9 @@ pub trait Store: Send {
     /// Playlist `id` as one block, its entries in order or shuffled from `seed`; `None` if
     /// there's no such playlist.
     fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String>;
+    /// Where entry `entry`'s tracks start in playlist `id`'s block; `None` if it's gone or
+    /// missing.
+    fn playlist_start(&self, id: i64, entry: i64) -> Result<Option<usize>, String>;
     /// Tracks `ids`' details; ones gone are left out.
     fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String>;
     /// Opens track `id` for decoding, its ReplayGain as part of an album or not (PLY-6).
@@ -223,8 +226,12 @@ enum Command {
         albums: Vec<i64>,
         track: Option<i64>,
     },
-    /// Playlist `id`, replacing the current block (QUE-4).
-    PlayPlaylist(i64),
+    /// Playlist `id`, replacing the current block (QUE-4), from entry `entry` (its start
+    /// if `None`).
+    PlayPlaylist {
+        id: i64,
+        entry: Option<i64>,
+    },
     PlayNext(Source),
     Add(Source),
     Shuffle(Shuffle, View),
@@ -314,9 +321,10 @@ impl Player {
         self.send(Command::PlayAlbums { albums, track })
     }
 
-    /// `play` on a playlist (QUE-4): it replaces the current block, from its start.
-    pub fn play_playlist(&self, id: i64) -> u64 {
-        self.send(Command::PlayPlaylist(id))
+    /// `play` on a playlist (QUE-4): it replaces the current block, from entry `entry` (its
+    /// start if `None`, or if the entry is gone or missing).
+    pub fn play_playlist(&self, id: i64, entry: Option<i64>) -> u64 {
+        self.send(Command::PlayPlaylist { id, entry })
     }
 
     /// `play next` (QUE-2): `source` right after the current block.
@@ -525,7 +533,7 @@ impl Control {
     fn handle(&mut self, command: Command) {
         match command {
             Command::PlayAlbums { albums, track } => self.play_albums(&albums, track),
-            Command::PlayPlaylist(id) => self.play_playlist(id),
+            Command::PlayPlaylist { id, entry } => self.play_playlist(id, entry),
             Command::PlayNext(source) => self.insert(&source, Queue::play_next),
             Command::Add(source) => self.insert(&source, Queue::add),
             Command::Shuffle(which, view) => self.shuffle(which, view),
@@ -695,26 +703,30 @@ impl Control {
             Ok(_) => return self.error(format!("albums {albums:?} are gone")),
             Err(e) => return self.error(e),
         };
-        self.play_blocks(blocks, track);
-    }
-
-    /// `play` on playlist `id`.
-    fn play_playlist(&mut self, id: i64) {
-        match self.store.playlist_block(id, None) {
-            Ok(Some(block)) if !block.tracks.is_empty() => self.play_blocks(vec![block], None),
-            Ok(_) => self.error(format!("playlist {id} has nothing to play")),
-            Err(e) => self.error(e),
-        }
-    }
-
-    /// `blocks` (not empty) replace the current block, from track `track` of the first.
-    fn play_blocks(&mut self, blocks: Vec<NewBlock>, track: Option<i64>) {
         let start = track
             .and_then(|t| blocks[0].tracks.iter().position(|&x| x == t))
             .unwrap_or(0);
         let before = self.queue.clone();
         self.queue.play(blocks, start);
         self.changed_or(before);
+    }
+
+    /// `play` on playlist `id`, from entry `entry`.
+    fn play_playlist(&mut self, id: i64, entry: Option<i64>) {
+        match self.store.playlist_block(id, None) {
+            Ok(Some(block)) if !block.tracks.is_empty() => {
+                let start = match entry.map(|e| self.store.playlist_start(id, e)) {
+                    Some(Ok(Some(start))) => start,
+                    Some(Err(e)) => return self.error(e),
+                    _ => 0,
+                };
+                let before = self.queue.clone();
+                self.queue.play(vec![block], start);
+                self.changed_or(before);
+            }
+            Ok(_) => self.error(format!("playlist {id} has nothing to play")),
+            Err(e) => self.error(e),
+        }
     }
 
     /// `play next` or `add to queue`: `source` put in by `put`.
@@ -1378,6 +1390,15 @@ mod tests {
                 tracks,
             }))
         }
+        /// Playlist 1's entries: 41, then album 3 (from its track 1); 9 fails.
+        fn playlist_start(&self, _: i64, entry: i64) -> Result<Option<usize>, String> {
+            match entry {
+                1 => Ok(Some(0)),
+                2 => Ok(Some(1)),
+                9 => Err("gone".into()),
+                _ => Ok(None),
+            }
+        }
         fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String> {
             Ok(ids
                 .iter()
@@ -1505,7 +1526,7 @@ mod tests {
         p.play_albums(vec![1], None);
         p.add(Source::Albums(vec![4]));
         // Replaces album 1; album 4 stays after it.
-        p.play_playlist(1);
+        p.play_playlist(1, None);
         p.play();
         wait(&p, "the end", |s| s.state == PlaybackState::Ended);
         // Album 1 was loaded, not played.
@@ -1514,12 +1535,21 @@ mod tests {
         opened.retain(|&(id, _)| id / 10 != 1);
         assert_eq!(opened, [(41, false), (31, true), (32, true), (41, true)]);
         assert!(events.errors.lock().unwrap().is_empty());
+        // From a tapped entry: album 3's start.
+        let cmd = p.play_playlist(1, Some(2));
+        let s = wait(&p, "from album 3", |s| s.last_command >= cmd);
+        assert_eq!(now(&s), Some(31));
+        // A gone entry: from the start; a failure: reported.
+        let cmd = p.play_playlist(1, Some(5));
+        let s = wait(&p, "from the start", |s| s.last_command >= cmd);
+        assert_eq!(now(&s), Some(41));
+        p.play_playlist(1, Some(9));
         // Nothing to play, or gone: an error, and the queue as it was.
-        p.play_playlist(2);
-        p.play_playlist(9);
-        let cmd = p.play_playlist(3);
+        p.play_playlist(2, None);
+        p.play_playlist(9, None);
+        let cmd = p.play_playlist(3, None);
         wait(&p, "the commands", |s| s.last_command >= cmd);
-        assert_eq!(events.errors.lock().unwrap().len(), 3);
+        assert_eq!(events.errors.lock().unwrap().len(), 4);
     }
 
     #[test]

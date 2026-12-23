@@ -21,12 +21,29 @@ sealed interface PlayRequest {
         val songs: Boolean,
         val artist: Long?,
     ) : PlayRequest
+
+    /** Playlist [playlist] from its entry [entry] (its start if null), replacing the current block (QUE-4). */
+    data class Playlist(
+        val playlist: Long,
+        val entry: Long?,
+    ) : PlayRequest
+
+    /** `shuffle songs` or `shuffle albums` of playlist [playlist] (QUE-5, QUE-6). */
+    data class PlaylistShuffle(
+        val songs: Boolean,
+        val playlist: Long,
+    ) : PlayRequest
 }
 
-/** Media ids: `track:<album>:<track>`, `albums:<id>,<id>…`, `shuffle:<songs|albums>:<artist>`. */
+/**
+ * Media ids: `track:<album>:<track>`, `albums:<id>,<id>…`, `shuffle:<songs|albums>:<artist>`,
+ * `playlist:<id>:<entry>`, `playlist-shuffle:<songs|albums>:<id>`.
+ */
 private const val TRACK_PREFIX = "track:"
 private const val ALBUMS_PREFIX = "albums:"
 private const val SHUFFLE_PREFIX = "shuffle:"
+private const val PLAYLIST_PREFIX = "playlist:"
+private const val PLAYLIST_SHUFFLE_PREFIX = "playlist-shuffle:"
 private const val SONGS = "songs"
 private const val ALBUMS = "albums"
 
@@ -36,6 +53,8 @@ internal fun PlayRequest.mediaId(): String =
         is PlayRequest.Album -> "$TRACK_PREFIX$album:${track ?: ""}"
         is PlayRequest.Albums -> ALBUMS_PREFIX + albums.joinToString(",")
         is PlayRequest.Shuffle -> "$SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:${artist ?: ""}"
+        is PlayRequest.Playlist -> "$PLAYLIST_PREFIX$playlist:${entry ?: ""}"
+        is PlayRequest.PlaylistShuffle -> "$PLAYLIST_SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:$playlist"
     }
 
 /** What a media id asks for; null if it isn't one of ours. */
@@ -61,6 +80,24 @@ internal fun parsePlayRequest(mediaId: String): PlayRequest? =
                 }
             val artist = parts.takeIf { it.size == 2 }?.get(1) ?: return null
             PlayRequest.Shuffle(songs, if (artist.isEmpty()) null else artist.toLongOrNull() ?: return null)
+        }
+        // Before `playlist:`, which it starts like.
+        mediaId.startsWith(PLAYLIST_SHUFFLE_PREFIX) -> {
+            val parts = mediaId.removePrefix(PLAYLIST_SHUFFLE_PREFIX).split(':')
+            val songs =
+                when (parts.getOrNull(0)) {
+                    SONGS -> true
+                    ALBUMS -> false
+                    else -> return null
+                }
+            val playlist = parts.takeIf { it.size == 2 }?.get(1)?.toLongOrNull() ?: return null
+            PlayRequest.PlaylistShuffle(songs, playlist)
+        }
+        mediaId.startsWith(PLAYLIST_PREFIX) -> {
+            val parts = mediaId.removePrefix(PLAYLIST_PREFIX).split(':')
+            val playlist = parts.takeIf { it.size == 2 }?.get(0)?.toLongOrNull() ?: return null
+            val entry = parts[1].let { if (it.isEmpty()) null else it.toLongOrNull() ?: return null }
+            PlayRequest.Playlist(playlist, entry)
         }
         else -> null
     }

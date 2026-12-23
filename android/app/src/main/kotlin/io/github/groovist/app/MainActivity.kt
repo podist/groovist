@@ -22,6 +22,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -29,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -142,6 +144,10 @@ private sealed interface Screen {
     data class TrackDetails(
         val id: Long,
     ) : Screen
+
+    data class Playlist(
+        val id: Long,
+    ) : Screen
 }
 
 /** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
@@ -162,6 +168,7 @@ private fun parseStack(saved: String): List<Screen> =
             'a' -> Screen.Album(id)
             'f' -> Screen.AlbumDetails(id)
             'd' -> Screen.TrackDetails(id)
+            'p' -> Screen.Playlist(id)
             else -> Screen.Artist(id)
         }
     }
@@ -174,6 +181,7 @@ private fun saveStack(stack: List<Screen>): String =
             Screen.Search -> "s0"
             is Screen.AlbumDetails -> "f${it.id}"
             is Screen.TrackDetails -> "d${it.id}"
+            is Screen.Playlist -> "p${it.id}"
         }
     }
 
@@ -191,17 +199,30 @@ private fun Home(
     // Play next and add to queue go straight to Rust: they don't start playback.
     val queueing =
         remember(core, play) {
-            Queueing(play, playNext = { core.playNext(it) }, add = { core.addToQueue(it) })
+            Queueing(
+                play,
+                playNext = { core.playNext(it) },
+                add = { core.addToQueue(it) },
+                playlistNext = { core.playPlaylistNext(it) },
+                playlistAdd = { core.addPlaylistToQueue(it) },
+            )
         }
+    // Playlist edits, for every screen that makes them.
+    val scope = rememberCoroutineScope()
+    val playlists = remember(core) { Playlists(core, scope) }
+    // A scan can find or lose playlist entries.
+    val scan by scanner.state.collectAsState()
+    LaunchedEffect((scan as? ScanState.Done)?.generation) { playlists.refresh() }
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
     var saved by rememberSaveable { mutableStateOf("") }
     val stack = parseStack(saved)
     val push = { s: Screen -> saved = saveStack(stack + s) }
+    val pop = { saved = saveStack(stack.dropLast(1)) }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
-    BackHandler(enabled = !settings && stack.isNotEmpty()) { saved = saveStack(stack.dropLast(1)) }
+    BackHandler(enabled = !settings && stack.isNotEmpty(), onBack = pop)
     // Now playing, over everything (PLY-9); back closes it first.
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = nowPlaying) { nowPlaying = false }
@@ -221,8 +242,8 @@ private fun Home(
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 // Under now playing, their back handlers stand down (a selection is kept).
-                CompositionLocalProvider(LocalSheetOpen provides nowPlaying) {
-                    Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push) {
+                CompositionLocalProvider(LocalSheetOpen provides nowPlaying, LocalPlaylists provides playlists) {
+                    Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push, pop) {
                         settings = true
                     }
                 }
@@ -297,16 +318,18 @@ private fun Screens(
     settings: Boolean,
     stack: List<Screen>,
     push: (Screen) -> Unit,
+    pop: () -> Unit,
     openSettings: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
         val openArtist = { id: Long -> push(Screen.Artist(id)) }
+        val openPlaylist = { id: Long -> push(Screen.Playlist(id)) }
         // Every layer stays composed, so the ones under the top keep their place (scroll,
         // sort, loaded lists); only the top one is placed.
         val covered = settings || stack.isNotEmpty()
         Box(Modifier.onlyIf(!covered)) {
-            Library(pivot, core, scanner, queueing, !covered, openAlbum, openArtist, { push(Screen.Search) }, openSettings)
+            Library(pivot, core, scanner, queueing, !covered, openAlbum, openArtist, openPlaylist, { push(Screen.Search) }, openSettings)
         }
         stack.forEachIndexed { i, screen ->
             key(i, screen) {
@@ -321,6 +344,7 @@ private fun Screens(
                         is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
                         Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
+                        is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)
                     }
                 }
             }
@@ -330,7 +354,7 @@ private fun Screens(
 }
 
 /**
- * `albums · artists · playlists`. `playlists` is empty until it lands. The
+ * `albums · artists · playlists`. The
  * `settings` action at the foot is provisional: where it sits is settled with `search` in
  * M1's design rounds.
  */
@@ -343,6 +367,7 @@ private fun Library(
     shown: Boolean,
     openAlbum: (Long) -> Unit,
     openArtist: (Long) -> Unit,
+    openPlaylist: (Long) -> Unit,
     openSearch: () -> Unit,
     openSettings: () -> Unit,
 ) {
@@ -364,7 +389,7 @@ private fun Library(
             when (page.mod(PAGES)) {
                 0 -> AlbumsPage(core, scanner, queueing, shown && state.pivotPage(PAGES) == 0, openAlbum)
                 1 -> ArtistsPage(core, scanner, openArtist)
-                else -> Box(Modifier.fillMaxSize())
+                else -> PlaylistsPage(openPlaylist)
             }
         }
         // Bottom left, out of the content's way; `search` goes top left when it lands.

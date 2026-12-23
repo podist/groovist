@@ -16,7 +16,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -25,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumPage
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.PlaylistItem
 import io.github.groovist.app.core.TrackRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,6 +96,9 @@ private fun Album(
     openFormats: () -> Unit,
 ) {
     val play = { track: Long? -> queueing.play(PlayRequest.Album(page.id, track)) }
+    // What `add to playlist` adds: the album, or a long-pressed track (PLS-3).
+    var adding by remember { mutableStateOf<List<PlaylistItem>?>(null) }
+    adding?.let { AddToPlaylist(it) { adding = null } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val art = maxWidth - Space.margin * 2
         LazyColumn(Modifier.fillMaxSize()) {
@@ -152,13 +160,16 @@ private fun Album(
                     val d = disc
                     item(key = "d$d") { DiscHeader(d.toInt()) }
                 }
-                item(key = track.id) { TrackRowView(track, track.id == playing) { play(track.id) } }
+                item(key = track.id) {
+                    TrackRowView(track, track.id == playing, { adding = listOf(PlaylistItem.Track(track.id)) }) { play(track.id) }
+                }
             }
             // The album's actions, 40 dp below the list (QUE-2, QUE-3).
             item(key = "actions") {
                 Column(Modifier.padding(start = Space.margin, top = Space.sectionGap, bottom = Space.sectionGap)) {
                     Action(stringResource(R.string.action_play_next)) { queueing.playNext(listOf(page.id)) }
                     Action(stringResource(R.string.action_add_to_queue)) { queueing.add(listOf(page.id)) }
+                    Action(stringResource(R.string.action_add_to_playlist)) { adding = listOf(PlaylistItem.Album(page.id)) }
                 }
             }
         }
@@ -208,14 +219,16 @@ private fun DiscHeader(disc: Int) {
 
 /**
  * Number, title (and the track's artist when it differs), length. Tapping it plays the album
- * from it; the playing track's title is in the accent.
+ * from it, a long press adds it to a playlist; the playing track's title is in the accent.
  */
 @Composable
 private fun TrackRowView(
     track: TrackRow,
     playing: Boolean,
+    addToPlaylist: () -> Unit,
     play: () -> Unit,
 ) {
+    val addLabel = stringResource(R.string.action_add_to_playlist)
     val length = trackLength(track.durationMs)
     // One width for every row, so titles line up: two digits and a gap at the text's size,
     // which grows with the font size setting.
@@ -223,8 +236,12 @@ private fun TrackRowView(
     Row(
         Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) {}
-            .tiltPressable(onClick = play)
+            .semantics(mergeDescendants = true) {
+                onLongClick(addLabel) {
+                    addToPlaylist()
+                    true
+                }
+            }.tiltPressable(onLongClick = addToPlaylist, onClick = play)
             .heightIn(min = Space.touch)
             .padding(horizontal = Space.margin, vertical = 6.dp),
         verticalAlignment = Alignment.Top,

@@ -110,7 +110,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 M4 adds playlists and makes sure everything the user creates survives a reinstall or a new phone.
 
-- Playlists with album and track entries: create, rename, delete, add, reorder, remove, missing-file handling. Model done 2026-12-22 (`core/src/playlist.rs`): entries stored as the queue stores albums (identity and an anchor track) or as a `track_ref`, so they follow rescans and moved files; missing ones stay, marked, until removed; `move up`/`move down` of a selection; the list's mosaic covers and lengths.
+- Playlists with album and track entries: create, rename, delete, add, reorder, remove, missing-file handling. Model done 2026-12-22 (`core/src/playlist.rs`): entries stored as the queue stores albums (identity and an anchor track) or as a `track_ref`, so they follow rescans and moved files; missing ones stay, marked, until removed; `move up`/`move down` of a selection; the list's mosaic covers and lengths. Screens done 2026-12-22: the `playlists` page (mosaic, name, “N items · length”, `new playlist`), the playlist page and `add to playlist` from albums, selections and tracks.
 - `play`, `shuffle songs` and `shuffle albums` on playlists. Player done 2026-12-22: `play`, `play next`, `add to queue` and both shuffles on a playlist, saved with the queue; the queue screen labels its block `playlist`.
 - Backup and device-to-device transfer of user data; the restore screen that asks for folders again; rematching by path, then content hash; the match report.
 - Export and import of library data to a file.

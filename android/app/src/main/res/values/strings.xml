@@ -113,6 +113,22 @@
     <!-- Read out on a selected album. -->
     <string name="state_selected">selected</string>
     <string name="action_select">select</string>
+    <!-- Playlists (PLS-1 to PLS-4). -->
+    <string name="action_add_to_playlist">add to playlist</string>
+    <string name="action_move_up">move up</string>
+    <string name="action_move_down">move down</string>
+    <string name="action_save">save</string>
+    <string name="playlist_new">new playlist</string>
+    <string name="playlist_rename">rename</string>
+    <string name="playlist_delete">delete</string>
+    <string name="playlist_delete_confirm">delete “%s”?</string>
+    <string name="playlist_empty">nothing to play yet: add albums or songs from their pages</string>
+    <string name="playlist_gone">this playlist was deleted</string>
+    <string name="entry_missing">file not found</string>
+    <plurals name="playlist_items">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
     <string name="album_this_release">this release %1$d</string>
     <plurals name="album_tracks">
         <item quantity="one">%d track</item>
