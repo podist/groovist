@@ -72,6 +72,22 @@ fun FoldersScreen(
             }
         }
         item(key = "actions") {
+            // What settings would say of a pick refused or a scan failed.
+            val notice by scanner.notice.collectAsState()
+            val problem =
+                when (val n = notice) {
+                    is FolderNotice.Inside -> stringResource(R.string.folder_inside, folderName(n.folder), folderName(n.outer))
+                    is FolderNotice.Replaced ->
+                        stringResource(R.string.folder_replaced, folderName(n.folder), n.inner.joinToString(", ") { folderName(it) })
+                    null -> (state as? ScanState.Failed)?.let { stringResource(R.string.crash_failed, it.message) }
+                }
+            problem?.let {
+                BasicText(
+                    it,
+                    style = Type.body.copy(color = Palette.secondary),
+                    modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.rowGap),
+                )
+            }
             Spacer(Modifier.height(Space.rowGap))
             Action(stringResource(R.string.setup_pick), Modifier.padding(start = Space.margin)) { pick.launch(null) }
             if (readable.isNotEmpty()) Action(stringResource(R.string.setup_done), Modifier.padding(start = Space.margin), onClick = done)

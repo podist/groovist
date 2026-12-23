@@ -133,6 +133,9 @@ class Scanner(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(PARALLEL)
 
+    /** One rematch at a time: a scan's end and `done` can both ask. */
+    private val rematching = Mutex()
+
     /**
      * Works out [setup]. A restore is noted in the database, so the rematch runs once the
      * folders are picked again and scanned, even across restarts (BAK-4).
@@ -164,15 +167,27 @@ class Scanner(
         mutableReport.value = null
     }
 
-    /** After a restore, once something is scanned: the saved references matched to it. */
-    private fun rematchIfPending(state: ScanState) {
-        if (state !is ScanState.Done || state.tracks == 0uL) return
-        try {
-            if (core.setting(REMATCH) != REMATCH_PENDING) return
-            mutableReport.value = core.rematch()
-            core.setSetting(REMATCH, REMATCH_DONE)
-        } catch (_: AppException) {
-            // Tried again after the next scan.
+    /**
+     * The folders screen's `done`: every folder the user means to pick again is picked. The
+     * rematch waits for this, so a second folder's tracks aren't reported missing while the
+     * first is scanned; if no scan is running it runs now, else at the scan's end.
+     */
+    fun finishSetup() {
+        mutableSetup.value = Setup.READY
+        scope.launch { if (!running.isLocked) rematchIfPending(mutableState.value) }
+    }
+
+    /** After a restore, once the folders are picked and scanned: the saved references matched to it. */
+    private suspend fun rematchIfPending(state: ScanState) {
+        if (mutableSetup.value != Setup.READY || state !is ScanState.Done || state.tracks == 0uL) return
+        rematching.withLock {
+            try {
+                if (core.setting(REMATCH) != REMATCH_PENDING) return
+                mutableReport.value = core.rematch()
+                core.setSetting(REMATCH, REMATCH_DONE)
+            } catch (_: AppException) {
+                // Tried again after the next scan.
+            }
         }
     }
 

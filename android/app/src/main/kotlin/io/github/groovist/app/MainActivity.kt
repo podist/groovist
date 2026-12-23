@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -213,10 +214,7 @@ private fun Home(
     val playlists = remember(core) { Playlists(core, scope) }
     // First run and restore: the folders first, once, before the library.
     val setup by scanner.setup.collectAsState()
-    var asking by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(setup) { if (asking == null && setup != null) asking = setup != Setup.READY }
     val report by scanner.report.collectAsState()
-    BackHandler(enabled = report != null) { scanner.dismissReport() }
     // A scan can find or lose playlist entries.
     val scan by scanner.state.collectAsState()
     LaunchedEffect((scan as? ScanState.Done)?.generation) { playlists.refresh() }
@@ -283,10 +281,17 @@ private fun Home(
         }
         // Over everything, taking every touch.
         val blocking = Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-        if (asking == true) {
-            Box(blocking) { FoldersScreen(scanner, setup == Setup.RESTORED) { asking = false } }
+        // Their back handlers last, so they come before those of the screens they cover.
+        val asking = setup == Setup.FIRST_RUN || setup == Setup.RESTORED
+        if (asking) {
+            val activity = LocalActivity.current
+            BackHandler { activity?.finish() }
+            Box(blocking) { FoldersScreen(scanner, setup == Setup.RESTORED) { scanner.finishSetup() } }
         }
-        report?.let { r -> Box(blocking) { MatchReportScreen(r) { scanner.dismissReport() } } }
+        report?.let { r ->
+            BackHandler { scanner.dismissReport() }
+            Box(blocking) { MatchReportScreen(r) { scanner.dismissReport() } }
+        }
     }
 }
 

@@ -154,9 +154,9 @@ Sections with lowercase names: **library** (folders, rescan, health, write chang
 
 First run asks for one or more music folders and nothing else. After a restore from backup, the same screen opens with “your library was restored; pick your music folders again to reconnect it”, then the app rescans and rematches.
 
-- **The screen** (`music folders`): a line saying why, the saved folders (one groovist can’t open says so; a tap picks it again), `pick a folder`, and `done` once one folder can be read. It opens over everything at launch and only then.
+- **The screen** (`music folders`): a line saying why, the saved folders (one groovist can’t open says so; a tap picks it again), `pick a folder`, and `done` once one folder can be read. It opens over everything at launch and only then; back leaves the app.
 - **Telling a restore from first run** (provisional, not yet confirmed with the user): folders are saved but the app holds a grant for none of them. Folder grants aren’t backed up, so a restore always looks like this; first run has no folders at all.
-- **Rematch** (BAK-4): after the first scan that finds tracks, every saved track reference not at a library path is looked up by content hash and rewritten to the path it was found at (merged into the reference already there, if any). A note in the settings says it is still due, so a restart in between doesn’t lose it.
+- **Rematch** (BAK-4): once the user taps `done` and the scan has finished (so a second folder still to pick isn’t reported missing), every saved track reference not at a library path is looked up by content hash and rewritten to the path it was found at (merged into the reference already there, if any). A note in the settings says it is still due, so a restart in between doesn’t lose it.
 - **The match report** (BAK-5), once, over everything: “library reconnected”, “N of M playlist entries found”, “N of M tag edits found” when there are any, and each entry not found as “playlist · title · artist”. `close` or back closes it.
 
 ## Library and metadata
