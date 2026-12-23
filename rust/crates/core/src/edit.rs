@@ -58,6 +58,25 @@ pub struct AlbumIdentity {
     pub mb_release_id: Option<String>,
 }
 
+/// How long a written edit can be reverted: 30 days (MET-5).
+pub const WRITTEN_KEPT_SECS: i64 = 30 * 24 * 60 * 60;
+
+/// A field set on tracks: as stored (trimmed, upper case), and the tracks to write it to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    pub field: String,
+    pub values: Vec<String>,
+    pub tracks: Vec<i64>,
+}
+
+/// A written edit, for a revert: what its file had before, and the edit's own values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenEdit {
+    pub track: i64,
+    pub original: Edited,
+    pub value: Vec<String>,
+}
+
 /// Where a track's value of a field comes from (DET-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagSource {
@@ -65,8 +84,9 @@ pub enum TagSource {
     File,
     /// Worked out from the file's path, as the file has no tags saying what it is (LIB-16).
     Path,
-    /// A library edit; `file` is the file's own value (empty: it has none).
-    Library { file: Vec<String> },
+    /// A library edit; `file` is the file's own value (empty: it has none). Once the edit
+    /// is `written` to the file, `file` is what the file had before: what a revert puts back.
+    Library { file: Vec<String>, written: bool },
 }
 
 /// One field of a track, as the details view shows it.
@@ -221,7 +241,12 @@ fn put(
 impl Db {
     /// Sets `field` to `values` on each of `tracks` (MET-1), as a library edit (MET-2);
     /// no values removes the field. A track that shows exactly these values without an edit
-    /// (the file's, or the path's) has its edit dropped instead. `now`: Unix seconds. Takes effect at the next regroup.
+    /// (the file's, or the path's) has its edit dropped instead, unless it was written to
+    /// the file: its original is what a revert puts back. `now`: Unix seconds. Takes effect
+    /// at the next regroup.
+    ///
+    /// Returns the tracks whose file doesn't hold the new values: those to write (MET-3),
+    /// with the field as stored.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -231,12 +256,17 @@ impl Db {
         field: &str,
         values: &[String],
         now: i64,
-    ) -> Result<(), DbError> {
+    ) -> Result<Edited, DbError> {
         let field = field.trim().to_uppercase();
-        if field.is_empty() {
-            return Ok(());
-        }
         let values = clean(values);
+        let mut edited = Edited {
+            field: field.clone(),
+            values: values.clone(),
+            tracks: Vec::new(),
+        };
+        if field.is_empty() {
+            return Ok(edited);
+        }
         let value = (!values.is_empty()).then(|| json(&values));
         let tx = self.conn.transaction()?;
         for &track in tracks {
@@ -245,16 +275,25 @@ impl Db {
             };
             if unedited(&tx, track, &field)? == values {
                 tx.execute(
-                    "DELETE FROM edit WHERE track_ref_id = ?1 AND field = ?2",
+                    "DELETE FROM edit WHERE track_ref_id = ?1 AND field = ?2 AND written = 0",
                     params![track_ref, field],
+                )?;
+                tx.execute(
+                    "UPDATE edit SET value = ?3, edited_at = ?4
+                     WHERE track_ref_id = ?1 AND field = ?2",
+                    params![track_ref, field, value, now],
                 )?;
                 continue;
             }
             tx.execute(
                 "INSERT INTO edit (track_ref_id, field, value, original, edited_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (track_ref_id, field)
-                   DO UPDATE SET value = excluded.value, edited_at = excluded.edited_at",
+                 ON CONFLICT (track_ref_id, field) DO UPDATE SET
+                   value = excluded.value, edited_at = excluded.edited_at,
+                   -- What a revert puts back: the file's values before the first write.
+                   -- Kept while the file holds what groovist wrote: a revert puts it back.
+                   original = CASE WHEN edit.written = 0
+                                   THEN excluded.original ELSE edit.original END",
                 params![
                     track_ref,
                     field,
@@ -263,13 +302,147 @@ impl Db {
                     now
                 ],
             )?;
+            edited.tracks.push(track);
+        }
+        tx.commit()?;
+        Ok(edited)
+    }
+
+    /// Records that `edited`'s values are now in `track`'s file (MET-3), written at `now`.
+    /// The file, read again, is stored first as a scan stores it.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn written(&mut self, track: i64, edited: &Edited, now: i64) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        if let Some(track_ref) = crate::queue_store::track_ref(&tx, track)? {
+            tx.execute(
+                "UPDATE edit SET written = ?3 WHERE track_ref_id = ?1 AND field = ?2",
+                params![track_ref, edited.field, now],
+            )?;
         }
         tx.commit()?;
         Ok(())
     }
 
+    /// The written edits of `field` (every field if `None`) on each of `tracks`: each with
+    /// what its file had before, which a revert writes back (MET-5), and the edit's values,
+    /// which the file should hold for that.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn written_edits(
+        &self,
+        tracks: &[i64],
+        field: Option<&str>,
+    ) -> Result<Vec<WrittenEdit>, DbError> {
+        let mut out = Vec::new();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.field, e.original, e.value
+             FROM edit e JOIN track_ref r ON r.id = e.track_ref_id
+             JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
+             WHERE t.id = ?1 AND e.written != 0 AND (?2 IS NULL OR e.field = ?2)
+             ORDER BY e.field",
+        )?;
+        for &track in tracks {
+            let rows: Vec<(String, Option<String>, Option<String>)> = stmt
+                .query_map(params![track, field], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            for (field, original, value) in rows {
+                out.push(WrittenEdit {
+                    track,
+                    value: self.json_values(value)?,
+                    original: Edited {
+                        values: self.json_values(original)?,
+                        field,
+                        tracks: vec![track],
+                    },
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// The strings of a JSON array; none for `None`.
+    fn json_values(&self, json: Option<String>) -> Result<Vec<String>, DbError> {
+        let Some(json) = json else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .conn
+            .prepare_cached("SELECT value FROM json_each(?1) ORDER BY key")?
+            .query_map([json], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Whether any of track `track`'s values came from its path (LIB-16), edited or not.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn from_path(&self, track: i64) -> Result<bool, DbError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM library.tag WHERE track_id = ?1 AND inferred)
+                 OR EXISTS (SELECT 1 FROM library.file_tag WHERE track_id = ?1 AND inferred)",
+            [track],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Drops `track`'s written edit of `original.field` once `original`'s values are back in
+    /// the file (MET-5), and the file, read again, stored as a scan stores it. Takes effect
+    /// at the next regroup.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn unwritten(&mut self, track: i64, original: &Edited) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        if let Some(track_ref) = crate::queue_store::track_ref(&tx, track)? {
+            tx.execute(
+                "DELETE FROM edit WHERE track_ref_id = ?1 AND field = ?2",
+                params![track_ref, original.field],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Ends the revert window of the edits written before `before` (Unix seconds): one the
+    /// file holds is dropped, and the file's values are the truth again; one edited since
+    /// without being written stays, as a library edit. Takes effect at the next regroup.
+    /// Returns how many it changed.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn expire_written(&mut self, before: i64) -> Result<usize, DbError> {
+        let tx = self.conn.transaction()?;
+        let kept = tx.execute(
+            "UPDATE edit SET written = 0,
+               original = (SELECT f.value FROM track_ref r
+                 JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
+                 JOIN library.file_tag f ON f.track_id = t.id AND f.field = edit.field
+                 WHERE r.id = edit.track_ref_id)
+             WHERE written != 0 AND written < ?1 AND EXISTS (
+               SELECT 1 FROM track_ref r
+               JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
+               JOIN library.file_tag f ON f.track_id = t.id AND f.field = edit.field
+               WHERE r.id = edit.track_ref_id
+                 AND json(coalesce(f.value, 'null')) != json(coalesce(edit.value, 'null')))",
+            [before],
+        )?;
+        let dropped = tx.execute(
+            "DELETE FROM edit WHERE written != 0 AND written < ?1",
+            [before],
+        )?;
+        tx.commit()?;
+        Ok(kept + dropped)
+    }
+
     /// Drops the library edits of `field` (every field if `None`) on each of `tracks`, so
-    /// the files' values show again (MET-5). Takes effect at the next regroup.
+    /// the files' values show again (MET-5). Written edits stay: their files need the old
+    /// values back first ([`Db::written_edits`], [`Db::unwritten`]). Takes effect at the next
+    /// regroup.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -277,7 +450,8 @@ impl Db {
         let tx = self.conn.transaction()?;
         for &track in tracks {
             tx.execute(
-                "DELETE FROM edit WHERE (?2 IS NULL OR field = ?2) AND track_ref_id IN (
+                "DELETE FROM edit WHERE written = 0 AND (?2 IS NULL OR field = ?2)
+                 AND track_ref_id IN (
                    SELECT r.id FROM track_ref r JOIN library.track t
                      ON t.folder = r.folder AND t.rel_path = r.rel_path
                    WHERE t.id = ?1)",
@@ -333,7 +507,10 @@ impl Db {
             .into_iter()
             .map(|(field, (values, inferred))| {
                 let source = match edited.get(&field) {
-                    Some(file) => TagSource::Library { file: file.clone() },
+                    Some((file, written)) => TagSource::Library {
+                        file: file.clone(),
+                        written: *written,
+                    },
                     None if inferred => TagSource::Path,
                     None => TagSource::File,
                 };
@@ -532,28 +709,36 @@ fn file_values(tx: &Transaction, track: i64, field: &str) -> Result<Option<Vec<S
     Ok((!values.is_empty()).then_some(values))
 }
 
-/// Track `track`'s edited fields, each with the file's own values (empty: none).
+/// Track `track`'s edited fields, each with the file's own values (empty: none), or once
+/// written, the values it had before; and whether the file holds the edit's values.
 fn edited_fields(
     conn: &rusqlite::Connection,
     track: i64,
-) -> Result<HashMap<String, Vec<String>>, DbError> {
-    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+) -> Result<HashMap<String, (Vec<String>, bool)>, DbError> {
+    let mut out: HashMap<String, (Vec<String>, bool)> = HashMap::new();
     let mut stmt = conn.prepare_cached(
-        "SELECT e.field, j.value
+        "SELECT e.field, j.value,
+           e.written != 0 AND json(coalesce(f.value, 'null')) = json(coalesce(e.value, 'null'))
          FROM main.edit e JOIN main.track_ref r ON r.id = e.track_ref_id
          JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
          LEFT JOIN library.file_tag f ON f.track_id = t.id AND f.field = e.field
-         LEFT JOIN json_each(CASE WHEN f.inferred THEN NULL ELSE f.value END) j
+         LEFT JOIN json_each(CASE WHEN e.written != 0 THEN e.original
+                                  WHEN f.inferred THEN NULL ELSE f.value END) j
          WHERE t.id = ?1
          ORDER BY e.field, j.key",
     )?;
     let rows = stmt.query_map([track], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
     })?;
     for row in rows {
-        let (field, value) = row?;
-        let values = out.entry(field).or_default();
-        values.extend(value);
+        let (field, value, written) = row?;
+        let entry = out.entry(field).or_default();
+        entry.0.extend(value);
+        entry.1 = written;
     }
     Ok(out)
 }
@@ -658,7 +843,8 @@ mod tests {
         assert_eq!(
             t.source,
             TagSource::Library {
-                file: strings(&["Blue"])
+                file: strings(&["Blue"]),
+                written: false
             }
         );
         assert_eq!(tag(&db, a, "TITLE").source, TagSource::File);
@@ -733,7 +919,13 @@ mod tests {
         db.regroup().unwrap();
         let date = tag(&db, a, "DATE");
         assert_eq!(date.values, ["1973"]);
-        assert_eq!(date.source, TagSource::Library { file: vec![] });
+        assert_eq!(
+            date.source,
+            TagSource::Library {
+                file: vec![],
+                written: false
+            }
+        );
         assert_eq!(tag(&db, a, "ARTIST").values, ["Band", "Guest"]);
         // Removed: still listed, empty, so it can be reverted.
         let gone = tag(&db, a, "ALBUMARTIST");
@@ -741,7 +933,8 @@ mod tests {
         assert_eq!(
             gone.source,
             TagSource::Library {
-                file: strings(&["Band"])
+                file: strings(&["Band"]),
+                written: false
             }
         );
         let year: Option<String> = db
@@ -776,7 +969,10 @@ mod tests {
         db.regroup().unwrap();
         assert_eq!(
             tag(&db, a, "ALBUM").source,
-            TagSource::Library { file: vec![] }
+            TagSource::Library {
+                file: vec![],
+                written: false
+            }
         );
         db.revert(&[a], None).unwrap();
         db.regroup().unwrap();
@@ -793,7 +989,13 @@ mod tests {
         db.regroup().unwrap();
         let t = tag(&db, a, "ALBUM");
         assert_eq!(t.values, Vec::<String>::new());
-        assert_eq!(t.source, TagSource::Library { file: vec![] });
+        assert_eq!(
+            t.source,
+            TagSource::Library {
+                file: vec![],
+                written: false
+            }
+        );
     }
 
     #[test]
@@ -943,6 +1145,116 @@ mod tests {
             .unwrap();
         db.follow_album(-1, &before).unwrap();
         assert_eq!(db.album_identity(-1).unwrap(), None);
+    }
+
+    #[test]
+    fn a_written_edit_stays_revertable_until_it_expires() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = store(&mut db, "a.flac", &album());
+        db.regroup().unwrap();
+        let edited = db.edit(&[a], "album", &strings(&["Red"]), 100).unwrap();
+        assert_eq!(edited.field, "ALBUM");
+        assert_eq!(edited.tracks, [a], "to write");
+        // The app stores the file as it reads after the write, then records it.
+        let mut tags = album();
+        tags[0].1 = "Red";
+        store(&mut db, "a.flac", &tags);
+        db.written(a, &edited, 200).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(album_titles(&db), ["Red"]);
+        let t = tag(&db, a, "ALBUM");
+        assert_eq!(
+            t.source,
+            TagSource::Library {
+                file: strings(&["Blue"]),
+                written: true
+            },
+            "shows what a revert puts back"
+        );
+
+        // Saving what the file now holds isn't a new write, and keeps the edit (its original).
+        let again = db.edit(&[a], "ALBUM", &strings(&["Red"]), 300).unwrap();
+        assert_eq!(again.tracks, Vec::<i64>::new());
+        // A plain revert leaves a written edit: the file needs its old value first.
+        db.revert(&[a], None).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(album_titles(&db), ["Red"]);
+        let back = db.written_edits(&[a], Some("ALBUM")).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].original.values, strings(&["Blue"]));
+        assert_eq!(back[0].value, strings(&["Red"]));
+        store(&mut db, "a.flac", &album());
+        db.unwritten(a, &back[0].original).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(album_titles(&db), ["Blue"]);
+        assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
+
+        // Past the window, a written edit goes and the file's value (the written one) stays.
+        let edited = db.edit(&[a], "ALBUM", &strings(&["Green"]), 400).unwrap();
+        tags[0].1 = "Green";
+        store(&mut db, "a.flac", &tags);
+        db.written(a, &edited, 500).unwrap();
+        db.regroup().unwrap();
+        db.expire_written(500).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(db.written_edits(&[a], None).unwrap().len(), 1, "not yet");
+        db.expire_written(501).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(db.written_edits(&[a], None).unwrap(), []);
+        assert_eq!(album_titles(&db), ["Green"]);
+        assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
+
+        // Edited again without writing (writing off, or it failed): the file still holds
+        // what groovist wrote, so the way back to what it had before stays.
+        let edited = db.edit(&[a], "ALBUM", &strings(&["Grey"]), 600).unwrap();
+        tags[0].1 = "Grey";
+        store(&mut db, "a.flac", &tags);
+        db.written(a, &edited, 700).unwrap();
+        db.regroup().unwrap();
+        db.edit(&[a], "ALBUM", &strings(&["Black"]), 800).unwrap();
+        db.regroup().unwrap();
+        // The file doesn't hold Black: the details mustn't say it does.
+        assert_eq!(
+            tag(&db, a, "ALBUM").source,
+            TagSource::Library {
+                file: strings(&["Green"]),
+                written: false
+            }
+        );
+        let back = db.written_edits(&[a], None).unwrap();
+        assert_eq!(back[0].original.values, strings(&["Green"]));
+        // Past the write's window, it stays as a library edit over what the file holds.
+        assert_eq!(db.expire_written(701).unwrap(), 1);
+        db.regroup().unwrap();
+        assert_eq!(album_titles(&db), ["Black"]);
+        assert_eq!(
+            tag(&db, a, "ALBUM").source,
+            TagSource::Library {
+                file: strings(&["Grey"]),
+                written: false
+            }
+        );
+        assert_eq!(db.written_edits(&[a], None).unwrap(), []);
+    }
+
+    #[test]
+    fn an_unwritten_edit_keeps_the_files_latest_value_to_revert_to() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = store(&mut db, "a.flac", &album());
+        db.regroup().unwrap();
+        db.edit(&[a], "ALBUM", &strings(&["X"]), 100).unwrap();
+        db.regroup().unwrap();
+        // Retagged elsewhere: the rescan reads Purple.
+        let mut tags = album();
+        tags[0].1 = "Purple";
+        store(&mut db, "a.flac", &tags);
+        db.regroup().unwrap();
+        let edited = db.edit(&[a], "ALBUM", &strings(&["Y"]), 200).unwrap();
+        tags[0].1 = "Y";
+        store(&mut db, "a.flac", &tags);
+        db.written(a, &edited, 300).unwrap();
+        let back = db.written_edits(&[a], None).unwrap();
+        assert_eq!(back[0].original.values, strings(&["Purple"]));
     }
 
     #[test]

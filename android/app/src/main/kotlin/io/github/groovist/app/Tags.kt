@@ -25,9 +25,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumTag
+import io.github.groovist.app.core.FileWrites
 import io.github.groovist.app.core.TagGroup
 import io.github.groovist.app.core.TagSource
 import io.github.groovist.app.core.TrackTag
+import io.github.groovist.app.core.WriteFailure
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The details' groups of tags (DET-2), in order, each under its title. */
@@ -90,6 +93,9 @@ internal fun parseValues(
 /** Rows show this many lines of a value. */
 private const val ROW_LINES = 3
 
+/** How long a save runs before the editor says it's writing to the files. */
+private const val SLOW_SAVE_MS = 300L
+
 /** A value with line breaks gets this many lines in the editor, scrolling past them. */
 private const val EDITOR_LINES = 8
 
@@ -114,8 +120,9 @@ internal fun TrackTagGroups(
         for (tag in rows) {
             val text = valuesText(tag.values)
             val value =
-                when (tag.source) {
-                    is TagSource.Library -> stringResource(R.string.tag_edited, text)
+                when (val s = tag.source) {
+                    is TagSource.Library ->
+                        stringResource(if (s.written) R.string.tag_edited_written else R.string.tag_edited, text)
                     TagSource.Path -> stringResource(R.string.tag_from_path, text)
                     TagSource.File -> text
                 }
@@ -149,14 +156,39 @@ internal fun AlbumTagGroups(
 internal fun fileNote(tag: TrackTag): String? =
     when (val s = tag.source) {
         is TagSource.Library ->
-            if (s.file.isEmpty()) {
-                stringResource(R.string.tag_not_in_file)
-            } else {
-                stringResource(R.string.tag_in_file, valuesText(s.file))
+            when {
+                s.written && s.file.isEmpty() -> stringResource(R.string.tag_written_none)
+                s.written -> stringResource(R.string.tag_written, valuesText(s.file))
+                s.file.isEmpty() -> stringResource(R.string.tag_not_in_file)
+                else -> stringResource(R.string.tag_in_file, valuesText(s.file))
             }
         TagSource.Path -> stringResource(R.string.tag_path_note)
         TagSource.File -> null
     }
+
+/** Files an edit, or a revert, couldn't be written to. */
+internal data class Unwritten(
+    val reverting: Boolean,
+    val writes: FileWrites,
+)
+
+/** What went wrong writing to the files: how many, and why the first one. */
+@Composable
+private fun unwrittenText(u: Unwritten): String {
+    val n = u.writes.failed.toInt()
+    val what =
+        pluralStringResource(if (u.reverting) R.plurals.tag_revert_unwritten else R.plurals.tag_unwritten, n, n)
+    val why =
+        when (u.writes.reason) {
+            WriteFailure.ACCESS -> R.string.write_access
+            WriteFailure.UNSUPPORTED -> R.string.write_unsupported
+            WriteFailure.CHECK -> R.string.write_check
+            WriteFailure.UNTAGGED -> R.string.write_untagged
+            WriteFailure.DAMAGED -> R.string.write_damaged
+            WriteFailure.OTHER, null -> R.string.write_other
+        }
+    return stringResource(R.string.tag_unwritten_why, what, stringResource(why))
+}
 
 /** What an album-wide edit replaces, under the field. */
 @Composable
@@ -180,8 +212,9 @@ internal fun albumNote(tag: AlbumTag): String? {
  * separated by `;`; several lines if it has line breaks), [note] under it, then `save`,
  * `revert` when [edited], and `cancel`. Blank, `save` removes the field, unless not
  * [blankSaves] (an album's field its tracks differ in: blank would wipe every value), where
- * it does nothing. [save] and [revert] return false if they failed; the editor then stays
- * open and says so.
+ * it does nothing. [save] and [revert] return null if they failed, or how writing to the
+ * files went (MET-3); if either failed, the editor stays open and says so. Saving again
+ * tries the files again.
  */
 @Composable
 internal fun TagEditor(
@@ -192,27 +225,40 @@ internal fun TagEditor(
     edited: Boolean,
     blankSaves: Boolean,
     dismiss: () -> Unit,
-    save: suspend (List<String>) -> Boolean,
-    revert: suspend () -> Boolean,
+    save: suspend (List<String>) -> FileWrites?,
+    revert: suspend () -> FileWrites?,
 ) {
     var text by remember { mutableStateOf(initial) }
     var failed by remember { mutableStateOf(false) }
+    var unwritten by remember { mutableStateOf<Unwritten?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Said only if it takes a moment: files are being written, with playback paused.
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        slow = false
+        if (busy) {
+            delay(SLOW_SAVE_MS)
+            slow = true
+        }
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val scope = rememberCoroutineScope()
-    val run = { action: suspend () -> Boolean ->
+    val run = { reverting: Boolean, action: suspend () -> FileWrites? ->
         if (!busy) {
             busy = true
             scope.launch {
-                if (action()) dismiss() else failed = true
+                val writes = action()
+                failed = writes == null
+                unwritten = writes?.takeIf { it.failed > 0u }?.let { Unwritten(reverting, it) }
+                if (writes != null && unwritten == null) dismiss()
                 busy = false
             }
         }
     }
     val done = {
         val values = parseValues(text, list)
-        if (values.isNotEmpty() || blankSaves) run { save(values) }
+        if (values.isNotEmpty() || blankSaves) run(false) { save(values) }
     }
     val multiline = '\n' in initial
     FullScreen(dismiss) {
@@ -234,16 +280,22 @@ internal fun TagEditor(
             note?.let {
                 BasicText(it, style = Type.body.copy(color = Palette.secondary), modifier = Modifier.padding(top = 8.dp))
             }
-            if (failed) {
+            val problem =
+                when {
+                    busy && slow -> stringResource(R.string.tag_writing)
+                    failed -> stringResource(R.string.tag_failed)
+                    else -> unwritten?.let { unwrittenText(it) }
+                }
+            problem?.let {
                 BasicText(
-                    stringResource(R.string.tag_failed),
+                    it,
                     style = Type.body.copy(color = accent),
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
             Spacer(Modifier.height(Space.rowGap))
             Action(stringResource(R.string.action_save), onClick = done)
-            if (edited) Action(stringResource(R.string.action_revert), onClick = { run(revert) })
+            if (edited) Action(stringResource(R.string.action_revert), onClick = { run(true, revert) })
             Action(stringResource(R.string.action_cancel), onClick = dismiss)
         }
     }

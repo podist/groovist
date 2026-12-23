@@ -20,6 +20,7 @@ pub mod replaygain;
 pub mod restore;
 pub mod scan;
 pub mod waveform;
+pub mod write;
 
 /// The app's version, from the workspace manifest.
 #[must_use]

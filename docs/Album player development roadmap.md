@@ -145,8 +145,8 @@ Closes: AUT-1 to AUT-9, SYS-2.
 
 M6 lets the user fix their library on the phone, and brings in the network layer under the privacy rules for the first time.
 
-- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert. Done 2026-12-23 (`core/src/edit.rs`, `Tags.kt`): `library.tag` holds the values in effect and `library.file_tag` the file's own for edited fields; every regroup lays the edits over the scan, so rescans, restores and imports keep them. Writing to files is the next task.
-- The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure.
+- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert. Done 2026-12-23 (`core/src/edit.rs`, `Tags.kt`): `library.tag` holds the values in effect and `library.file_tag` the file's own for edited fields; every regroup lays the edits over the scan, so rescans, restores and imports keep them.
+- The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure. Done 2026-12-23 (`core/src/write.rs`): the whole file is copied aside while it's written; reverts write the old values back for 30 days.
 - The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries. Done 2026-12-23 for tracks and albums (an album's fields across its tracks).
 - Library health with its issue groups and fixes.
 - Settings → about with the licence of every dependency, generated from the build.
@@ -157,7 +157,7 @@ Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL
 
 **Exit criteria**
 
-- [ ] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original.
+- [x] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original. (2026-12-23: one file of each format in the unit tests, and all 177 files of a copy of the test library, whose audio decodes the same afterwards; values that don't read back put the file back byte for byte. On the emulator, a FLAC took a genre and its revert through the document provider.)
 - [ ] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log.
 - [ ] `fix this album` matches at least 9 of 10 albums from a sample of the user’s own library (target).
 
