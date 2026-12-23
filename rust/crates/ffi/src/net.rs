@@ -23,10 +23,14 @@ const MUSICBRAINZ_GAP: Duration = Duration::from_secs(1);
 /// The most redirects one request follows.
 const REDIRECTS: usize = 5;
 
-/// How often a busy answer (503: MusicBrainz is over its limits) is asked again, and after
-/// how long.
-const RETRIES: u32 = 2;
-const RETRY_AFTER: Duration = Duration::from_secs(2);
+/// How often a busy answer (503: MusicBrainz is over its limits, or its search is
+/// overloaded) is asked again, and after how long the first time; each wait doubles
+/// (1 + 2 + 4 + 8 s).
+const RETRIES: u32 = 4;
+#[cfg(not(test))]
+const RETRY_AFTER: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const RETRY_AFTER: Duration = Duration::from_millis(1);
 
 /// Fetches for Rust (only the standard flavour gives one: the offline one has no network).
 #[uniffi::export(with_foreign)]
@@ -272,8 +276,8 @@ impl App {
                     hops += 1;
                 }
                 503 if retries < RETRIES => {
+                    std::thread::sleep(RETRY_AFTER * 2u32.pow(retries));
                     retries += 1;
-                    std::thread::sleep(RETRY_AFTER);
                 }
                 code => return Err(NetError::Status { code }),
             }
@@ -454,14 +458,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_busy_answer_is_asked_again_twice() {
+    fn a_busy_answer_is_asked_again_four_times() {
         let app = app_named("net-busy");
         let busy = || Fetched {
             status: 503,
             location: None,
             body: Vec::new(),
         };
-        app.set_fetcher(fake(vec![busy(), busy(), ok("a"), busy(), busy(), busy()]));
+        app.set_fetcher(fake(vec![
+            busy(),
+            busy(),
+            busy(),
+            busy(),
+            ok("a"),
+            busy(),
+            busy(),
+            busy(),
+            busy(),
+            busy(),
+        ]));
         all_on(&app, "");
         assert_eq!(
             app.get(Feature::Covers, "https://coverartarchive.org/a", false)
@@ -472,7 +487,7 @@ pub(crate) mod tests {
             app.get(Feature::Covers, "https://coverartarchive.org/b", false),
             Err(NetError::Status { code: 503 })
         );
-        assert_eq!(app.request_log().unwrap().len(), 6, "every try logged");
+        assert_eq!(app.request_log().unwrap().len(), 10, "every try logged");
     }
 
     #[test]
