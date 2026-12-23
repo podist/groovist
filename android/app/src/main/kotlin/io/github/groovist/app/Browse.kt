@@ -30,6 +30,10 @@ const val PLAYLISTS_ID = "playlists"
 const val QUEUE_ID = "queue"
 private const val ARTIST_PREFIX = "artist:"
 
+/** Folders, not played: an album or playlist opens to its actions and contents. */
+private const val ALBUM_PREFIX = "album:"
+private const val PLAYLIST_PREFIX = "list:"
+
 /** The most of a name a car's subtitle shows before what follows it (AUT-5). */
 internal const val NAME_MAX = 30
 
@@ -105,10 +109,10 @@ fun App.browseSource() =
 
 /**
  * Android Auto's browse tree (AUT-2 to AUT-8): root → `albums`, `artists`, `playlists`,
- * `queue`. Albums are a grid, playable (the whole album) and browsable (its tracks, each
- * playing the album from there); playlists play whole or from an entry. Items play by their
- * media ids, [PlayRequest]s that Rust resolves, so a car asking by id alone gets the same
- * thing ([item]).
+ * `queue`. Android Auto plays anything playable when tapped, so albums and playlists are
+ * folders: inside, `play`, `play next` and `add to queue` first, then the tracks or entries.
+ * The albums tab and each artist start with their shuffles. What plays is named by its media
+ * id, a [PlayRequest] that Rust resolves, so a car asking by id alone gets the same thing ([item]).
  */
 class BrowseTree(
     private val source: BrowseSource,
@@ -124,7 +128,7 @@ class BrowseTree(
         vararg args: Any,
     ): String = format(id, args)
 
-    fun root(): MediaItem = folder(ROOT_ID, "", null)
+    fun root(): MediaItem = folder(ROOT_ID, "")
 
     /** The children of [parentId]; null if there's no such node. */
     fun children(parentId: String): List<MediaItem>? =
@@ -136,7 +140,7 @@ class BrowseTree(
                     folder(PLAYLISTS_ID, text(R.string.pivot_playlists)),
                     folder(QUEUE_ID, text(R.string.now_playing_queue)),
                 )
-            ALBUMS_ID -> source.albums().map(::album)
+            ALBUMS_ID -> shuffles(null) + source.albums().map(::album)
             ARTISTS_ID -> source.artists().map(::artist)
             PLAYLISTS_ID -> source.playlists().map(::playlist)
             QUEUE_ID -> source.queue().map(::queueBlock)
@@ -144,27 +148,38 @@ class BrowseTree(
         }
 
     private fun nested(parentId: String): List<MediaItem>? {
-        artistOf(parentId)?.let { id -> return source.artistAlbums(id)?.map(::album) }
-        return when (val request = parsePlayRequest(parentId)) {
-            is PlayRequest.Album ->
-                if (request.track != null) {
-                    null
-                } else {
-                    source.album(request.album)?.let { a -> a.tracks.map { track(a.tile, it.first, it.second, it.third) } }
-                }
-            is PlayRequest.Playlist ->
-                if (request.entry != null) {
-                    null
-                } else {
-                    source
-                        .playlist(request.playlist)
-                        ?.second
-                        ?.filterNot { it.missing }
-                        ?.map { entry(request.playlist, it) }
-                }
-            else -> null
+        idOf(ARTIST_PREFIX, parentId)?.let { id -> return source.artistAlbums(id)?.let { shuffles(id) + it.map(::album) } }
+        idOf(ALBUM_PREFIX, parentId)?.let { id ->
+            val a = source.album(id) ?: return null
+            val actions =
+                listOf(
+                    action(PlayRequest.Album(id, null), R.string.action_play),
+                    action(PlayRequest.Enqueue(id, playlist = false, next = true), R.string.action_play_next),
+                    action(PlayRequest.Enqueue(id, playlist = false, next = false), R.string.action_add_to_queue),
+                )
+            return actions + a.tracks.map { track(a.tile, it.first, it.second, it.third) }
         }
+        idOf(PLAYLIST_PREFIX, parentId)?.let { id ->
+            val entries = source.playlist(id)?.second ?: return null
+            val actions =
+                listOf(
+                    action(PlayRequest.Playlist(id, null), R.string.action_play),
+                    action(PlayRequest.Enqueue(id, playlist = true, next = true), R.string.action_play_next),
+                    action(PlayRequest.Enqueue(id, playlist = true, next = false), R.string.action_add_to_queue),
+                    action(PlayRequest.PlaylistShuffle(songs = false, playlist = id), R.string.shuffle_albums),
+                    action(PlayRequest.PlaylistShuffle(songs = true, playlist = id), R.string.shuffle_songs),
+                )
+            return actions + entries.filterNot { it.missing }.map { entry(id, it) }
+        }
+        return null
     }
+
+    /** `shuffle albums` and `shuffle songs` of artist [artist], or the library (AUT-6). */
+    private fun shuffles(artist: Long?): List<MediaItem> =
+        listOf(
+            action(PlayRequest.Shuffle(songs = false, artist = artist), R.string.shuffle_albums),
+            action(PlayRequest.Shuffle(songs = true, artist = artist), R.string.shuffle_songs),
+        )
 
     /** The search's results (AUT-7): albums, then artists, then tracks; empty if none match. */
     fun search(query: String): List<MediaItem> {
@@ -176,26 +191,24 @@ class BrowseTree(
     /** The item [mediaId] names, rebuilt from the library with its titles and artwork (AUT-8). */
     fun item(mediaId: String): MediaItem? {
         if (mediaId == ROOT_ID) return root()
-        children(ROOT_ID)?.firstOrNull { it.mediaId == mediaId }?.let { return it }
-        artistOf(mediaId)?.let { id -> return source.artists().firstOrNull { it.id == id }?.let(::artist) }
-        return when (val request = parsePlayRequest(mediaId)) {
-            is PlayRequest.Album -> {
-                val a = source.album(request.album) ?: return null
-                val t = request.track ?: return album(a.tile)
-                a.tracks.firstOrNull { it.first == t }?.let { track(a.tile, it.first, it.second, it.third) }
-            }
-            is PlayRequest.Playlist -> {
-                val e = request.entry ?: return source.playlists().firstOrNull { it.id == request.playlist }?.let(::playlist)
-                source
-                    .playlist(request.playlist)
-                    ?.second
-                    ?.firstOrNull { it.id == e && !it.missing }
-                    ?.let { entry(request.playlist, it) }
-            }
-            is PlayRequest.QueueBlock -> source.queue().firstOrNull { it.id.toLong() == request.block }?.let(::queueBlock)
-            else -> null
-        }
+        idOf(ARTIST_PREFIX, mediaId)?.let { id -> return source.artists().firstOrNull { it.id == id }?.let(::artist) }
+        idOf(ALBUM_PREFIX, mediaId)?.let { id -> return source.album(id)?.let { album(it.tile) } }
+        idOf(PLAYLIST_PREFIX, mediaId)?.let { id -> return source.playlists().firstOrNull { it.id == id }?.let(::playlist) }
+        val parent = parsePlayRequest(mediaId)?.let(::parentOf) ?: ROOT_ID.takeIf { mediaId in TABS }
+        return parent?.let(::children)?.firstOrNull { it.mediaId == mediaId }
     }
+
+    /** The folder that lists [request]'s item; null for one the tree never shows. */
+    private fun parentOf(request: PlayRequest): String? =
+        when (request) {
+            is PlayRequest.Album -> ALBUM_PREFIX + request.album
+            is PlayRequest.Enqueue -> (if (request.playlist) PLAYLIST_PREFIX else ALBUM_PREFIX) + request.id
+            is PlayRequest.Playlist -> PLAYLIST_PREFIX + request.playlist
+            is PlayRequest.PlaylistShuffle -> PLAYLIST_PREFIX + request.playlist
+            is PlayRequest.Shuffle -> request.artist?.let { ARTIST_PREFIX + it } ?: ALBUMS_ID
+            is PlayRequest.QueueBlock -> QUEUE_ID
+            is PlayRequest.Albums, is PlayRequest.Track -> null
+        }
 
     /** “artist · 1973” (AUT-5): the name cut so the year always shows. */
     private fun pair(
@@ -206,15 +219,16 @@ class BrowseTree(
             .filter { it.isNotEmpty() }
             .joinToString(text(R.string.browse_separator))
 
-    private fun album(a: AlbumTile): MediaItem =
-        leaf(
-            PlayRequest.Album(a.id, null).mediaId(),
-            a.title.ifEmpty { text(R.string.album_unknown) },
+    private fun album(a: AlbumTile): MediaItem {
+        val title = a.title.ifEmpty { text(R.string.album_unknown) }
+        return folder(
+            ALBUM_PREFIX + a.id,
+            title,
             pair(a.artist.ifEmpty { text(R.string.header_unknown_artist) }, a.year?.toString()),
-            a.coverPath,
-            browsable = true,
+            art(a.coverPath, title),
             type = MediaMetadata.MEDIA_TYPE_ALBUM,
-        ) { setArtist(a.artist).setAlbumTitle(a.title) }
+        )
+    }
 
     private fun track(
         album: AlbumTile,
@@ -226,7 +240,7 @@ class BrowseTree(
             PlayRequest.Album(album.id, id).mediaId(),
             title,
             capped(artist),
-            album.coverPath,
+            art(album.coverPath, album.title),
             type = MediaMetadata.MEDIA_TYPE_MUSIC,
         ) { setArtist(artist).setAlbumTitle(album.title) }
 
@@ -235,43 +249,44 @@ class BrowseTree(
             PlayRequest.Album(t.albumId, t.id).mediaId(),
             t.title,
             pair(t.artist.ifEmpty { text(R.string.header_unknown_artist) }, t.albumTitle),
-            t.coverPath,
+            art(t.coverPath, t.albumTitle),
             type = MediaMetadata.MEDIA_TYPE_MUSIC,
         ) { setArtist(t.artist).setAlbumTitle(t.albumTitle) }
 
     private fun artist(a: ArtistRow): MediaItem {
-        val count = a.albumCount.toInt()
+        val name = a.name.ifEmpty { text(R.string.header_unknown_artist) }
         return folder(
             ARTIST_PREFIX + a.id,
-            a.name.ifEmpty { text(R.string.header_unknown_artist) },
-            quantity(R.plurals.artist_albums, count),
-            a.imagePath ?: a.coverPaths.firstOrNull(),
+            name,
+            quantity(R.plurals.artist_albums, a.albumCount.toInt()),
+            art(a.imagePath ?: a.coverPaths.firstOrNull(), name),
             grid = true,
             type = MediaMetadata.MEDIA_TYPE_ARTIST,
         )
     }
 
     private fun playlist(p: PlaylistRow): MediaItem =
-        leaf(
-            PlayRequest.Playlist(p.id, null).mediaId(),
+        folder(
+            PLAYLIST_PREFIX + p.id,
             p.name,
             quantity(R.plurals.playlist_items, p.items.toInt()),
-            p.coverPaths.firstOrNull(),
-            browsable = true,
+            art(p.coverPaths.firstOrNull(), p.name),
             type = MediaMetadata.MEDIA_TYPE_PLAYLIST,
         )
 
     private fun entry(
         playlist: Long,
         e: PlaylistEntry,
-    ): MediaItem =
-        leaf(
+    ): MediaItem {
+        val title = e.title.ifEmpty { text(R.string.album_unknown) }
+        return leaf(
             PlayRequest.Playlist(playlist, e.id).mediaId(),
-            e.title.ifEmpty { text(R.string.album_unknown) },
+            title,
             if (e.isAlbum) pair(e.artist, e.year?.toString()) else pair(e.artist, e.album),
-            e.coverPath,
+            art(e.coverPath, if (e.isAlbum) title else e.album ?: title),
             type = if (e.isAlbum) MediaMetadata.MEDIA_TYPE_ALBUM else MediaMetadata.MEDIA_TYPE_MUSIC,
         ) { setArtist(e.artist) }
+    }
 
     /** A queued block, as the queue screen shows it; playing it skips there. */
     private fun queueBlock(b: QueueBlock): MediaItem {
@@ -289,17 +304,22 @@ class BrowseTree(
             PlayRequest.QueueBlock(b.id.toLong()).mediaId(),
             title,
             pair(who, count),
-            b.coverPaths.firstOrNull(),
+            art(b.coverPaths.firstOrNull(), title),
             type = MediaMetadata.MEDIA_TYPE_MIXED,
         )
     }
+
+    /** An action row (`play`, `shuffle songs`…): a line of text, also inside a grid. */
+    private fun action(
+        request: PlayRequest,
+        label: Int,
+    ): MediaItem = leaf(request.mediaId(), text(label), null, null, type = MediaMetadata.MEDIA_TYPE_MIXED) { setExtras(LIST_ROW) }
 
     private fun leaf(
         id: String,
         title: String,
         subtitle: String?,
-        cover: String?,
-        browsable: Boolean = false,
+        art: Uri?,
         type: Int,
         more: MediaMetadata.Builder.() -> MediaMetadata.Builder = { this },
     ): MediaItem =
@@ -315,9 +335,9 @@ class BrowseTree(
                     .setDisplayTitle(title)
                     .setSubtitle(subtitle)
                     .setIsPlayable(true)
-                    .setIsBrowsable(browsable)
+                    .setIsBrowsable(false)
                     .setMediaType(type)
-                    .also { b -> artwork(cover)?.let(b::setArtworkUri) }
+                    .also { b -> art?.let(b::setArtworkUri) }
                     .more()
                     .build(),
             ).build()
@@ -326,7 +346,7 @@ class BrowseTree(
         id: String,
         title: String,
         subtitle: String? = null,
-        cover: String? = null,
+        art: Uri? = null,
         grid: Boolean = false,
         type: Int = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
     ): MediaItem =
@@ -342,18 +362,26 @@ class BrowseTree(
                     .setIsPlayable(false)
                     .setIsBrowsable(true)
                     .setMediaType(type)
-                    .also { b -> artwork(cover)?.let(b::setArtworkUri) }
+                    .also { b -> art?.let(b::setArtworkUri) }
                     .also { b -> if (grid) b.setExtras(GRID) }
                     .build(),
             ).build()
 
-    /** Where a browser reads the thumbnail at [path] ([ArtworkProvider]); null without one. */
-    private fun artwork(path: String?): Uri? {
+    /**
+     * Where a browser reads the thumbnail at [path] ([ArtworkProvider]), or without one, the
+     * app's placeholder drawn with [title]; null without a package (tests).
+     */
+    private fun art(
+        path: String?,
+        title: String,
+    ): Uri? {
         val pkg = packageName ?: return null
-        return path?.let { artworkUri(pkg, File(it).name) }
+        return if (path != null) artworkUri(pkg, File(path).name) else placeholderUri(pkg, title)
     }
 
     companion object {
+        private val TABS = setOf(ALBUMS_ID, ARTISTS_ID, PLAYLISTS_ID, QUEUE_ID)
+
         /** A folder whose children show as a grid, albums as they are on the phone (AUT-3). */
         private val GRID =
             Bundle().apply {
@@ -361,7 +389,16 @@ class BrowseTree(
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
             }
 
-        private fun artistOf(id: String): Long? = if (id.startsWith(ARTIST_PREFIX)) id.removePrefix(ARTIST_PREFIX).toLongOrNull() else null
+        /** One item as a list row, whatever its folder's style: the action rows above a grid. */
+        private val LIST_ROW =
+            Bundle().apply {
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+            }
+
+        private fun idOf(
+            prefix: String,
+            id: String,
+        ): Long? = if (id.startsWith(prefix)) id.removePrefix(prefix).toLongOrNull() else null
     }
 }
 

@@ -38,6 +38,16 @@ sealed interface PlayRequest {
         val block: Long,
     ) : PlayRequest
 
+    /**
+     * `play next` ([next]) or `add to queue` of album or playlist [id] ([playlist]), from the
+     * car (QUE-2, QUE-3): what plays now goes on.
+     */
+    data class Enqueue(
+        val id: Long,
+        val playlist: Boolean,
+        val next: Boolean,
+    ) : PlayRequest
+
     /** `shuffle songs` or `shuffle albums` of playlist [playlist] (QUE-5, QUE-6). */
     data class PlaylistShuffle(
         val songs: Boolean,
@@ -47,7 +57,8 @@ sealed interface PlayRequest {
 
 /**
  * Media ids: `track:<album>:<track>`, `albums:<id>,<id>…`, `shuffle:<songs|albums>:<artist>`,
- * `playlist:<id>:<entry>`, `playlist-shuffle:<songs|albums>:<id>`, `song:<id>`, `queue:<block>`.
+ * `playlist:<id>:<entry>`, `playlist-shuffle:<songs|albums>:<id>`, `song:<id>`, `queue:<block>`,
+ * `enqueue:<next|end>:<album|playlist>:<id>`.
  */
 private const val TRACK_PREFIX = "track:"
 private const val ALBUMS_PREFIX = "albums:"
@@ -56,6 +67,7 @@ private const val PLAYLIST_PREFIX = "playlist:"
 private const val PLAYLIST_SHUFFLE_PREFIX = "playlist-shuffle:"
 private const val SONG_PREFIX = "song:"
 private const val QUEUE_PREFIX = "queue:"
+private const val ENQUEUE_PREFIX = "enqueue:"
 private const val SONGS = "songs"
 private const val ALBUMS = "albums"
 
@@ -69,6 +81,7 @@ internal fun PlayRequest.mediaId(): String =
         is PlayRequest.PlaylistShuffle -> "$PLAYLIST_SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:$playlist"
         is PlayRequest.Track -> "$SONG_PREFIX$track"
         is PlayRequest.QueueBlock -> "$QUEUE_PREFIX$block"
+        is PlayRequest.Enqueue -> "$ENQUEUE_PREFIX${if (next) "next" else "end"}:${if (playlist) "playlist" else "album"}:$id"
     }
 
 /** What a media id asks for; null if it isn't one of ours. */
@@ -114,6 +127,25 @@ internal fun parsePlayRequest(mediaId: String): PlayRequest? =
             PlayRequest.Playlist(playlist, entry)
         }
         mediaId.startsWith(SONG_PREFIX) -> mediaId.removePrefix(SONG_PREFIX).toLongOrNull()?.let { PlayRequest.Track(it) }
+        mediaId.startsWith(ENQUEUE_PREFIX) -> enqueueOf(mediaId.removePrefix(ENQUEUE_PREFIX))
         mediaId.startsWith(QUEUE_PREFIX) -> mediaId.removePrefix(QUEUE_PREFIX).toLongOrNull()?.let { PlayRequest.QueueBlock(it) }
         else -> null
     }
+
+private fun enqueueOf(rest: String): PlayRequest? {
+    val parts = rest.split(':')
+    if (parts.size != 3) return null
+    val next =
+        when (parts[0]) {
+            "next" -> true
+            "end" -> false
+            else -> return null
+        }
+    val playlist =
+        when (parts[1]) {
+            "playlist" -> true
+            "album" -> false
+            else -> return null
+        }
+    return parts[2].toLongOrNull()?.let { PlayRequest.Enqueue(it, playlist, next) }
+}

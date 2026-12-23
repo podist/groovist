@@ -61,8 +61,8 @@ with the phone: Android Auto's developer settings › start head unit server, th
 `adb forward tcp:5277 tcp:5277` and `~/Library/Android/sdk/extras/google/auto/desktop-head-unit`.
 Screenshots only in the DHU.
 
-- [ ] Settings › android auto › set up: the steps match the phone's screens, and `open android auto settings` opens Android Auto (AUT-9). Afterwards groovist is listed in the car.
-- [ ] The root shows `albums`, `artists`, `playlists`, `queue`; albums are a grid with covers and “artist · year” (AUT-2, AUT-3, AUT-5).
+- [x] Settings › android auto › set up: the steps match the phone's screens, and `open android auto settings` opens Android Auto (AUT-9). Afterwards groovist is listed in the car.
+- [x] The root shows `albums`, `artists`, `playlists`, `queue`; albums are a grid with covers and “artist · year” (AUT-2, AUT-3, AUT-5).
 - [ ] An album plays whole from its tile; opened, a track plays the album from there (AUT-3, AUT-4).
 - [ ] Artists show “N albums” and open a grid of their albums (AUT-5).
 - [ ] A playlist plays whole; opened, an entry plays the playlist from there (AUT-4).
