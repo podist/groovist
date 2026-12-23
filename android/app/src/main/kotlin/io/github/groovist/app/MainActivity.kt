@@ -217,7 +217,8 @@ private fun Home(
     val report by scanner.report.collectAsState()
     // A scan can find or lose playlist entries.
     val scan by scanner.state.collectAsState()
-    LaunchedEffect((scan as? ScanState.Done)?.generation) { playlists.refresh() }
+    val imports by scanner.imports.collectAsState()
+    LaunchedEffect((scan as? ScanState.Done)?.generation, imports) { playlists.refresh() }
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
     var saved by rememberSaveable { mutableStateOf("") }
@@ -247,7 +248,11 @@ private fun Home(
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 // Under now playing, their back handlers stand down (a selection is kept).
-                CompositionLocalProvider(LocalSheetOpen provides nowPlaying, LocalPlaylists provides playlists) {
+                CompositionLocalProvider(
+                    LocalSheetOpen provides nowPlaying,
+                    LocalPlaylists provides playlists,
+                    LocalImports provides imports,
+                ) {
                     Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push, pop) {
                         settings = true
                     }

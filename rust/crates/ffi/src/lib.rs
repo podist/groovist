@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{BorrowedFd, FromRawFd, RawFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -68,11 +68,27 @@ pub struct AppConfig {
 #[uniffi(flat_error)]
 pub enum AppError {
     #[error(transparent)]
-    Db(#[from] DbError),
+    Db(DbError),
+    /// A file to import that isn't a groovist export (BAK-6).
+    #[error("not a groovist library export")]
+    NotAnExport,
+    /// A database (a restored backup, an export) written by a newer groovist.
+    #[error("written by a newer groovist")]
+    TooNew,
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
     #[error("reading a file: {0}")]
     Read(String),
+}
+
+impl From<DbError> for AppError {
+    fn from(e: DbError) -> Self {
+        match e {
+            DbError::NotAnExport => Self::NotAnExport,
+            DbError::TooNew { .. } => Self::TooNew,
+            e => Self::Db(e),
+        }
+    }
 }
 
 /// A music folder the user picked.
@@ -697,6 +713,36 @@ impl App {
         let report = self.db().rematch()?;
         self.with_player(0, Player::playlists_changed);
         Ok(report.into())
+    }
+
+    /// Writes the user's data (playlists, edits, settings) to `path`, a new file, for the
+    /// app to copy where the user chose (BAK-6).
+    ///
+    /// # Errors
+    /// If SQLite fails or `path` exists.
+    pub fn export_userdata(&self, path: &str) -> Result<(), AppError> {
+        Ok(self.db().export_userdata(Path::new(path))?)
+    }
+
+    /// Replaces the playlists, edits and settings with those of the export at `path` (a
+    /// copy: it's migrated in place), and plays on with them (BAK-6). The rematch follows
+    /// the next scan, as after a restore.
+    ///
+    /// # Errors
+    /// If `path` isn't a groovist export, a newer groovist wrote it, or SQLite fails.
+    pub fn import_userdata(&self, path: &str) -> Result<(), AppError> {
+        let replaygain = {
+            let mut db = self.db();
+            db.import_userdata(Path::new(path))?;
+            // Done: a failed read now mustn't say the import failed (defaults instead).
+            ReplayGain::from_settings(
+                db.setting(gain::MODE_KEY).ok().flatten().as_deref(),
+                db.setting(gain::PREAMP_KEY).ok().flatten().as_deref(),
+            )
+        };
+        self.level.set(replaygain);
+        self.with_player(0, Player::playlists_changed);
+        Ok(())
     }
 
     /// Adds a picked folder, or updates its URI if it was picked before.
@@ -2198,6 +2244,28 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(added, 2);
+            let file =
+                std::env::temp_dir().join(format!("groovist-ffi-export-{}.db", std::process::id()));
+            let _ = std::fs::remove_file(&file);
+            // Exported, changed, imported: as exported, the playlist under a new id.
+            let gain = |mode| ReplayGain { mode, preamp_db: 0 };
+            app.set_replaygain(gain(ReplayGainMode::Album)).unwrap();
+            app.export_userdata(file.to_str().unwrap()).unwrap();
+            app.set_replaygain(gain(ReplayGainMode::Off)).unwrap();
+            app.import_userdata(file.to_str().unwrap()).unwrap();
+            assert_eq!(app.replaygain().unwrap(), gain(ReplayGainMode::Album));
+            std::fs::remove_file(&file).unwrap();
+            assert!(matches!(
+                app.import_userdata(file.to_str().unwrap()),
+                Err(AppError::Db(_))
+            ));
+            std::fs::write(&file, "text, not a database, long enough to fill a header").unwrap();
+            assert!(matches!(
+                app.import_userdata(file.to_str().unwrap()),
+                Err(AppError::NotAnExport)
+            ));
+            std::fs::remove_file(&file).unwrap();
+            let p = app.playlists().unwrap()[0].id;
             let report = app.rematch().unwrap();
             assert_eq!(
                 (report.entries, report.matched_entries, report.missing),

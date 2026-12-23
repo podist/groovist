@@ -125,6 +125,11 @@ class Scanner(
     /** What launch asks for; null until known. */
     val setup: StateFlow<Setup?> = mutableSetup
 
+    private val mutableImports = MutableStateFlow(0)
+
+    /** How many imports have run (BAK-6): what reads a setting once reads it again. */
+    val imports: StateFlow<Int> = mutableImports
+
     private val mutableReport = MutableStateFlow<MatchReport?>(null)
 
     /** What matching the library to a restored backup found (BAK-5), until dismissed. */
@@ -162,6 +167,23 @@ class Scanner(
     /** Whether the app still holds [folder]'s read grant. */
     fun permitted(folder: MusicFolder): Boolean =
         context.contentResolver.persistedUriPermissions.any { it.uri.toString() == folder.treeUri && it.isReadPermission }
+
+    /**
+     * After an import (BAK-6): its playlists and edits are matched to the library as after a
+     * restore, once a scan has run; its settings are read again.
+     */
+    fun imported() {
+        mutableImports.value++
+        scope.launch {
+            try {
+                core.setSetting(REMATCH, REMATCH_PENDING)
+                mutableShowUnknown.value = core.showUnknown()
+            } catch (_: AppException) {
+                // The scan's own failure says more.
+            }
+            scan()
+        }
+    }
 
     fun dismissReport() {
         mutableReport.value = null

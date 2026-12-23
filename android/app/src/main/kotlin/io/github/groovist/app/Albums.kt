@@ -125,7 +125,8 @@ fun AlbumsPage(
     BackHandler(enabled = shown && selected.isNotEmpty() && !LocalSheetOpen.current) { selected = emptyList() }
     var sort by remember { mutableStateOf<AlbumSort?>(null) }
     var ascending by remember { mutableStateOf(false) }
-    LaunchedEffect(core) {
+    // Read again after an import (BAK-6).
+    LaunchedEffect(core, LocalImports.current) {
         withContext(Dispatchers.IO) {
             val saved = runCatching { core.setting(SORT_KEY) }.getOrNull()
             val s = AlbumSort.entries.firstOrNull { it.name == saved } ?: AlbumSort.YEAR

@@ -23,13 +23,16 @@ pub enum DbError {
     /// Written by a newer groovist (e.g. a restored backup): this build can't read it.
     #[error("database: {schema} is version {version}, newer than this app knows")]
     TooNew { schema: String, version: i64 },
+    /// A file to import that isn't a groovist export.
+    #[error("not a groovist library export")]
+    NotAnExport,
     /// `library.db` couldn't be removed to be rebuilt.
     #[error("database: couldn't rebuild the library: {0}")]
     Rebuild(#[from] std::io::Error),
 }
 
 /// `userdata.db` migrations: entry `n` takes the file from version `n` to `n + 1`.
-const USERDATA: &[&str] = &[
+pub(crate) const USERDATA: &[&str] = &[
     include_str!("db/userdata_v1.sql"),
     include_str!("db/userdata_v2.sql"),
     include_str!("db/userdata_v3.sql"),
@@ -162,7 +165,7 @@ fn attach_library(conn: &Connection, path: &Path) -> Result<(), DbError> {
 
 /// Runs the steps of `schema` past its `user_version`, each in its own transaction (a
 /// failed step rolls back).
-fn migrate(conn: &Connection, schema: &str, steps: &[&str]) -> Result<(), DbError> {
+pub(crate) fn migrate(conn: &Connection, schema: &str, steps: &[&str]) -> Result<(), DbError> {
     let version: i64 = conn.pragma_query_value(Some(schema), "user_version", |r| r.get(0))?;
     let done = usize::try_from(version)
         .ok()

@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -141,6 +142,9 @@ class Playlists(
 
 /** The app's [Playlists], for every screen that adds to them. */
 internal val LocalPlaylists = staticCompositionLocalOf<Playlists?> { null }
+
+/** How many imports have run (BAK-6): a setting read once is read again when it changes. */
+internal val LocalImports = compositionLocalOf { 0 }
 
 /** A playlist row's mosaic, and an entry's cover. */
 private val PLAYLIST_ART = 56.dp

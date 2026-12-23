@@ -113,6 +113,17 @@
     <!-- Read out on a selected album. -->
     <string name="state_selected">selected</string>
     <string name="action_select">select</string>
+    <!-- Export and import of library data (BAK-6). -->
+    <string name="data_export">export library data</string>
+    <string name="data_export_value">your playlists, edits and settings, to a file</string>
+    <string name="data_exported">saved</string>
+    <string name="data_file_name">groovist-library-%1$s.db</string>
+    <string name="data_import">import library data</string>
+    <string name="data_import_value">replaces your playlists, edits and settings with a file’s</string>
+    <string name="data_import_confirm">tap again to pick the file: your playlists, edits and settings will be replaced</string>
+    <string name="data_imported">imported: matching it to your music</string>
+    <string name="data_not_export">that file isn’t a groovist library export</string>
+    <string name="data_too_new">a newer groovist made that file: update groovist first</string>
     <!-- First run and restore (BAK-4, BAK-5). -->
     <string name="setup_title">music folders</string>
     <string name="setup_first_run">pick the folders your music is in. groovist finds albums by their tags, however the files are laid out.</string>

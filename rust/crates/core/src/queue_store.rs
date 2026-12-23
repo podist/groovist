@@ -962,6 +962,27 @@ mod tests {
     }
 
     #[test]
+    fn a_playing_playlist_deleted_leaves_the_rest_saved() {
+        use crate::playlist::Item;
+        let mut db = library();
+        let p = db.create_playlist("road", 1).unwrap();
+        db.add_to_playlist(p, &[Item::Track(track(&db, "solo/1.flac"))])
+            .unwrap();
+        let mut q = Queue::default();
+        q.play(db.playlist_block(p, None).unwrap().into_iter().collect(), 0);
+        q.add(db.album_blocks(&[album(&db, "One")]).unwrap());
+        db.save_queue(&q, 5).unwrap();
+        // Deleted while it plays (or replaced by an import): after a restart the queue goes
+        // on with the album.
+        db.delete_playlist(p).unwrap();
+        db.save_queue_position(&q, 9).unwrap();
+        let (loaded, _) = db.load_queue().unwrap();
+        assert_eq!(loaded.blocks().len(), 1);
+        assert_eq!(loaded.blocks()[0].kind, BlockKind::Album(album(&db, "One")));
+        assert!(loaded.current().is_some());
+    }
+
+    #[test]
     fn the_queue_comes_back_after_a_restart() {
         let mut db = library();
         assert_eq!(db.load_queue().unwrap(), (Queue::default(), 0));
