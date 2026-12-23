@@ -52,6 +52,8 @@ class GroovistApplication : Application() {
             // userdata.db where backup looks (BAK-1); library.db where it doesn't (BAK-2).
             val app = App(AppConfig(userdataDir = filesDir.path, libraryDir = noBackupFilesDir.path))
             core = app
+            // Only the standard flavour has one (PRV-8).
+            networkFetcher()?.let(app::setFetcher)
             look.value =
                 Look(
                     accentOf(runCatching { app.setting(ACCENT_KEY) }.getOrNull()),

@@ -126,7 +126,7 @@ impl Art {
     /// # Errors
     /// If the image can't be decoded or the thumbnail can't be written.
     pub fn store(&self, image: &[u8]) -> Result<Vec<u8>, ArtError> {
-        let hash = Sha256::digest(image)[..HASH_LEN].to_vec();
+        let hash = image_hash(image);
         let path = self.path(&hash);
         if path.exists() {
             return Ok(hash);
@@ -154,11 +154,19 @@ impl Art {
         Ok(hash)
     }
 
-    /// Deletes thumbnails no track or folder image uses any more.
+    /// Deletes thumbnails no track or folder image uses any more, and the kept cover images
+    /// no edit names; makes those of cover edits that have none.
     ///
     /// # Errors
     /// If the directory can't be listed or SQLite fails.
     pub fn prune(&self, db: &Db) -> Result<usize, DbError> {
+        db.prune_cover_images()?;
+        for image in db.edited_covers()? {
+            if !self.path(&image_hash(&image)).exists() {
+                // One that can't be decoded shows no cover, as a broken embedded one does.
+                self.store(&image).ok();
+            }
+        }
         let keep: HashSet<String> = db.art_in_use()?.iter().map(|h| hex(h)).collect();
         let mut removed = 0;
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
@@ -175,7 +183,15 @@ impl Art {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// An image's hash, which names its thumbnail and, in hex, its `COVER` tag.
+#[must_use]
+pub fn image_hash(image: &[u8]) -> Vec<u8> {
+    Sha256::digest(image)[..HASH_LEN].to_vec()
+}
+
+/// Bytes as lower-case hex.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut s, b| {
         let _ = write!(s, "{b:02x}");
@@ -250,7 +266,9 @@ impl Db {
     pub fn art_in_use(&self) -> Result<Vec<Vec<u8>>, DbError> {
         let mut stmt = self.conn.prepare(
             "SELECT cover FROM library.track WHERE cover IS NOT NULL
-             UNION SELECT hash FROM library.image WHERE hash IS NOT NULL",
+             UNION SELECT hash FROM library.image WHERE hash IS NOT NULL
+             UNION SELECT unhex(value) FROM library.tag
+               WHERE field = '~COVER' AND unhex(value) IS NOT NULL",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -338,7 +356,9 @@ fn load_albums(tx: &Transaction) -> Result<Vec<AlbumArt>, DbError> {
     let mut stmt = tx.prepare(
         "SELECT a.id, a.title, (SELECT artist_id FROM library.album_artist
                                 WHERE album_id = a.id AND ord = 0),
-                t.folder, t.rel_path, t.cover
+                t.folder, t.rel_path,
+                (SELECT unhex(value) FROM library.tag
+                 WHERE track_id = t.id AND field = '~COVER' AND ord = 0)
          FROM library.album a JOIN library.track t ON t.album_id = a.id
          ORDER BY a.id, t.disc, t.number IS NULL, t.number, t.rel_path",
     )?;
@@ -649,6 +669,46 @@ mod tests {
         assert_eq!(album_cover(&db, "Two"), Some(6));
         assert_eq!(album_cover(&db, "Three"), Some(7));
         assert_eq!(album_cover(&db, "Four"), None);
+    }
+
+    #[test]
+    fn a_cover_edit_replaces_the_embedded_one_until_reverted() {
+        let mut db = Db::open_in_memory().unwrap();
+        let art = art("cover-edit");
+        track(&mut db, "A/One/1.flac", "One", "A", "1", Some(2));
+        track(&mut db, "A/One/2.flac", "One", "A", "2", None);
+        db.regroup().unwrap();
+        assert_eq!(album_cover(&db, "One"), Some(2));
+        let image = picture(4, 4, 7, ImageFormat::Png);
+        let name = db.keep_cover_image(&image, None).unwrap();
+        let ids: Vec<i64> = db
+            .conn
+            .prepare("SELECT id FROM library.track ORDER BY rel_path")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let edited = db
+            .edit(&ids, crate::write::COVER, std::slice::from_ref(&name), 1)
+            .unwrap();
+        assert_eq!(edited.tracks.len(), 2, "both get it: neither file holds it");
+        db.regroup().unwrap();
+        art.prune(&db).unwrap();
+        let hash = image_hash(&image);
+        assert_eq!(album_cover(&db, "One"), Some(hash[0]));
+        assert!(art.path(&hash).exists(), "its thumbnail made");
+        // The same cover again, as the file's: no edit for it.
+        let again = db
+            .edit(&ids[..1], crate::write::COVER, &[hex(&[2; HASH_LEN])], 2)
+            .unwrap();
+        assert_eq!(again.tracks, Vec::<i64>::new());
+        db.revert(&ids, None).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(album_cover(&db, "One"), Some(2));
+        art.prune(&db).unwrap();
+        assert_eq!(db.cover_image(&name).unwrap(), None, "no edit names it");
+        assert!(!art.path(&hash).exists());
     }
 
     #[test]

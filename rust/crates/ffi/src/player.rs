@@ -1834,7 +1834,10 @@ mod tests {
         assert_eq!(ids(&wait(&p, "added", |s| s.last_command >= cmd)), [41, 13]);
         shared.emptied.store(true, Ordering::SeqCst);
         let cmd = p.library_changed();
-        assert_eq!(ids(&wait(&p, "renewed", |s| s.last_command >= cmd)), []);
+        assert_eq!(
+            ids(&wait(&p, "renewed", |s| s.last_command >= cmd)),
+            Vec::<i64>::new()
+        );
     }
 
     #[test]
@@ -2056,7 +2059,10 @@ mod tests {
         // A library not scanned yet (a backup restore): nothing, and nothing saved.
         let (p, _) = player_with(&shared);
         let cmd = p.seek_to(0);
-        assert_eq!(ids(&wait(&p, "started", |s| s.last_command >= cmd)), []);
+        assert_eq!(
+            ids(&wait(&p, "started", |s| s.last_command >= cmd)),
+            Vec::<i64>::new()
+        );
         assert_eq!(shared.saves.load(Ordering::SeqCst), 0);
         // Scanned: restored at its place, paused (idle until played).
         shared.ready.store(true, Ordering::SeqCst);

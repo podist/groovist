@@ -637,6 +637,101 @@ impl Db {
         Ok(())
     }
 
+    /// Keeps `image` for a cover edit (MET-6) and returns its name, the hex of its hash,
+    /// which the `COVER` field holds.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn keep_cover_image(&self, image: &[u8], mime: Option<&str>) -> Result<String, DbError> {
+        let hash = crate::art::hex(&crate::art::image_hash(image));
+        self.conn.execute(
+            "INSERT OR IGNORE INTO library.cover_image (hash, image, mime) VALUES (?1, ?2, ?3)",
+            params![hash, image, mime],
+        )?;
+        Ok(hash)
+    }
+
+    /// Before track `track`'s cover edit is first written: what a revert puts back is the
+    /// file's own front cover, `front` (none: it has none), kept here. The `COVER` field's
+    /// value can differ: a cover the thumbnailer can't decode isn't in it, and a picture that
+    /// isn't the front one can be.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn front_cover_before(
+        &mut self,
+        track: i64,
+        front: Option<(&[u8], Option<&str>)>,
+    ) -> Result<(), DbError> {
+        let original = match front {
+            Some((image, mime)) => Some(json(&[self.keep_cover_image(image, mime)?])),
+            None => None,
+        };
+        let tx = self.conn.transaction()?;
+        if let Some(track_ref) = crate::queue_store::track_ref(&tx, track)? {
+            tx.execute(
+                "UPDATE edit SET original = ?2
+                 WHERE track_ref_id = ?1 AND field = '~COVER' AND written = 0",
+                params![track_ref, original],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The kept cover image named `hash`, with its MIME type if known, if any.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn cover_image(&self, hash: &str) -> Result<Option<crate::write::OwnedCover>, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT image, mime FROM library.cover_image WHERE hash = ?1",
+                [hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// The images cover edits show.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn edited_covers(&self) -> Result<Vec<Vec<u8>>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT c.image FROM library.cover_image c
+             JOIN edit e ON e.field = '~COVER' JOIN json_each(e.value) v ON v.value = c.hash",
+        )?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Deletes the kept cover images no edit names, as its cover or what a revert puts back,
+    /// and the unwritten cover edits whose image is gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn prune_cover_images(&self) -> Result<usize, DbError> {
+        // An unwritten cover edit whose image is gone (a restore: images aren't backed up)
+        // can't show anything: the file's cover shows again.
+        self.conn.execute(
+            "DELETE FROM edit WHERE field = '~COVER' AND written = 0 AND value IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM library.cover_image c, json_each(edit.value) v
+                               WHERE c.hash = v.value)",
+            [],
+        )?;
+        Ok(self.conn.execute(
+            "DELETE FROM library.cover_image WHERE hash NOT IN (
+               SELECT v.value FROM edit e, json_each(coalesce(e.value, '[]')) v
+               WHERE e.field = '~COVER'
+               UNION SELECT v.value FROM edit e, json_each(coalesce(e.original, '[]')) v
+               WHERE e.field = '~COVER')",
+            [],
+        )?)
+    }
+
     /// The tracks of album `id`, for an album-wide edit.
     ///
     /// # Errors

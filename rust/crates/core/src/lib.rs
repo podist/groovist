@@ -14,6 +14,8 @@ pub mod group;
 pub mod hash;
 pub mod health;
 pub mod library;
+pub mod musicbrainz;
+pub mod net;
 pub mod playlist;
 pub mod queue;
 pub mod queue_store;

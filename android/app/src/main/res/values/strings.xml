@@ -395,4 +395,67 @@
 
     <!-- Playback (PLY-8, SYS-1) -->
     <string name="playback_channel">playback</string>
+    <!-- Online (ONL-1, PRV-6, PRV-7) -->
+    <string name="settings_online">online</string>
+    <string name="online_features">online features</string>
+    <string name="online_off">off: groovist makes no requests at all</string>
+    <string name="online_on">on: a request goes out only when you ask for one</string>
+    <string name="online_switch_on">on</string>
+    <string name="online_switch_off">off</string>
+    <string name="online_feature_value">%1$s · %2$s</string>
+    <string name="online_albums">album lookups</string>
+    <string name="online_albums_sends">for fix this album: sends the album artist and title, then a release ID, to MusicBrainz</string>
+    <string name="online_covers">cover art</string>
+    <string name="online_covers_sends">for fix this album: sends a release ID to the Cover Art Archive, whose images the Internet Archive serves</string>
+    <string name="fix_cover">front cover from the Cover Art Archive</string>
+    <string name="fix_cover_on">used: it replaces the album\'s cover</string>
+    <string name="fix_cover_off">not used: the album keeps its cover</string>
+    <string name="online_proxy">proxy</string>
+    <string name="online_proxy_none">none: requests go straight to the sites</string>
+    <string name="online_proxy_hint">socks://host:port or http://host:port, such as socks://127.0.0.1:9050 for Orbot; blank for none</string>
+    <string name="online_proxy_wrong">that isn\'t socks://host:port or http://host:port</string>
+    <string name="request_log">request log</string>
+    <string name="request_log_value">every request groovist has made; it stays on this phone</string>
+    <string name="request_log_empty">no requests yet</string>
+    <string name="request_line">%1$s · %2$s</string>
+    <string name="request_no_answer">no answer</string>
+
+    <!-- Fix this album (MET-6) -->
+    <string name="tag_album_artist_sort">album artist, for sorting</string>
+    <string name="tag_artist_sort">artist, for sorting</string>
+    <string name="tag_original_date">original date</string>
+    <string name="tag_release_type">release type</string>
+    <string name="tag_compilation">compilation</string>
+    <string name="tag_cover">cover</string>
+    <string name="tag_cover_value">a picture</string>
+    <string name="tag_mb_release">MusicBrainz release</string>
+    <string name="tag_mb_release_group">MusicBrainz release group</string>
+    <string name="tag_mb_album_artist">MusicBrainz album artist</string>
+    <string name="tag_mb_artist">MusicBrainz artist</string>
+    <string name="tag_mb_recording">MusicBrainz recording</string>
+    <string name="tag_mb_track">MusicBrainz track</string>
+    <string name="fix_album">fix this album</string>
+    <string name="fix_asking">asking MusicBrainz…</string>
+    <string name="fix_none">MusicBrainz found no releases by that name</string>
+    <string name="fix_search_again">search again</string>
+    <string name="fix_off">turn on online features and album lookups in settings › online</string>
+    <string name="fix_unreachable">couldn\'t reach MusicBrainz</string>
+    <string name="fix_refused">MusicBrainz didn\'t answer the request; try again later</string>
+    <string name="fix_changed">the album\'s tracks changed, so that release no longer fits; nothing was changed</string>
+    <string name="fix_apply">apply</string>
+    <string name="fix_track">%1$s. %2$s</string>
+    <string name="fix_same">%1$s (stays)</string>
+    <string name="fix_change">%1$s → %2$s</string>
+    <string name="fix_varies">varies</string>
+    <string name="fix_empty">none</string>
+    <plurals name="fix_tracks">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <plurals name="fix_lengths">
+        <item quantity="one">lengths within %d second</item>
+        <item quantity="other">lengths within %d seconds</item>
+    </plurals>
+    <string name="action_back">back</string>
+    <string name="action_done">done</string>
 </resources>

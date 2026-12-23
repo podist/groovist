@@ -414,6 +414,17 @@ impl Db {
                 insert.execute(params![id, field, *ord, value, false])?;
                 *ord += 1;
             }
+            // The embedded cover, by its hash, as a field: an edit can replace it like any
+            // other (MET-6), and art reads it from here.
+            if let Some(hash) = &track.cover {
+                insert.execute(params![
+                    id,
+                    crate::write::COVER,
+                    0,
+                    crate::art::hex(hash),
+                    false
+                ])?;
+            }
             // A file with none of the tags that say what it is: what its path says (LIB-16).
             // Only fields the file lacks: its own TRACKNUMBER or DATE stays.
             if !track.tags.iter().any(|(f, _)| NAMING.contains(&f.as_str())) {

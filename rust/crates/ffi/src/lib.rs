@@ -24,8 +24,10 @@ use groovist_core::waveform::Levels;
 
 mod details;
 mod edit;
+mod fix;
 mod gain;
 mod health;
+mod net;
 mod player;
 
 pub use details::{
@@ -457,6 +459,8 @@ pub struct App {
     waves: Mutex<Vec<(i64, u32, Vec<f32>)>>,
     /// Counts [`App::waveform`] calls, so a newer one abandons an older one.
     wave_calls: AtomicU64,
+    /// Online requests' fetcher and rate.
+    net: net::Net,
 }
 
 #[uniffi::export]
@@ -484,6 +488,7 @@ impl App {
             files: std::sync::RwLock::new(()),
             waves: Mutex::new(Vec::new()),
             wave_calls: AtomicU64::new(0),
+            net: net::Net::default(),
         })
     }
 
@@ -1738,7 +1743,12 @@ mod tests {
     /// No paths.
     const NONE: [&str; 0] = [];
 
-    fn dirs(name: &str) -> AppConfig {
+    /// A fresh app in its own folders (named `name`, one per test).
+    pub(crate) fn app_named(name: &str) -> App {
+        App::new(dirs(name)).unwrap()
+    }
+
+    pub(crate) fn dirs(name: &str) -> AppConfig {
         let root = std::env::temp_dir().join(format!("groovist-ffi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (user, lib) = (root.join("files"), root.join("no_backup"));
@@ -2415,7 +2425,8 @@ mod tests {
                 ("ALBUM", "Record"),
             ]
             .map(|(k, v)| (k.to_owned(), vec![v.to_owned()]));
-            groovist_core::write::write(&mut f, &fields, &root.join("tagger.spare"), "t").unwrap();
+            groovist_core::write::write(&mut f, &fields, None, &root.join("tagger.spare"), "t")
+                .unwrap();
             let rel = format!("Band/2020 - Record/{name}");
             let entry = ScanEntry {
                 doc_id: rel.clone(),
@@ -2453,6 +2464,102 @@ mod tests {
                 .find(|t| t.field == "ALBUM")
                 .unwrap()
                 .source
+        }
+
+        #[test]
+        fn a_fix_tags_files_named_by_their_paths() {
+            use crate::net::tests::{all_on, fake, ok};
+            let (app, _events, id) = album(
+                "fix-writes",
+                &[("01 One", 48_000, 100), ("02 Two", 48_000, 100)],
+            );
+            let root = album_root("fix-writes");
+            assert_eq!(
+                file_tag(&root.join("01 One.wav"), "ALBUM"),
+                Vec::<String>::new(),
+                "untagged"
+            );
+            app.set_fetcher(fake(vec![ok(&crate::fix::tests::release(
+                "r1",
+                [100, 100],
+            ))]));
+            all_on(&app, "");
+            app.set_write_files(true).unwrap();
+            let w = app.fix_album(id, "r1".into(), false).unwrap().unwrap();
+            assert_eq!(w.failed, 0, "{w:?}");
+            for (name, title) in [("01 One.wav", "One"), ("02 Two.wav", "Two")] {
+                let file = root.join(name);
+                assert_eq!(file_tag(&file, "ALBUM"), ["Hits!"], "{name}");
+                assert_eq!(file_tag(&file, "TITLE"), [title], "{name}");
+                assert_eq!(file_tag(&file, "ALBUMARTIST"), ["Band"], "{name}");
+                assert_eq!(file_tag(&file, "MUSICBRAINZ_ALBUMID"), ["r1"], "{name}");
+            }
+            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Hits!");
+        }
+
+        #[test]
+        fn a_cover_edit_is_written_and_reverted() {
+            let (app, _events, id) = album("cover-writes", &[("01 One", 48_000, 100)]);
+            let root = album_root("cover-writes");
+            tag(&app, &root, "01 One.wav");
+            let file = root.join("01 One.wav");
+            let front = |file: &Path| {
+                let mut f = File::open(file).unwrap();
+                groovist_core::write::front_cover(&mut f).unwrap()
+            };
+            // A front cover groovist can't show, nor lofty tell the format of (WebP).
+            let gif = b"RIFF\x04\x00\x00\x00WEBP".to_vec();
+            {
+                use std::os::fd::AsRawFd;
+                let mut f = File::options().read(true).write(true).open(&file).unwrap();
+                groovist_core::write::write(
+                    &mut f,
+                    &[],
+                    Some(Some((&gif, Some("image/webp")))),
+                    &root.join("gif.spare"),
+                    "t",
+                )
+                .unwrap();
+                let rel = "Band/2020 - Record/01 One.wav".to_owned();
+                let entry = ScanEntry {
+                    doc_id: rel.clone(),
+                    rel_path: rel,
+                    size: 3,
+                    mtime_ms: 3,
+                };
+                assert!(
+                    app.scan_file("f", entry, File::open(&file).unwrap().as_raw_fd())
+                        .unwrap()
+                );
+                app.regroup().unwrap();
+            }
+            assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
+            let image = std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
+            )
+            .unwrap();
+            let name = app.db().keep_cover_image(&image, None).unwrap();
+            app.set_write_files(true).unwrap();
+            let w = app.edit_album(id, "~COVER", vec![name.clone()]).unwrap();
+            assert_eq!(w.failed, 0, "{w:?}");
+            assert_eq!(front(&file).as_deref(), Some(&image[..]));
+            let shown = app.album_page(id).unwrap().unwrap().cover_path;
+            assert!(
+                shown.is_some_and(|p| p.contains(&name)),
+                "the album shows it"
+            );
+            // Reverted: the file's own front cover is back, though groovist couldn't show it.
+            assert_eq!(
+                app.revert_album(id, Some("~COVER".into())).unwrap().failed,
+                0
+            );
+            assert_eq!(front(&file), Some(gif));
+            assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
+            assert_eq!(
+                app.db().cover_image(&name).unwrap(),
+                None,
+                "no edit names it"
+            );
         }
 
         #[test]

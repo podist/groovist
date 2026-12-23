@@ -323,7 +323,49 @@ impl App {
         };
         for &track in &edited.tracks {
             let done = || self.db().written(track, edited, now_secs());
-            if let Err(why) = self.write_track(track, &fields, false, done) {
+            if let Err(why) = self.write_track(track, &fields, false, false, done) {
+                writes.fail(why);
+            }
+        }
+        Ok(writes)
+    }
+
+    /// Writes a whole set of edits made together (`fix this album`) to the files, if that
+    /// setting is on (MET-3): each file of `edited`'s tracks once, with every field `all`
+    /// sets on it, so a file whose values came from its path gets all the tags that say
+    /// what it is. `edited` is what [`groovist_core::db::Db::edit_all`] made of `all`.
+    pub(crate) fn write_together(
+        &self,
+        all: &[(Vec<i64>, String, Vec<String>)],
+        edited: &[Edited],
+    ) -> Result<FileWrites, AppError> {
+        let mut writes = FileWrites::NONE;
+        let mut tracks: Vec<i64> = edited
+            .iter()
+            .flat_map(|e| e.tracks.iter().copied())
+            .collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        if tracks.is_empty() || !self.write_files()? {
+            return Ok(writes);
+        }
+        let Some(_updating) = self.updating() else {
+            return Ok(FileWrites::none_of(tracks.len()));
+        };
+        for track in tracks {
+            let fields: Vec<(String, Vec<String>)> = all
+                .iter()
+                .filter(|(ids, _, _)| ids.contains(&track))
+                .map(|(_, field, values)| (field.clone(), values.clone()))
+                .collect();
+            let done = || {
+                let mut db = self.db();
+                for e in edited.iter().filter(|e| e.tracks.contains(&track)) {
+                    db.written(track, e, now_secs())?;
+                }
+                Ok(())
+            };
+            if let Err(why) = self.write_track(track, &fields, false, true, done) {
                 writes.fail(why);
             }
         }
@@ -344,7 +386,7 @@ impl App {
         for e in edits {
             let fields = [(e.original.field.clone(), e.original.values.clone())];
             let done = || self.db().unwritten(e.track, &e.original);
-            if let Err(why) = self.write_track(e.track, &fields, true, done) {
+            if let Err(why) = self.write_track(e.track, &fields, true, false, done) {
                 writes.fail(why);
             }
         }
@@ -372,6 +414,7 @@ impl App {
         track: i64,
         fields: &write::Fields,
         revert: bool,
+        whole: bool,
         done: impl FnOnce() -> Result<(), groovist_core::db::DbError>,
     ) -> Result<(), WriteFailure> {
         let opener: Arc<dyn FileOpener> = self
@@ -380,11 +423,32 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or(WriteFailure::Access)?;
+        // A cover edit names its image: the file gets the image itself (none: taken away).
+        let (covers, fields): (Vec<_>, Vec<_>) =
+            fields.iter().cloned().partition(|(f, _)| f == write::COVER);
+        let image = match covers.first().and_then(|(_, v)| v.first()) {
+            Some(name) => Some(
+                self.db()
+                    .cover_image(name)
+                    .map_err(|_| WriteFailure::Other)?,
+            ),
+            None => None,
+        };
+        // Reverting to a cover that isn't kept (none, or a picture that wasn't the front
+        // one, which shows again): the written one is taken away.
+        let cover = if covers.is_empty() {
+            None
+        } else {
+            Some(image.flatten())
+        };
+        if !revert && covers.first().is_some_and(|(_, v)| !v.is_empty()) && cover == Some(None) {
+            return Err(WriteFailure::Other);
+        }
         let ((folder, doc_id), rel_path) = {
             let db = self.db();
             // Its values came from its path: written alone, a field would leave the file
             // with tags that say what it is, and the path's other values would go.
-            if !revert && db.from_path(track).map_err(|_| WriteFailure::Other)? {
+            if !revert && !whole && db.from_path(track).map_err(|_| WriteFailure::Other)? {
                 return Err(WriteFailure::Untagged);
             }
             let document = db.track_document(track).map_err(|_| WriteFailure::Other)?;
@@ -406,7 +470,28 @@ impl App {
         };
         let file = writing.file.as_mut().ok_or(WriteFailure::Other)?;
         let of = format!("{folder}\n{doc_id}");
-        write::write(file, fields, &spare, &of).map_err(|e| match e {
+        if cover.is_some() && !revert {
+            // What a revert puts back (MET-5): the file's own front cover.
+            let old = write::front_cover_typed(file).map_err(|_| WriteFailure::Other)?;
+            self.db()
+                .front_cover_before(
+                    track,
+                    old.as_ref()
+                        .map(|(image, mime)| (image.as_slice(), mime.as_deref())),
+                )
+                .map_err(|_| WriteFailure::Other)?;
+        }
+        write::write(
+            file,
+            &fields,
+            cover.as_ref().map(|c| {
+                c.as_ref()
+                    .map(|(image, mime)| (image.as_slice(), mime.as_deref()))
+            }),
+            &spare,
+            &of,
+        )
+        .map_err(|e| match e {
             WriteError::Unsupported | WriteError::Field(_) => WriteFailure::Unsupported,
             WriteError::Check => WriteFailure::Check,
             WriteError::Restore(_) => WriteFailure::Damaged,

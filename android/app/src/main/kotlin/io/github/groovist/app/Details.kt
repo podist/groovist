@@ -134,6 +134,7 @@ fun TrackDetailsScreen(
             dismiss = { editing = null },
             save = { values -> scanner.regroup { core.editTrack(id, tag.field, values) } },
             revert = { scanner.regroup { core.revertTrack(id, tag.field) } },
+            typed = tag.field != COVER_FIELD,
         )
     }
     DetailsPage {
@@ -187,6 +188,7 @@ fun AlbumDetailsScreen(
             dismiss = { editing = null },
             save = { values -> scanner.regroup { core.editAlbum(id, tag.field, values) } },
             revert = { scanner.regroup { core.revertAlbum(id, tag.field) } },
+            typed = tag.field != COVER_FIELD,
         )
     }
     val tracks =

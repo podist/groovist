@@ -59,6 +59,7 @@ fun SettingsScreen(
     core: App,
     scanner: Scanner,
     openHealth: () -> Unit,
+    openRequestLog: () -> Unit,
 ) {
     // A list picker covers the settings while open.
     var picker by remember { mutableStateOf<Picker?>(null) }
@@ -83,6 +84,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(Space.sectionGap))
                 LookSection { picker = it }
             }
+            OnlineSection(core, openRequestLog)
             AndroidAutoSection { autoHelp = true }
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
@@ -670,6 +672,6 @@ private const val CRASH_NAME = "groovist-crashes.txt"
 private const val DATA_TYPE = "application/octet-stream"
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     BasicText(text, style = Type.item.copy(color = accent))
 }

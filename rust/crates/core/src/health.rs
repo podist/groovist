@@ -385,7 +385,7 @@ fn base_title(title: &str) -> String {
 }
 
 /// Compares names with runs of digits as numbers and case ignored: `CD2` before `CD10`.
-fn natural(left: &str, right: &str) -> Ordering {
+pub(crate) fn natural(left: &str, right: &str) -> Ordering {
     let (mut left, mut right) = (left.chars().peekable(), right.chars().peekable());
     loop {
         let order = match (left.peek().copied(), right.peek().copied()) {

@@ -59,17 +59,36 @@ internal fun fieldName(field: String): String =
         "DATE" -> stringResource(R.string.tag_date)
         "GENRE" -> stringResource(R.string.tag_genre)
         "UNSYNCEDLYRICS", "LYRICS" -> stringResource(R.string.tag_lyrics)
+        "ALBUMARTISTSORT" -> stringResource(R.string.tag_album_artist_sort)
+        "ARTISTSORT" -> stringResource(R.string.tag_artist_sort)
+        "ORIGINALDATE" -> stringResource(R.string.tag_original_date)
+        "RELEASETYPE" -> stringResource(R.string.tag_release_type)
+        "COMPILATION" -> stringResource(R.string.tag_compilation)
+        COVER_FIELD -> stringResource(R.string.tag_cover)
+        "MUSICBRAINZ_ALBUMID" -> stringResource(R.string.tag_mb_release)
+        "MUSICBRAINZ_RELEASEGROUPID" -> stringResource(R.string.tag_mb_release_group)
+        "MUSICBRAINZ_ALBUMARTISTID" -> stringResource(R.string.tag_mb_album_artist)
+        "MUSICBRAINZ_ARTISTID" -> stringResource(R.string.tag_mb_artist)
+        "MUSICBRAINZ_TRACKID" -> stringResource(R.string.tag_mb_recording)
+        "MUSICBRAINZ_RELEASETRACKID" -> stringResource(R.string.tag_mb_track)
         else -> field.lowercase()
     }
 
 /** A field's values on one line, or `none`. */
 @Composable
-private fun valuesText(values: List<String>): String =
-    if (values.isEmpty()) {
-        stringResource(R.string.tag_none)
-    } else {
-        values.joinToString(stringResource(R.string.tag_separator))
+private fun valuesText(
+    values: List<String>,
+    field: String,
+): String =
+    when {
+        values.isEmpty() -> stringResource(R.string.tag_none)
+        // A cover's value names its image: shown as what it is.
+        field == COVER_FIELD -> stringResource(R.string.tag_cover_value)
+        else -> values.joinToString(stringResource(R.string.tag_separator))
     }
+
+/** The field a cover edit is (MET-6): its value names an image, so it isn't typed in. */
+internal const val COVER_FIELD = "~COVER"
 
 /** Fields that commonly hold several values: their editor splits at `;`. */
 private val LIST_FIELDS =
@@ -118,7 +137,7 @@ internal fun TrackTagGroups(
         Spacer(Modifier.height(Space.sectionGap))
         BasicText(groupTitle(group), style = Type.item.copy(color = accent))
         for (tag in rows) {
-            val text = valuesText(tag.values)
+            val text = valuesText(tag.values, tag.field)
             val value =
                 when (val s = tag.source) {
                     is TagSource.Library ->
@@ -144,7 +163,7 @@ internal fun AlbumTagGroups(
         BasicText(groupTitle(group), style = Type.item.copy(color = accent))
         for (tag in rows) {
             val n = tag.distinct.toInt()
-            val text = tag.values?.let { valuesText(it) } ?: pluralStringResource(R.plurals.tag_values, n, n)
+            val text = tag.values?.let { valuesText(it, tag.field) } ?: pluralStringResource(R.plurals.tag_values, n, n)
             val value = if (tag.edited > 0u) stringResource(R.string.tag_edited, text) else text
             SettingRow(fieldName(tag.field), value, ROW_LINES) { edit(tag) }
         }
@@ -158,9 +177,9 @@ internal fun fileNote(tag: TrackTag): String? =
         is TagSource.Library ->
             when {
                 s.written && s.file.isEmpty() -> stringResource(R.string.tag_written_none)
-                s.written -> stringResource(R.string.tag_written, valuesText(s.file))
+                s.written -> stringResource(R.string.tag_written, valuesText(s.file, tag.field))
                 s.file.isEmpty() -> stringResource(R.string.tag_not_in_file)
-                else -> stringResource(R.string.tag_in_file, valuesText(s.file))
+                else -> stringResource(R.string.tag_in_file, valuesText(s.file, tag.field))
             }
         TagSource.Path -> stringResource(R.string.tag_path_note)
         TagSource.File -> null
@@ -227,6 +246,8 @@ internal fun TagEditor(
     dismiss: () -> Unit,
     save: suspend (List<String>) -> FileWrites?,
     revert: suspend () -> FileWrites?,
+    // A cover can't be typed in: only reverted.
+    typed: Boolean = true,
 ) {
     var text by remember { mutableStateOf(initial) }
     var failed by remember { mutableStateOf(false) }
@@ -242,7 +263,7 @@ internal fun TagEditor(
         }
     }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (typed) focus.requestFocus() }
     val scope = rememberCoroutineScope()
     val run = { reverting: Boolean, action: suspend () -> FileWrites? ->
         if (!busy) {
@@ -269,14 +290,16 @@ internal fun TagEditor(
                 .padding(horizontal = Space.margin, vertical = 20.dp),
         ) {
             BasicText(name, style = Type.title, modifier = Modifier.padding(bottom = Space.rowGap))
-            LineField(
-                text,
-                { text = it },
-                Modifier.focusRequester(focus),
-                maxLines = if (multiline) EDITOR_LINES else 1,
-                keyboardOptions = KeyboardOptions(imeAction = if (multiline) ImeAction.Default else ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { done() }),
-            )
+            if (typed) {
+                LineField(
+                    text,
+                    { text = it },
+                    Modifier.focusRequester(focus),
+                    maxLines = if (multiline) EDITOR_LINES else 1,
+                    keyboardOptions = KeyboardOptions(imeAction = if (multiline) ImeAction.Default else ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { done() }),
+                )
+            }
             note?.let {
                 BasicText(it, style = Type.body.copy(color = Palette.secondary), modifier = Modifier.padding(top = 8.dp))
             }
@@ -294,7 +317,7 @@ internal fun TagEditor(
                 )
             }
             Spacer(Modifier.height(Space.rowGap))
-            Action(stringResource(R.string.action_save), onClick = done)
+            if (typed) Action(stringResource(R.string.action_save), onClick = done)
             if (edited) Action(stringResource(R.string.action_revert), onClick = { run(true, revert) })
             Action(stringResource(R.string.action_cancel), onClick = dismiss)
         }

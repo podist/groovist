@@ -21,7 +21,7 @@ The app collects nothing, sends nothing without a user action, and is built only
 | PRV-2 | With online features off (the default), the app makes no network requests at all. Verified by a network capture over a full test pass. | Must |
 | PRV-3 | With an online feature on, a request is made only in response to a user action on one album or artist. No background or batch lookups. | Must |
 | PRV-4 | Requests carry no account, API key, device ID or user identifier. MusicBrainz requests carry only the app’s User-Agent. | Must |
-| PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts. | Must |
+| PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts, plus the Internet Archive (archive.org) for the cover images the Cover Art Archive redirects to. | Must |
 | PRV-6 | A request log on the phone lists every request: time, host and what was asked. It is never sent anywhere. | Must |
 | PRV-7 | An optional proxy setting routes all requests through a local proxy such as Orbot. | Should |
 | PRV-8 | A build flavour without the INTERNET permission is published alongside the standard one. | Should |
