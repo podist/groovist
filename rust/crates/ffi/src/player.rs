@@ -843,7 +843,7 @@ impl Control {
         }
         // Blocks before it leave, as if played.
         while self.queue.current().is_some_and(|(p, _)| p.block != block) {
-            self.queue.next_album();
+            self.queue.next_block();
         }
         if self.queue.skip_to(index) {
             self.go();
@@ -1037,7 +1037,7 @@ impl Control {
             return true;
         }
         let next = self.queue.blocks().get(1).map(|b| b.id);
-        next == Some(pos.block) && self.queue.next_album() && self.queue.skip_to(pos.track)
+        next == Some(pos.block) && self.queue.next_block() && self.queue.skip_to(pos.track)
     }
 
     /// Follows the engine: a new current entry moves the queue on and queues what follows
@@ -1378,15 +1378,22 @@ mod tests {
             if self.0.deleted.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            let (tracks, albums) = match id {
-                1 if self.0.edited.load(Ordering::SeqCst) => (vec![31, 32], vec![true, true]),
-                1 => (vec![41, 31, 32], vec![false, true, true]),
-                2 => (Vec::new(), Vec::new()),
+            let (tracks, albums, starts) = match id {
+                1 if self.0.edited.load(Ordering::SeqCst) => {
+                    (vec![31, 32], vec![true, true], vec![0])
+                }
+                1 => (vec![41, 31, 32], vec![false, true, true], vec![0, 1]),
+                2 => (Vec::new(), Vec::new(), Vec::new()),
                 9 => return Err("gone".into()),
                 _ => return Ok(None),
             };
             Ok(Some(NewBlock {
-                kind: BlockKind::Playlist { id, seed, albums },
+                kind: BlockKind::Playlist {
+                    id,
+                    seed,
+                    albums,
+                    starts,
+                },
                 tracks,
             }))
         }
@@ -1543,6 +1550,9 @@ mod tests {
         let cmd = p.play_playlist(1, Some(5));
         let s = wait(&p, "from the start", |s| s.last_command >= cmd);
         assert_eq!(now(&s), Some(41));
+        // `next album`: the playlist's next entry (QUE-9).
+        let cmd = p.next_album();
+        assert_eq!(now(&wait(&p, "album 3", |s| s.last_command >= cmd)), Some(31));
         p.play_playlist(1, Some(9));
         // Nothing to play, or gone: an error, and the queue as it was.
         p.play_playlist(2, None);

@@ -22,11 +22,13 @@ pub enum BlockKind {
     Shuffle(Option<String>),
     /// A playlist (QUE-4): its entries in order, or shuffled from `seed` (`shuffle albums`
     /// on it, QUE-6), each album entry whole. `albums[i]` is whether track `i` is from an
-    /// album entry, which plays with album gain (PLY-6).
+    /// album entry, which plays with album gain (PLY-6); `starts` holds each entry's first
+    /// track, in order, where `next album` steps to (QUE-9).
     Playlist {
         id: i64,
         seed: Option<u64>,
         albums: Vec<bool>,
+        starts: Vec<usize>,
     },
 }
 
@@ -233,8 +235,25 @@ impl Queue {
         true
     }
 
-    /// `next album` (QUE-9): the start of the next block. False at the last block.
+    /// `next album` (QUE-9): the start of the next entry in a playlist, else of the next
+    /// block. False at the last of both.
     pub fn next_album(&mut self) -> bool {
+        if let Some(Block {
+            kind: BlockKind::Playlist { starts, .. },
+            tracks,
+            ..
+        }) = self.blocks.first()
+            && let Some(&start) = starts.iter().find(|&&s| s > self.track && s < tracks.len())
+        {
+            self.track = start;
+            return true;
+        }
+        self.next_block()
+    }
+
+    /// The start of the next block (the current one leaves, as if played). False at the
+    /// last block.
+    pub fn next_block(&mut self) -> bool {
         let Some(next) = self.blocks.get(1).map(|b| b.id) else {
             return false;
         };
@@ -436,6 +455,7 @@ mod tests {
                 id: 1,
                 seed: None,
                 albums: vec![false; tracks.len()],
+                starts: (0..tracks.len()).collect(),
             },
             tracks,
         };
@@ -456,6 +476,7 @@ mod tests {
                 id: 7,
                 seed: None,
                 albums: vec![true, true, false],
+                starts: vec![0, 2],
             },
             tracks: vec![11, 12, 41],
         };
@@ -534,6 +555,34 @@ mod tests {
         let mut e = Queue::default();
         assert!(!e.skip_next() && !e.skip_previous() && !e.next_album() && !e.skip_to(0));
         assert!(e.current().is_none() && e.upcoming(3).is_empty());
+    }
+
+    #[test]
+    fn next_album_in_a_playlist_steps_to_its_next_entry() {
+        let mut q = Queue::default();
+        // Album 11-12, track 41, album 21-22; then album 3.
+        q.play(
+            vec![
+                NewBlock {
+                    kind: BlockKind::Playlist {
+                        id: 7,
+                        seed: None,
+                        albums: vec![true, true, false, true, true],
+                        starts: vec![0, 2, 3],
+                    },
+                    tracks: vec![11, 12, 41, 21, 22],
+                },
+                album(3, 1),
+            ],
+            1,
+        );
+        assert!(q.next_album());
+        assert_eq!(q.current().unwrap().1, 41);
+        assert!(q.next_album());
+        assert_eq!(q.current().unwrap().1, 21);
+        // From its last entry: the next block.
+        assert!(q.next_album());
+        assert_eq!(shape(&q), (vec![3], Some(31)));
     }
 
     #[test]
