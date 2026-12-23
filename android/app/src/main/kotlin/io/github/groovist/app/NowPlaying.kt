@@ -8,7 +8,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -183,6 +185,7 @@ fun NowPlayingScreen(
     val details = produceTrackFormat(core, track.id)
     val path = signalPath(core, player) { it == track.id }
     var menu by remember { mutableStateOf(false) }
+    var scrub by remember { mutableStateOf<Scrub?>(null) }
     // `now playing · queue` (the user's choice): the queue is part of the player. Opens on now
     // playing every time.
     val pivot = rememberPivotState(PLAYER_PAGES, 0)
@@ -268,20 +271,26 @@ fun NowPlayingScreen(
                                     .tiltPressable { openAlbum(track.albumId) },
                                 contentAlignment = Alignment.CenterStart,
                             ) {
+                                // Scrubbing: the speed in its place, right over the finger's work (PLY-12).
+                                val line =
+                                    scrub?.let { stringResource(SCRUB_LABELS[it.speed]) }
+                                        ?: listOf(albumTitle(track.album), artistOf(track)).filter { it.isNotEmpty() }.joinToString(" · ")
                                 BasicText(
-                                    listOf(albumTitle(track.album), artistOf(track)).filter { it.isNotEmpty() }.joinToString(" · "),
-                                    style = Type.item.copy(color = Palette.secondary),
+                                    line,
+                                    style = Type.item.copy(color = if (scrub != null) Palette.primary else Palette.secondary),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            SeekBar(now, controls)
+                            SeekBar(now, controls, scrub) { scrub = it }
+                            // Following a scrub, to the second.
+                            val position = scrub?.let { (it.at * now.durationMs).toLong() } ?: now.positionMs
                             Row(Modifier.fillMaxWidth()) {
-                                BasicText(formatClock(now.positionMs), style = Type.meta, modifier = Modifier.weight(1f))
+                                BasicText(formatClock(position), style = Type.meta, modifier = Modifier.weight(1f))
                                 BasicText(
                                     stringResource(
                                         R.string.now_playing_left,
-                                        formatClock((now.durationMs - now.positionMs).coerceAtLeast(0)),
+                                        formatClock((now.durationMs - position).coerceAtLeast(0)),
                                     ),
                                     style = Type.meta.copy(textAlign = TextAlign.End),
                                     modifier = Modifier.weight(1f),
@@ -440,9 +449,11 @@ private fun ProgressLine(
 private fun SeekBar(
     now: Now,
     controls: Controls,
+    scrub: Scrub?,
+    onScrub: (Scrub?) -> Unit,
 ) {
-    var dragged by remember { mutableStateOf<Float?>(null) }
-    val shown = dragged ?: fraction(now)
+    val shown = scrub?.at ?: fraction(now)
+    val scrubbing by rememberUpdatedState(onScrub)
     val description = stringResource(R.string.now_playing_seek)
     // Read fresh in the gestures: they live as long as the bar.
     val duration by rememberUpdatedState(now.durationMs)
@@ -470,18 +481,32 @@ private fun SeekBar(
             }.pointerInput(Unit) {
                 detectTapGestures { offset -> seekTo(offset.x / size.width) }
             }.pointerInput(Unit) {
-                try {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            dragged?.let(::seekTo)
-                            dragged = null
-                        },
-                        onDragCancel = { dragged = null },
-                    ) { change, _ ->
-                        dragged = (change.position.x / size.width).coerceIn(0f, 1f)
+                // Fine scrubbing (PLY-12): a sideways drag starts at the finger; sliding down,
+                // away from the bar, slows it in steps. The bar keeps the whole drag, so the
+                // sheet doesn't close under it.
+                val step = SCRUB_STEP.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
+                    var at = (start.position.x / size.width).coerceIn(0f, 1f)
+                    var x = start.position.x
+                    scrubbing(Scrub(at, 0))
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id } ?: break
+                            if (!change.pressed) {
+                                seekTo(at)
+                                break
+                            }
+                            val speed = scrubSpeed(change.position.y - size.height / 2f, step)
+                            at = scrubbed(at, change.position.x - x, size.width.toFloat(), speed)
+                            x = change.position.x
+                            change.consume()
+                            scrubbing(Scrub(at, speed))
+                        }
+                    } finally {
+                        scrubbing(null)
                     }
-                } finally {
-                    dragged = null
                 }
             },
         contentAlignment = Alignment.Center,
@@ -493,6 +518,35 @@ private fun SeekBar(
         }
     }
 }
+
+/** A scrub in progress: where it is (0 to 1), and its speed's index in [SCRUB_SPEEDS]. */
+internal data class Scrub(
+    val at: Float,
+    val speed: Int,
+)
+
+/** Full, half, quarter and fine: how far the position moves for a finger's move. */
+internal val SCRUB_SPEEDS = floatArrayOf(1f, 0.5f, 0.25f, 0.1f)
+
+private val SCRUB_LABELS =
+    intArrayOf(R.string.scrub_full, R.string.scrub_half, R.string.scrub_quarter, R.string.scrub_fine)
+
+/** How far down the finger goes for each slower speed. */
+private val SCRUB_STEP = 56.dp
+
+/** The speed for a finger [below] px under the bar's middle (above it: full), one [step] each. */
+internal fun scrubSpeed(
+    below: Float,
+    step: Float,
+): Int = (below / step).toInt().coerceIn(0, SCRUB_SPEEDS.lastIndex)
+
+/** [at] moved by a finger's [dx] px along a [width] px bar at [speed]. */
+internal fun scrubbed(
+    at: Float,
+    dx: Float,
+    width: Float,
+    speed: Int,
+): Float = (at + dx / width * SCRUB_SPEEDS[speed]).coerceIn(0f, 1f)
 
 @Composable
 private fun PlayPause(

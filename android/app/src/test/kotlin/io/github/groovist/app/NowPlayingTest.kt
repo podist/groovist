@@ -63,4 +63,19 @@ class NowPlayingTest {
         assertEquals("4:06", formatClock(246_900))
         assertEquals("1:02:03", formatClock(3_723_000))
     }
+
+    @Test
+    fun scrubbingSlowsInStepsDownFromTheBar() {
+        // Above the bar or within the first step: full; then half, quarter, fine, and fine on.
+        assertEquals(listOf(0, 0, 1, 2, 3, 3), listOf(-80f, 55f, 56f, 120f, 170f, 900f).map { scrubSpeed(it, 56f) })
+    }
+
+    @Test
+    fun scrubbingMovesWithTheFingerAtItsSpeed() {
+        assertEquals(0.6f, scrubbed(0.5f, 100f, 1000f, 0), 1e-6f)
+        assertEquals(0.51f, scrubbed(0.5f, 100f, 1000f, 3), 1e-6f)
+        // Held at the ends.
+        assertEquals(1f, scrubbed(0.95f, 200f, 1000f, 0), 0f)
+        assertEquals(0f, scrubbed(0.01f, -200f, 1000f, 1), 0f)
+    }
 }
