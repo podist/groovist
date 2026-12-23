@@ -63,8 +63,10 @@ fun AlbumScreen(
     playing: Long?,
     queueing: Queueing,
     openArtist: (Long) -> Unit,
+    openFix: () -> Unit,
     openFormats: () -> Unit,
 ) {
+    val online = remember { core.canGoOnline() }
     val loaded by produceState<Loaded>(Loaded.Loading, id, LocalLibrary.current) {
         value =
             withContext(Dispatchers.IO) {
@@ -83,7 +85,10 @@ fun AlbumScreen(
                 style = Type.body.copy(color = Palette.secondary),
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
-        is Loaded.Page -> ArtworkAccent(core, l.page.coverPath) { Album(l.page, playing, queueing, openArtist, openFormats) }
+        is Loaded.Page ->
+            ArtworkAccent(core, l.page.coverPath) {
+                Album(l.page, playing, queueing, openArtist, openFormats, if (online) openFix else null)
+            }
     }
 }
 
@@ -94,6 +99,8 @@ private fun Album(
     queueing: Queueing,
     openArtist: (Long) -> Unit,
     openFormats: () -> Unit,
+    // `fix this album`; null in a build with no network (PRV-8).
+    openFix: (() -> Unit)?,
 ) {
     val play = { track: Long? -> queueing.play(PlayRequest.Album(page.id, track)) }
     // What `add to playlist` adds: the album, or a long-pressed track (PLS-3).
@@ -170,6 +177,8 @@ private fun Album(
                     Action(stringResource(R.string.action_play_next)) { queueing.playNext(listOf(page.id)) }
                     Action(stringResource(R.string.action_add_to_queue)) { queueing.add(listOf(page.id)) }
                     Action(stringResource(R.string.action_add_to_playlist)) { adding = listOf(PlaylistItem.Album(page.id)) }
+                    // Not for the unknown album.
+                    if (openFix != null && page.title.isNotEmpty()) Action(stringResource(R.string.fix_album), onClick = openFix)
                 }
             }
         }

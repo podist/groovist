@@ -59,6 +59,17 @@ internal fun fieldName(field: String): String =
         "DATE" -> stringResource(R.string.tag_date)
         "GENRE" -> stringResource(R.string.tag_genre)
         "UNSYNCEDLYRICS", "LYRICS" -> stringResource(R.string.tag_lyrics)
+        "ALBUMARTISTSORT" -> stringResource(R.string.tag_album_artist_sort)
+        "ARTISTSORT" -> stringResource(R.string.tag_artist_sort)
+        "ORIGINALDATE" -> stringResource(R.string.tag_original_date)
+        "RELEASETYPE" -> stringResource(R.string.tag_release_type)
+        "COMPILATION" -> stringResource(R.string.tag_compilation)
+        "MUSICBRAINZ_ALBUMID" -> stringResource(R.string.tag_mb_release)
+        "MUSICBRAINZ_RELEASEGROUPID" -> stringResource(R.string.tag_mb_release_group)
+        "MUSICBRAINZ_ALBUMARTISTID" -> stringResource(R.string.tag_mb_album_artist)
+        "MUSICBRAINZ_ARTISTID" -> stringResource(R.string.tag_mb_artist)
+        "MUSICBRAINZ_TRACKID" -> stringResource(R.string.tag_mb_recording)
+        "MUSICBRAINZ_RELEASETRACKID" -> stringResource(R.string.tag_mb_track)
         else -> field.lowercase()
     }
 
