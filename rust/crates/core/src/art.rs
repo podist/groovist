@@ -155,7 +155,7 @@ impl Art {
     }
 
     /// Deletes thumbnails no track or folder image uses any more, and the kept cover images
-    /// no edit names; makes those of cover edits that have none (the library was rebuilt).
+    /// no edit names; makes those of cover edits that have none.
     ///
     /// # Errors
     /// If the directory can't be listed or SQLite fails.

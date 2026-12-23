@@ -2467,6 +2467,37 @@ mod tests {
         }
 
         #[test]
+        fn a_fix_tags_files_named_by_their_paths() {
+            use crate::net::tests::{all_on, fake, ok};
+            let (app, _events, id) = album(
+                "fix-writes",
+                &[("01 One", 48_000, 100), ("02 Two", 48_000, 100)],
+            );
+            let root = album_root("fix-writes");
+            assert_eq!(
+                file_tag(&root.join("01 One.wav"), "ALBUM"),
+                Vec::<String>::new(),
+                "untagged"
+            );
+            app.set_fetcher(fake(vec![ok(&crate::fix::tests::release(
+                "r1",
+                [100, 100],
+            ))]));
+            all_on(&app, "");
+            app.set_write_files(true).unwrap();
+            let w = app.fix_album(id, "r1".into(), false).unwrap().unwrap();
+            assert_eq!(w.failed, 0, "{w:?}");
+            for (name, title) in [("01 One.wav", "One"), ("02 Two.wav", "Two")] {
+                let file = root.join(name);
+                assert_eq!(file_tag(&file, "ALBUM"), ["Hits!"], "{name}");
+                assert_eq!(file_tag(&file, "TITLE"), [title], "{name}");
+                assert_eq!(file_tag(&file, "ALBUMARTIST"), ["Band"], "{name}");
+                assert_eq!(file_tag(&file, "MUSICBRAINZ_ALBUMID"), ["r1"], "{name}");
+            }
+            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Hits!");
+        }
+
+        #[test]
         fn a_cover_edit_is_written_and_reverted() {
             let (app, _events, id) = album("cover-writes", &[("01 One", 48_000, 100)]);
             let root = album_root("cover-writes");
@@ -2476,7 +2507,33 @@ mod tests {
                 let mut f = File::open(file).unwrap();
                 groovist_core::write::front_cover(&mut f).unwrap()
             };
-            assert_eq!(front(&file), None);
+            // A front cover groovist can't show (GIF: only JPEG and PNG are decoded).
+            let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec();
+            {
+                use std::os::fd::AsRawFd;
+                let mut f = File::options().read(true).write(true).open(&file).unwrap();
+                groovist_core::write::write(
+                    &mut f,
+                    &[],
+                    Some(Some(&gif)),
+                    &root.join("gif.spare"),
+                    "t",
+                )
+                .unwrap();
+                let rel = "Band/2020 - Record/01 One.wav".to_owned();
+                let entry = ScanEntry {
+                    doc_id: rel.clone(),
+                    rel_path: rel,
+                    size: 3,
+                    mtime_ms: 3,
+                };
+                assert!(
+                    app.scan_file("f", entry, File::open(&file).unwrap().as_raw_fd())
+                        .unwrap()
+                );
+                app.regroup().unwrap();
+            }
+            assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
             let image = std::fs::read(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
             )
@@ -2491,12 +2548,12 @@ mod tests {
                 shown.is_some_and(|p| p.contains(&name)),
                 "the album shows it"
             );
-            // Reverted: the file had no front cover, so it has none again.
+            // Reverted: the file's own front cover is back, though groovist couldn't show it.
             assert_eq!(
                 app.revert_album(id, Some("COVER".into())).unwrap().failed,
                 0
             );
-            assert_eq!(front(&file), None);
+            assert_eq!(front(&file), Some(gif));
             assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
             assert_eq!(
                 app.db().cover_image(&name).unwrap(),

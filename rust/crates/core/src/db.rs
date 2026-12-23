@@ -37,7 +37,6 @@ pub(crate) const USERDATA: &[&str] = &[
     include_str!("db/userdata_v2.sql"),
     include_str!("db/userdata_v3.sql"),
     include_str!("db/userdata_v4.sql"),
-    include_str!("db/userdata_v5.sql"),
 ];
 
 /// `library.db` migrations (table names qualified with `library.`).
@@ -248,7 +247,6 @@ mod tests {
         assert_eq!(
             tables(&db, "main"),
             [
-                "cover_image",
                 "edit",
                 "folder",
                 "playlist",
@@ -265,6 +263,7 @@ mod tests {
                 "album",
                 "album_artist",
                 "artist",
+                "cover_image",
                 "document",
                 "file_tag",
                 "image",
@@ -275,7 +274,7 @@ mod tests {
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 5);
+        assert_eq!(version(&db, "main"), 4);
         assert_eq!(version(&db, "library"), 12);
     }
 
@@ -418,6 +417,7 @@ mod tests {
                 "album",
                 "album_artist",
                 "artist",
+                "cover_image",
                 "document",
                 "file_tag",
                 "image",

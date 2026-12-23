@@ -365,15 +365,17 @@ pub struct Match {
     pub edits: Vec<(Vec<i64>, String, Vec<String>)>,
 }
 
+/// `s` as a field's values: none if it's empty.
+fn one(s: &str) -> Vec<String> {
+    if s.is_empty() {
+        Vec::new()
+    } else {
+        vec![s.to_owned()]
+    }
+}
+
 /// The fields a match sets on every track (MET-7), with the release's values.
 fn album_fields(r: &Release) -> Vec<(&'static str, Vec<String>)> {
-    let one = |s: &str| {
-        if s.is_empty() {
-            Vec::new()
-        } else {
-            vec![s.to_owned()]
-        }
-    };
     let various = r.artist.ids.iter().any(|id| id == VARIOUS_ARTISTS);
     vec![
         ("ALBUM", one(&r.title)),
@@ -421,9 +423,9 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
     for (t, &(disc, n, theirs)) in mine.iter().zip(&theirs) {
         let off_ms = theirs.length_ms.map(|l| l.abs_diff(t.duration_ms));
         let per_track = [
-            ("TITLE", vec![theirs.title.clone()]),
-            ("ARTIST", vec![theirs.artist.name.clone()]),
-            ("ARTISTSORT", vec![theirs.artist.sort.clone()]),
+            ("TITLE", one(&theirs.title)),
+            ("ARTIST", one(&theirs.artist.name)),
+            ("ARTISTSORT", one(&theirs.artist.sort)),
             ("TRACKNUMBER", vec![n.to_string()]),
             (
                 "DISCNUMBER",
@@ -433,8 +435,8 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
                     Vec::new()
                 },
             ),
-            ("MUSICBRAINZ_TRACKID", vec![theirs.recording_id.clone()]),
-            ("MUSICBRAINZ_RELEASETRACKID", vec![theirs.id.clone()]),
+            ("MUSICBRAINZ_TRACKID", one(&theirs.recording_id)),
+            ("MUSICBRAINZ_RELEASETRACKID", one(&theirs.id)),
             ("MUSICBRAINZ_ARTISTID", theirs.artist.ids.clone()),
         ];
         for (field, values) in per_track {

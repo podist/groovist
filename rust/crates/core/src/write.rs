@@ -349,14 +349,12 @@ fn apply(
             let ilst = f.ilst().cloned().unwrap_or_default();
             let (rest, mut tag) = ilst.split_tag();
             generic(&mut tag, fields)?;
-            // MP4 pictures have no type: the cover replaces them all.
-            if let Some(picture) = cover {
-                while tag.picture_count() > 0 {
-                    tag.remove_picture(0);
-                }
-                if let Some(p) = picture {
-                    tag.push_picture(p.clone());
-                }
+            // MP4 pictures have no type: the first is the cover, the rest stay as they are.
+            match cover {
+                Some(Some(p)) if tag.picture_count() > 0 => tag.set_picture(0, p.clone()),
+                Some(Some(p)) => tag.push_picture(p.clone()),
+                Some(None) if tag.picture_count() > 0 => drop(tag.remove_picture(0)),
+                _ => {}
             }
             let merged: Ilst = rest.merge_tag(tag);
             f.set_ilst(merged);
@@ -520,6 +518,100 @@ mod tests {
             &crate::scan::read(File::open(path).unwrap()).unwrap().tags,
             name,
         )
+    }
+
+    #[test]
+    fn every_format_takes_every_field_a_match_sets() {
+        let fields: Vec<(String, Vec<String>)> = [
+            ("ALBUM", "Hits"),
+            ("ALBUMARTIST", "Band"),
+            ("ALBUMARTISTSORT", "Band, The"),
+            ("DATE", "2001-05-01"),
+            ("ORIGINALDATE", "1999"),
+            ("RELEASETYPE", "album"),
+            ("COMPILATION", "1"),
+            (
+                "MUSICBRAINZ_ALBUMID",
+                "a9656e23-1913-4daf-958d-ed7a72a1740a",
+            ),
+            (
+                "MUSICBRAINZ_RELEASEGROUPID",
+                "bdb3c98f-f8da-43c6-9694-319059b89514",
+            ),
+            (
+                "MUSICBRAINZ_ALBUMARTISTID",
+                "3305353e-505f-4134-9950-eae8007c3dd3",
+            ),
+            ("TITLE", "One"),
+            ("ARTIST", "Band"),
+            ("ARTISTSORT", "Band, The"),
+            ("TRACKNUMBER", "1"),
+            ("DISCNUMBER", "1"),
+            (
+                "MUSICBRAINZ_TRACKID",
+                "c1c1c1c1-1913-4daf-958d-ed7a72a1740a",
+            ),
+            (
+                "MUSICBRAINZ_RELEASETRACKID",
+                "d1d1d1d1-1913-4daf-958d-ed7a72a1740a",
+            ),
+            (
+                "MUSICBRAINZ_ARTISTID",
+                "3305353e-505f-4134-9950-eae8007c3dd3",
+            ),
+        ]
+        .map(|(f, v)| (f.to_owned(), vec![v.to_owned()]))
+        .to_vec();
+        for name in [
+            "flac16.flac",
+            "vorbis.ogg",
+            "opus.opus",
+            "mp3.mp3",
+            "aiff16.aiff",
+            "m4a-aac.m4a",
+        ] {
+            let (path, mut file) = copy(name);
+            write(&mut file, &fields, None, &spare("every-field"), "t")
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            for (f, v) in &fields {
+                assert_eq!(&read_back(&path, f), v, "{name}: {f}");
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_mp4_cover_write_keeps_its_other_pictures() {
+        let png = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cover.png"))
+            .unwrap();
+        let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec();
+        let (path, mut file) = copy("m4a-aac.m4a");
+        let spare = spare("mp4-pictures");
+        // A front cover, then a second picture (a booklet scan, say).
+        write(&mut file, &[], Some(Some(&gif)), &spare, "t").unwrap();
+        let mut tagged = lofty::read_from_path(&path).unwrap();
+        let tag = tagged.primary_tag_mut().unwrap();
+        tag.push_picture(
+            Picture::unchecked(png.clone())
+                .mime_type(lofty::picture::MimeType::Png)
+                .build(),
+        );
+        tagged.save_to_path(&path, WriteOptions::default()).unwrap();
+        let mut file = File::options().read(true).write(true).open(&path).unwrap();
+        let pictures = |path: &Path| -> Vec<Vec<u8>> {
+            let tagged = lofty::read_from_path(path).unwrap();
+            tagged
+                .tags()
+                .iter()
+                .flat_map(Tag::pictures)
+                .map(|p| p.data().to_vec())
+                .collect()
+        };
+        write(&mut file, &[], Some(Some(&png)), &spare, "t").unwrap();
+        assert_eq!(pictures(&path), [png.clone(), png.clone()]);
+        write(&mut file, &[], Some(Some(&gif)), &spare, "t").unwrap();
+        assert_eq!(pictures(&path), [gif, png], "the second stays");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -95,12 +95,12 @@ impl App {
         let mut out = Vec::new();
         for (i, c) in found.into_iter().enumerate() {
             let most_off_ms = if i < LOOKED_UP && c.track_count == count {
-                let release = mb::release(&self.get(
-                    Feature::AlbumLookups,
-                    &mb::release_url(&c.id),
-                    refresh,
-                )?)?;
-                mb::match_release(&tracks, &release).and_then(|m| m.most_off_ms)
+                // One that can't be looked up is listed without its lengths.
+                self.get(Feature::AlbumLookups, &mb::release_url(&c.id), refresh)
+                    .ok()
+                    .and_then(|body| mb::release(&body).ok())
+                    .and_then(|release| mb::match_release(&tracks, &release))
+                    .and_then(|m| m.most_off_ms)
             } else {
                 None
             };
@@ -115,9 +115,9 @@ impl App {
                 most_off_ms,
             });
         }
-        // Among the looked-up ones, the closest lengths first.
-        let looked = out.iter().take_while(|c| c.most_off_ms.is_some()).count();
-        out[..looked].sort_by_key(|c| c.most_off_ms);
+        // Among the first ones, those looked up with the closest lengths first.
+        let first = out.len().min(LOOKED_UP);
+        out[..first].sort_by_key(|c| c.most_off_ms.unwrap_or(u32::MAX));
         Ok(out)
     }
 
@@ -199,12 +199,9 @@ impl App {
             m.edits.push((tracks, write::COVER.to_owned(), vec![name]));
         }
         let writes = self.change_albums(&[album], |_| {
-            let edits = self.db().edit_all(&m.edits, now_secs())?;
-            let mut writes = FileWrites::NONE;
-            for edited in &edits {
-                writes.add(&self.write_edit(edited)?);
-            }
-            Ok(writes)
+            let edited = self.db().edit_all(&m.edits, now_secs())?;
+            // Each file written once, with all of it.
+            self.write_together(&m.edits, &edited)
         })?;
         Ok(Some(writes))
     }
@@ -227,7 +224,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::net::tests::{all_on, fake, ok};
     use crate::tests::app_named;
     use crate::{AlbumSort, App, MusicFolder};
@@ -238,7 +235,7 @@ mod tests {
       {"id":"big","score":99,"title":"Hits","track-count":9,"artist-credit":[],"media":[]}
     ]}"#;
 
-    fn release(id: &str, lengths: [u32; 2]) -> String {
+    pub(crate) fn release(id: &str, lengths: [u32; 2]) -> String {
         format!(
             r#"{{"id":"{id}","title":"Hits!","date":"2001",
               "artist-credit":[{{"name":"Band","joinphrase":"","artist":{{"id":"a1","sort-name":"Band, The"}}}}],
@@ -305,7 +302,12 @@ mod tests {
         .unwrap();
         let f = fake(vec![
             ok(SEARCH),
-            ok(&release("far", [190_000, 100_000])),
+            // Merged away since the search: listed without its lengths.
+            crate::net::Fetched {
+                status: 404,
+                location: None,
+                body: Vec::new(),
+            },
             ok(&release("r1", [101_000, 99_000])),
             crate::net::Fetched {
                 status: 200,
@@ -317,8 +319,9 @@ mod tests {
         all_on(&app, "");
         let c = app.fix_candidates(id, false).unwrap();
         let ids: Vec<&str> = c.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["r1", "far", "big"], "closest lengths first");
+        assert_eq!(ids, ["r1", "far", "big"], "looked-up lengths first");
         assert_eq!(c[0].most_off_ms, Some(1000));
+        assert_eq!(c[1].most_off_ms, None, "its lookup failed");
         assert_eq!(c[2].most_off_ms, None, "not looked up");
         assert_eq!(f.asked.lock().unwrap().len(), 3);
 
