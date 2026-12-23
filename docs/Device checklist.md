@@ -82,6 +82,12 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] `revert` takes it out of the file again, also after turning writing off.
 - [ ] A folder on an SD card, if you have one, writes the same way.
 - [ ] Settings › library health lists your library's issues with counts; an issue opens its albums, and an album opens its page. If it finds albums split by album artist or discs split across folders, `merge` makes each set one album (HLT-1, HLT-2).
+- [ ] Settings › online: off by default, and while it's off nothing goes out (PRV-2). Turn it on, then album lookups and cover art.
+- [ ] On an album you know, `fix this album` lists releases, the right one near the top with "lengths within" a second or two; tapping it shows the changes and the cover; `apply` fixes the album (MET-6, MET-7, ONL-4).
+- [ ] With writing on, the fixed album's tags and cover show in another app; reverting the cover in its details puts the old one back.
+- [ ] Settings › online › request log lists every request, MusicBrainz at most one a second, and the cover's hops to archive.org (PRV-6).
+- [ ] Try `fix this album` on ten albums from your library and note how many match (target: 9 of 10).
+- [ ] If you use Orbot: proxy `socks://127.0.0.1:9050`, then a fix still works (PRV-7).
 
 ## ReplayGain test plan (PLY-6)
 

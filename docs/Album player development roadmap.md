@@ -149,9 +149,9 @@ M6 lets the user fix their library on the phone, and brings in the network layer
 - The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure. Done 2026-12-23 (`core/src/write.rs`): the whole file is copied aside while it's written; reverts write the old values back for 30 days.
 - The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries. Done 2026-12-23 for tracks and albums (an album's fields across its tracks).
 - Library health with its issue groups and fixes. Done 2026-12-23 (`core/src/health.rs`, `Health.kt`): six issues with counts, albums opening their pages, merges by tag edits; `fix this album` joins when it's built.
-- Settings → about with the licence of every dependency, generated from the build.
-- The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting.
-- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums.
+- Settings → about with the licence of every dependency, generated from the build. Moved to the very end of 1.0 (the user's call, 2026-12-23), so it lists every dependency added before it.
+- The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting. Done 2026-12-23 (`core/src/net.rs`, `ffi/src/net.rs`, the standard flavour's `Network.kt`, `Online.kt`).
+- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums. Done 2026-12-23 (`core/src/musicbrainz.rs`, `ffi/src/fix.rs`, `Fix.kt`); covers are edits (`COVER`), written as the front cover.
 
 Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL-4, OSS-1.
 
