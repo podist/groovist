@@ -95,6 +95,11 @@
     <string name="now_playing_next">next track</string>
     <string name="now_playing_seek">position in the track</string>
     <string name="now_playing_shrink">back to the mini player</string>
+    <!-- Fine scrubbing (PLY-12): the speed, shown while the seek bar is dragged. -->
+    <string name="scrub_full">full speed · slide down for finer</string>
+    <string name="scrub_half">half speed</string>
+    <string name="scrub_quarter">quarter speed</string>
+    <string name="scrub_fine">fine scrubbing</string>
     <string name="now_playing_more">more</string>
     <!-- Time left in the track. -->
     <string name="now_playing_left">−%1$s</string>
