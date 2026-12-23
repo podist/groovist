@@ -178,8 +178,10 @@ internal fun albumNote(tag: AlbumTag): String? {
 /**
  * Edits one field (MET-1): [name], a line field holding [initial] (for a [list], values
  * separated by `;`; several lines if it has line breaks), [note] under it, then `save`,
- * `revert` when [edited], and `cancel`. [save] and [revert] return false if they failed; the
- * editor then stays open and says so.
+ * `revert` when [edited], and `cancel`. Blank, `save` removes the field, unless not
+ * [blankSaves] (an album's field its tracks differ in: blank would wipe every value), where
+ * it does nothing. [save] and [revert] return false if they failed; the editor then stays
+ * open and says so.
  */
 @Composable
 internal fun TagEditor(
@@ -188,6 +190,7 @@ internal fun TagEditor(
     list: Boolean,
     note: String?,
     edited: Boolean,
+    blankSaves: Boolean,
     dismiss: () -> Unit,
     save: suspend (List<String>) -> Boolean,
     revert: suspend () -> Boolean,
@@ -207,7 +210,10 @@ internal fun TagEditor(
             }
         }
     }
-    val done = { run { save(parseValues(text, list)) } }
+    val done = {
+        val values = parseValues(text, list)
+        if (values.isNotEmpty() || blankSaves) run { save(values) }
+    }
     val multiline = '\n' in initial
     FullScreen(dismiss) {
         Column(

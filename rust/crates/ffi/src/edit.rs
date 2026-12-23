@@ -3,6 +3,9 @@
 
 use groovist_core::edit;
 
+use groovist_core::db::{Db, DbError};
+
+use crate::player::Player;
 use crate::{App, AppError, now_secs};
 
 /// Which group of the details view a field belongs to (DET-2).
@@ -114,8 +117,8 @@ impl App {
         self.regroup()
     }
 
-    /// Sets `field` to `values` on every track of album `id` (MET-1). Then regroups; the
-    /// album keeps its id (it keeps its first track's).
+    /// Sets `field` to `values` on every track of album `id` (MET-1). Then regroups (the
+    /// album keeps its id), and playlists and the queue follow its new identity (PLS-2).
     ///
     /// # Errors
     /// If SQLite fails.
@@ -124,12 +127,7 @@ impl App {
         reason = "UniFFI hands arguments over owned"
     )]
     pub fn edit_album(&self, id: i64, field: &str, values: Vec<String>) -> Result<(), AppError> {
-        {
-            let mut db = self.db();
-            let tracks = db.album_track_ids(id)?;
-            db.edit(&tracks, field, &values, now_secs())?;
-        }
-        self.regroup()
+        self.change_album(id, |db, tracks| db.edit(tracks, field, &values, now_secs()))
     }
 
     /// Drops track `id`'s edit of `field` (every edit if null), so the file's value shows
@@ -156,11 +154,31 @@ impl App {
         reason = "UniFFI hands arguments over owned"
     )]
     pub fn revert_album(&self, id: i64, field: Option<String>) -> Result<(), AppError> {
+        self.change_album(id, |db, tracks| db.revert(tracks, field.as_deref()))
+    }
+}
+
+impl App {
+    /// Runs `change` on album `id`'s tracks, regroups, and moves the playlist entries and
+    /// queued blocks that stored the album along with its new identity, before the player
+    /// reloads the queue.
+    fn change_album(
+        &self,
+        id: i64,
+        change: impl FnOnce(&mut Db, &[i64]) -> Result<(), DbError>,
+    ) -> Result<(), AppError> {
         {
             let mut db = self.db();
+            let before = db.album_identity(id)?;
             let tracks = db.album_track_ids(id)?;
-            db.revert(&tracks, field.as_deref())?;
+            change(&mut db, &tracks)?;
+            db.regroup()?;
+            if let Some(before) = before {
+                db.follow_album(id, &before)?;
+            }
+            self.art.prune(&db)?;
         }
-        self.regroup()
+        self.with_player(0, Player::library_changed);
+        Ok(())
     }
 }

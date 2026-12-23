@@ -50,6 +50,14 @@ impl TagGroup {
     }
 }
 
+/// An album as playlists and the queue store it (PLS-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumIdentity {
+    pub title: String,
+    pub artist: String,
+    pub mb_release_id: Option<String>,
+}
+
 /// Where a track's value of a field comes from (DET-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagSource {
@@ -212,8 +220,8 @@ fn put(
 
 impl Db {
     /// Sets `field` to `values` on each of `tracks` (MET-1), as a library edit (MET-2);
-    /// no values removes the field. A track whose file already has exactly these values has
-    /// its edit dropped instead. `now`: Unix seconds. Takes effect at the next regroup.
+    /// no values removes the field. A track that shows exactly these values without an edit
+    /// (the file's, or the path's) has its edit dropped instead. `now`: Unix seconds. Takes effect at the next regroup.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -235,8 +243,7 @@ impl Db {
             let Some(track_ref) = crate::queue_store::track_ref(&tx, track)? else {
                 continue;
             };
-            let file = file_values(&tx, track, &field)?;
-            if file.as_deref().unwrap_or_default() == values.as_slice() {
+            if unedited(&tx, track, &field)? == values {
                 tx.execute(
                     "DELETE FROM edit WHERE track_ref_id = ?1 AND field = ?2",
                     params![track_ref, field],
@@ -248,7 +255,13 @@ impl Db {
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (track_ref_id, field)
                    DO UPDATE SET value = excluded.value, edited_at = excluded.edited_at",
-                params![track_ref, field, value, file.map(|f| json(&f)), now],
+                params![
+                    track_ref,
+                    field,
+                    value,
+                    file_values(&tx, track, &field)?.map(|f| json(&f)),
+                    now
+                ],
             )?;
         }
         tx.commit()?;
@@ -393,6 +406,68 @@ impl Db {
         Ok(Some(tags))
     }
 
+    /// Album `id`'s identity as playlists and the queue store it: title, album artist and
+    /// release ID. `None` if it's gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn album_identity(&self, id: i64) -> Result<Option<AlbumIdentity>, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT title, artist, mb_release_id FROM library.album WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(AlbumIdentity {
+                        title: r.get(0)?,
+                        artist: r.get(1)?,
+                        mb_release_id: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// After an album-wide edit changed album `id`'s identity from `before`, the playlist
+    /// entries and queued blocks that stored `before`, anchored on one of its tracks, store
+    /// the new one, so they keep finding it (PLS-2) rather than leaning on the anchor alone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn follow_album(&mut self, id: i64, before: &AlbumIdentity) -> Result<(), DbError> {
+        let Some(now) = self.album_identity(id)? else {
+            return Ok(());
+        };
+        if now == *before {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        for table in ["playlist_entry", "queue_block"] {
+            tx.execute(
+                &format!(
+                    "UPDATE {table} SET title = ?1, artist = ?2, mb_release_id = ?3
+                     WHERE kind = 'album'
+                       AND title = ?4 AND artist = ?5 AND mb_release_id IS ?6
+                       AND track_ref_id IN (
+                         SELECT r.id FROM track_ref r JOIN library.track t
+                           ON t.folder = r.folder AND t.rel_path = r.rel_path
+                         WHERE t.album_id = ?7)"
+                ),
+                params![
+                    now.title,
+                    now.artist,
+                    now.mb_release_id,
+                    before.title,
+                    before.artist,
+                    before.mb_release_id,
+                    id
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The tracks of album `id`, for an album-wide edit.
     ///
     /// # Errors
@@ -404,6 +479,30 @@ impl Db {
             .query_map([id], |r| r.get(0))?
             .collect::<Result<_, _>>()?)
     }
+}
+
+/// What track `track`'s `field` shows without an edit: the file's values, or the path's.
+fn unedited(tx: &Transaction, track: i64, field: &str) -> Result<Vec<String>, DbError> {
+    let saved: Option<Option<String>> = tx
+        .query_row(
+            "SELECT value FROM library.file_tag WHERE track_id = ?1 AND field = ?2",
+            params![track, field],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match saved {
+        Some(None) => Vec::new(),
+        Some(Some(json)) => tx
+            .prepare_cached("SELECT value FROM json_each(?1) ORDER BY key")?
+            .query_map([json], |r| r.get(0))?
+            .collect::<Result<_, _>>()?,
+        None => tx
+            .prepare_cached(
+                "SELECT value FROM library.tag WHERE track_id = ?1 AND field = ?2 ORDER BY ord",
+            )?
+            .query_map(params![track, field], |r| r.get(0))?
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 /// The file's own values of track `track`'s `field` (`None`: it has none, or they came
@@ -589,6 +688,41 @@ mod tests {
     }
 
     #[test]
+    fn an_album_keeps_its_id_when_its_first_track_is_edited_away() {
+        let mut db = Db::open_in_memory().unwrap();
+        let first = store(
+            &mut db,
+            "Blue/01.flac",
+            &[album()[0], album()[1], ("TITLE", "1")],
+        );
+        store(
+            &mut db,
+            "Blue/02.flac",
+            &[album()[0], album()[1], ("TITLE", "2")],
+        );
+        store(
+            &mut db,
+            "Blue/03.flac",
+            &[album()[0], album()[1], ("TITLE", "3")],
+        );
+        db.regroup().unwrap();
+        let id_of = |db: &Db, title: &str| -> i64 {
+            db.conn
+                .query_row(
+                    "SELECT id FROM library.album WHERE title = ?1",
+                    [title],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let blue = id_of(&db, "Blue");
+        db.edit(&[first], "ALBUM", &strings(&["Bonus"]), 1).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(id_of(&db, "Blue"), blue);
+        assert_ne!(id_of(&db, "Bonus"), blue);
+    }
+
+    #[test]
     fn edits_add_remove_and_keep_multiple_values() {
         let mut db = Db::open_in_memory().unwrap();
         let a = store(&mut db, "Blue/01.flac", &album());
@@ -651,6 +785,15 @@ mod tests {
             (t.values.as_slice(), &t.source),
             (&strings(&["Blue"])[..], &TagSource::Path)
         );
+        // Saved as it shows: no edit. Cleared: an edit, though the file has none either.
+        db.edit(&[a], "ALBUM", &strings(&["Blue"]), 1).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(tag(&db, a, "ALBUM").source, TagSource::Path);
+        db.edit(&[a], "ALBUM", &[], 1).unwrap();
+        db.regroup().unwrap();
+        let t = tag(&db, a, "ALBUM");
+        assert_eq!(t.values, Vec::<String>::new());
+        assert_eq!(t.source, TagSource::Library { file: vec![] });
     }
 
     #[test]
@@ -739,6 +882,67 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(ids, [a, b]);
         assert_eq!(db.album_tags(id + 100).unwrap(), None);
+    }
+
+    #[test]
+    fn stored_albums_follow_an_album_wide_edit() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = store(&mut db, "Blue/01.flac", &album());
+        store(
+            &mut db,
+            "Other/01.flac",
+            &[("ALBUM", "Blue"), ("ALBUMARTIST", "Else")],
+        );
+        db.regroup().unwrap();
+        let id: i64 = db
+            .conn
+            .query_row(
+                "SELECT album_id FROM library.track WHERE id = ?1",
+                [a],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let anchor = crate::queue_store::track_ref(&db.conn, a).unwrap().unwrap();
+        db.conn
+            .execute_batch(&format!(
+                "INSERT INTO playlist (id, name, created_at) VALUES (1, 'p', 0);
+                 INSERT INTO playlist_entry (playlist_id, position, kind, track_ref_id, title, artist)
+                   VALUES (1, 0, 'album', {anchor}, 'Blue', 'Band'),
+                          (1, 1, 'album', {anchor}, 'Gone', 'Band');
+                 INSERT INTO queue_block (position, kind, track_ref_id, title, artist)
+                   VALUES (0, 'album', {anchor}, 'Blue', 'Band');"
+            ))
+            .unwrap();
+        let before = db.album_identity(id).unwrap().unwrap();
+        db.edit(
+            &db.album_track_ids(id).unwrap(),
+            "ALBUM",
+            &strings(&["Blue (Live)"]),
+            1,
+        )
+        .unwrap();
+        db.regroup().unwrap();
+        db.follow_album(id, &before).unwrap();
+        let titles = |sql: &str| -> Vec<String> {
+            db.conn
+                .prepare(sql)
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        // Only the entry that named the edited album moves; another identity stays.
+        assert_eq!(
+            titles("SELECT title FROM playlist_entry ORDER BY position"),
+            ["Blue (Live)", "Gone"]
+        );
+        assert_eq!(titles("SELECT title FROM queue_block"), ["Blue (Live)"]);
+        // Unchanged, or gone: nothing to do.
+        db.follow_album(id, &db.album_identity(id).unwrap().unwrap())
+            .unwrap();
+        db.follow_album(-1, &before).unwrap();
+        assert_eq!(db.album_identity(-1).unwrap(), None);
     }
 
     #[test]
