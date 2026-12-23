@@ -65,7 +65,7 @@ fun AlbumScreen(
     openArtist: (Long) -> Unit,
     openFormats: () -> Unit,
 ) {
-    val loaded by produceState<Loaded>(Loaded.Loading, id) {
+    val loaded by produceState<Loaded>(Loaded.Loading, id, LocalLibrary.current) {
         value =
             withContext(Dispatchers.IO) {
                 try {

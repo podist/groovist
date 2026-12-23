@@ -32,6 +32,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -249,6 +250,9 @@ private fun Home(
     val scan by scanner.state.collectAsState()
     val imports by scanner.imports.collectAsState()
     LaunchedEffect((scan as? ScanState.Done)?.generation, imports) { playlists.refresh() }
+    // Kept through a scan, so open pages reload once it's done, not as it starts.
+    var library by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(scan) { (scan as? ScanState.Done)?.let { library = it.generation } }
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
     var saved by rememberSaveable { mutableStateOf("") }
@@ -282,6 +286,7 @@ private fun Home(
                     LocalSheetOpen provides nowPlaying,
                     LocalPlaylists provides playlists,
                     LocalImports provides imports,
+                    LocalLibrary provides library,
                 ) {
                     Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push, pop) {
                         settings = true
@@ -393,8 +398,8 @@ private fun Screens(
                                 push(Screen.AlbumDetails(screen.id))
                             }
                         is Screen.AlbumDetails ->
-                            AlbumDetailsScreen(core, screen.id, player) { push(Screen.TrackDetails(it)) }
-                        is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
+                            AlbumDetailsScreen(core, scanner, screen.id, player) { push(Screen.TrackDetails(it)) }
+                        is Screen.TrackDetails -> TrackDetailsScreen(core, scanner, screen.id, player)
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
                         Screen.Search -> SearchScreen(core, queueing, !settings && i == stack.lastIndex, openAlbum, openArtist)
                         is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)

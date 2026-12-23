@@ -15,14 +15,17 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumFormats
+import io.github.groovist.app.core.AlbumTag
 import io.github.groovist.app.core.AndroidRate
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
@@ -32,7 +35,9 @@ import io.github.groovist.app.core.OutputDevice
 import io.github.groovist.app.core.PlaybackState
 import io.github.groovist.app.core.PlayerState
 import io.github.groovist.app.core.SignalPath
+import io.github.groovist.app.core.TagSource
 import io.github.groovist.app.core.TrackDetails
+import io.github.groovist.app.core.TrackTag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -105,23 +110,37 @@ private fun <T : Any> load(
 }
 
 /**
- * A track's details (DET-1): its file's facts, with the signal path on top while it plays
- * (DET-4).
+ * A track's details (DET-1, DET-2): its file's facts and every tag, with the signal path on
+ * top while it plays (DET-4). A tag opens its editor (MET-1).
  */
 @Composable
 fun TrackDetailsScreen(
     core: App,
+    scanner: Scanner,
     id: Long,
     player: StateFlow<PlayerState?>?,
 ) {
-    val details = load(id) { core.trackDetails(id) }
+    val details = load(id to LocalLibrary.current) { core.trackDetails(id)?.let { d -> core.trackTags(id)?.let { d to it } } }
     val path = signalPath(core, player) { it == id }
+    var editing by remember { mutableStateOf<TrackTag?>(null) }
+    editing?.let { tag ->
+        TagEditor(
+            fieldName(tag.field),
+            joined(tag.values, isList(tag.field, tag.values.size)),
+            isList(tag.field, tag.values.size),
+            fileNote(tag),
+            tag.source is TagSource.Library,
+            dismiss = { editing = null },
+            save = { values -> scanner.regroup { core.editTrack(id, tag.field, values) } },
+            revert = { scanner.regroup { core.revertTrack(id, tag.field) } },
+        )
+    }
     DetailsPage {
         when (details) {
             Load.Loading -> Unit
             Load.Gone -> Gone()
             is Load.Got -> {
-                val d = details.value
+                val (d, tags) = details.value
                 BasicText(d.title, style = Type.title)
                 Spacer(Modifier.height(Space.rowGap))
                 path?.let {
@@ -129,6 +148,7 @@ fun TrackDetailsScreen(
                     Spacer(Modifier.height(Space.sectionGap))
                 }
                 FileGroup(d)
+                TrackTagGroups(tags) { editing = it }
             }
         }
     }
@@ -136,25 +156,41 @@ fun TrackDetailsScreen(
 
 /**
  * An album's formats (DET-3): what most tracks share, the ones that differ, and every track
- * (each opens its details). The signal path sits on top while one of them plays.
+ * (each opens its details); then its tags across the tracks, each editable for them all
+ * (MET-1). The signal path sits on top while one of them plays.
  */
 @Composable
 fun AlbumDetailsScreen(
     core: App,
+    scanner: Scanner,
     id: Long,
     player: StateFlow<PlayerState?>?,
     openTrack: (Long) -> Unit,
 ) {
     val loaded =
-        load(id) {
+        load(id to LocalLibrary.current) {
             val title = core.albumPage(id)?.title
             val formats = core.albumFormats(id)
-            if (title != null && formats != null) title to formats else null
+            val tags = core.albumTags(id)
+            if (title != null && formats != null && tags != null) AlbumLoaded(title, formats, tags) else null
         }
+    var editing by remember { mutableStateOf<AlbumTag?>(null) }
+    editing?.let { tag ->
+        TagEditor(
+            fieldName(tag.field),
+            joined(tag.values.orEmpty(), isList(tag.field, tag.values?.size ?: 0)),
+            isList(tag.field, tag.values?.size ?: 0),
+            albumNote(tag),
+            tag.edited > 0u,
+            dismiss = { editing = null },
+            save = { values -> scanner.regroup { core.editAlbum(id, tag.field, values) } },
+            revert = { scanner.regroup { core.revertAlbum(id, tag.field) } },
+        )
+    }
     val tracks =
         (loaded as? Load.Got)
             ?.value
-            ?.second
+            ?.formats
             ?.tracks
             .orEmpty()
             .map { it.id }
@@ -165,17 +201,24 @@ fun AlbumDetailsScreen(
             Load.Loading -> Unit
             Load.Gone -> Gone()
             is Load.Got -> {
-                BasicText(albumTitle(loaded.value.first), style = Type.title)
+                BasicText(albumTitle(loaded.value.title), style = Type.title)
                 Spacer(Modifier.height(Space.rowGap))
                 path?.let {
                     SignalPathGroup(it)
                     Spacer(Modifier.height(Space.sectionGap))
                 }
-                FormatsGroup(loaded.value.second, openTrack)
+                FormatsGroup(loaded.value.formats, openTrack)
+                AlbumTagGroups(loaded.value.tags) { editing = it }
             }
         }
     }
 }
+
+private class AlbumLoaded(
+    val title: String,
+    val formats: AlbumFormats,
+    val tags: List<AlbumTag>,
+)
 
 @Composable
 private fun DetailsPage(content: @Composable () -> Unit) {

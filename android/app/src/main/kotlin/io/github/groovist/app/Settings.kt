@@ -567,7 +567,7 @@ private fun AndroidAutoSection(open: () -> Unit) {
     if (!installed) return
     Spacer(Modifier.height(Space.sectionGap))
     SectionTitle(stringResource(R.string.settings_android_auto))
-    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), open)
+    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), onClick = open)
 }
 
 /**
