@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -194,6 +195,9 @@ private fun Home(
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = nowPlaying) { nowPlaying = false }
     val morph = remember { PlayerMorph() }
+    // Still closing (the queue emptied under it): kept until it's down, so it slides away and
+    // the next play starts from the mini player.
+    val closing by remember { derivedStateOf { morph.progress.value > 0f } }
     var miniHeight by remember { mutableIntStateOf(0) }
     // Something to play: the mini player shows (only this, not every position update, here).
     val queued by remember(player) { player?.map { it?.now() != null }?.distinctUntilChanged() ?: flowOf(false) }.collectAsState(false)
@@ -215,7 +219,7 @@ private fun Home(
             // The mini player's room, under every screen while something is queued.
             if (queued) Spacer(Modifier.height(with(LocalDensity.current) { miniHeight.toDp() }))
         }
-        if (player != null && (queued || nowPlaying)) {
+        if (player != null && (queued || nowPlaying || closing)) {
             Player(player, controls, morph, nowPlaying, { nowPlaying = true }, { nowPlaying = false }, { miniHeight = it }) { now ->
                 NowPlayingScreen(
                     core,

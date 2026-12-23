@@ -171,7 +171,11 @@ fun NowPlayingScreen(
     close: () -> Unit,
 ) {
     if (now == null) {
-        BasicText(stringResource(R.string.now_playing_nothing), style = Type.body, modifier = Modifier.padding(Space.margin))
+        // The queue emptied under it: ⌄ still there to leave.
+        Column {
+            Row(Modifier.padding(horizontal = Space.margin / 2)) { ShrinkButton(close) }
+            BasicText(stringResource(R.string.now_playing_nothing), style = Type.body, modifier = Modifier.padding(Space.margin))
+        }
         return
     }
     val track = now.track
