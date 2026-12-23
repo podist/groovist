@@ -32,6 +32,7 @@ pub enum DbError {
 const USERDATA: &[&str] = &[
     include_str!("db/userdata_v1.sql"),
     include_str!("db/userdata_v2.sql"),
+    include_str!("db/userdata_v3.sql"),
 ];
 
 /// `library.db` migrations (table names qualified with `library.`).
@@ -262,7 +263,7 @@ mod tests {
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 2);
+        assert_eq!(version(&db, "main"), 3);
         assert_eq!(version(&db, "library"), 9);
     }
 

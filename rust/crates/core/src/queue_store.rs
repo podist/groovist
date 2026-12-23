@@ -36,7 +36,8 @@ impl Db {
 
     /// `shuffle songs` (QUE-5): one block of every track in `view`, shuffled from `seed`.
     /// On an artist: its own albums' tracks and its own tracks from compilations it appears
-    /// on. Empty (no block) if the view has none.
+    /// on. On a playlist: every track its entries play, each once. Empty (no block) if the
+    /// view has none.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -66,6 +67,17 @@ impl Db {
                 tracks.sort_unstable();
                 (tracks, Some(name))
             }
+            View::Playlist(id) => {
+                let Some(name) = self.playlist_name(id)? else {
+                    return Ok(Vec::new());
+                };
+                let mut tracks = self
+                    .playlist_block(id, None)?
+                    .map_or_else(Vec::new, |b| b.tracks);
+                tracks.sort_unstable();
+                tracks.dedup();
+                (tracks, Some(name))
+            }
         };
         if tracks.is_empty() {
             return Ok(Vec::new());
@@ -78,7 +90,8 @@ impl Db {
     }
 
     /// `shuffle albums` (QUE-6): one block per album in `view`, in an order shuffled from
-    /// `seed`, each in track order. On an artist, only its own albums.
+    /// `seed`, each in track order. On an artist, only its own albums. On a playlist, one
+    /// block of its entries shuffled, each album whole.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -92,6 +105,9 @@ impl Db {
                     .collect::<Result<_, _>>()?
             }
             View::Artist(id) => self.artist_albums(id)?.map_or_else(Vec::new, |a| a.own),
+            View::Playlist(id) => {
+                return Ok(self.playlist_block(id, Some(seed))?.into_iter().collect());
+            }
         };
         shuffle(&mut ids, seed);
         self.album_blocks(&ids)
@@ -116,7 +132,7 @@ impl Db {
             && let Some(&row) = self.saved_rows.get(&block)
             && let Some(saved) = saved_blocks(&self.conn, Some(row))?.first()
         {
-            found = self.find_album(saved)?;
+            found = self.find_album(&saved.album)?;
         }
         Ok(match found {
             Some(id) => self.album_blocks(&[id])?.pop(),
@@ -184,6 +200,12 @@ impl Db {
                  FROM library.album WHERE id = ?3
                  RETURNING id",
             )?;
+            // One deleted since it was queued isn't saved.
+            let mut playlist = tx.prepare_cached(
+                "INSERT INTO queue_block (position, kind, playlist_id, seed)
+                 SELECT ?1, 'playlist', id, ?3 FROM playlist WHERE id = ?2
+                 RETURNING id",
+            )?;
             for (position, block) in queue.blocks().iter().enumerate() {
                 let id: Option<i64> = match &block.kind {
                     BlockKind::Album(album_id) => {
@@ -206,6 +228,9 @@ impl Db {
                             None => None,
                         }
                     }
+                    BlockKind::Playlist { id, seed, .. } => playlist
+                        .query_row(params![int(position), id, seed.map(signed)], |r| r.get(0))
+                        .optional()?,
                     BlockKind::Shuffle(_) => None,
                 };
                 // A block gone from the library since it was queued isn't saved.
@@ -288,11 +313,17 @@ impl Db {
         let mut first_row = None;
         for saved in rows.iter().skip(start) {
             let block = match saved.kind.as_str() {
-                "album" => match self.find_album(saved)? {
+                "album" => match self.find_album(&saved.album)? {
                     Some(album) => self.album_blocks(&[album])?,
                     None => Vec::new(),
                 },
-                // Playlist blocks come with playlists (M4).
+                "playlist" => match saved.playlist {
+                    Some(id) => self
+                        .playlist_block(id, saved.seed.map(unsigned))?
+                        .into_iter()
+                        .collect(),
+                    None => Vec::new(),
+                },
                 _ => Vec::new(),
             };
             if let Some(block) = block.into_iter().find(|b| !b.tracks.is_empty()) {
@@ -307,10 +338,20 @@ impl Db {
                 Some(r) => self.ref_track(r)?,
                 None => None,
             };
-            let (i, ms) = match heard.and_then(|t| tracks.iter().position(|&x| x == t)) {
+            let at = usize::try_from(track).unwrap_or(0);
+            // Its saved place if the track is still there (a playlist can hold it twice),
+            // else wherever it is now.
+            let place = heard.and_then(|t| {
+                if tracks.get(at) == Some(&t) {
+                    Some(at)
+                } else {
+                    tracks.iter().position(|&x| x == t)
+                }
+            });
+            let (i, ms) = match place {
                 Some(i) => (i, u64::try_from(position_ms).unwrap_or(0)),
                 // The track it was on is gone: its place, from the start.
-                None => (usize::try_from(track).unwrap_or(0).min(tracks.len() - 1), 0),
+                None => (at.min(tracks.len() - 1), 0),
             };
             let queue = Queue::restored(blocks, i);
             self.saved_block = Some((queue.blocks().first().map(|b| b.id), true));
@@ -400,7 +441,7 @@ impl Db {
     }
 
     /// The library track at `r`'s path, else with its content hash.
-    fn track_of(&self, r: &Ref) -> Result<Option<i64>, DbError> {
+    pub(crate) fn track_of(&self, r: &Ref) -> Result<Option<i64>, DbError> {
         Ok(self
             .conn
             .query_row(
@@ -414,10 +455,11 @@ impl Db {
             .flatten())
     }
 
-    /// The library album a saved album block names: by release ID, else title and album
-    /// artist (preferring its anchor track's album, then the edition that has a release ID
-    /// only if the saved one had one), else the album of its anchor track.
-    fn find_album(&self, saved: &SavedBlock) -> Result<Option<i64>, DbError> {
+    /// The library album a saved album (a queue block or playlist entry) names: by release
+    /// ID, else title and album artist (preferring its anchor track's album, then the edition
+    /// that has a release ID only if the saved one had one), else the album of its anchor
+    /// track.
+    pub(crate) fn find_album(&self, saved: &AlbumKey) -> Result<Option<i64>, DbError> {
         let anchor_album: Option<i64> = match self.track_of(&saved.anchor)? {
             Some(track) => self.conn.query_row(
                 "SELECT album_id FROM library.track WHERE id = ?1",
@@ -488,7 +530,7 @@ fn rows_of(queue: &Queue, rows: &[i64]) -> std::collections::HashMap<u64, i64> {
 fn saved_blocks(conn: &Connection, only: Option<i64>) -> Result<Vec<SavedBlock>, DbError> {
     let mut stmt = conn.prepare_cached(
         "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id,
-                r.folder, r.rel_path, r.content_hash
+                r.folder, r.rel_path, r.content_hash, b.playlist_id, b.seed
          FROM queue_block b LEFT JOIN track_ref r ON r.id = b.track_ref_id
          WHERE ?1 IS NULL OR b.id = ?1
          ORDER BY b.position",
@@ -498,21 +540,25 @@ fn saved_blocks(conn: &Connection, only: Option<i64>) -> Result<Vec<SavedBlock>,
             Ok(SavedBlock {
                 id: r.get(0)?,
                 kind: r.get(1)?,
-                title: r.get(2)?,
-                artist: r.get(3)?,
-                mb_release_id: r.get(4)?,
-                anchor: Ref {
-                    folder: r.get(5)?,
-                    rel_path: r.get(6)?,
-                    hash: r.get(7)?,
+                album: AlbumKey {
+                    title: r.get(2)?,
+                    artist: r.get(3)?,
+                    mb_release_id: r.get(4)?,
+                    anchor: Ref {
+                        folder: r.get(5)?,
+                        rel_path: r.get(6)?,
+                        hash: r.get(7)?,
+                    },
                 },
+                playlist: r.get(8)?,
+                seed: r.get(9)?,
             })
         })?
         .collect::<Result<_, _>>()?)
 }
 
 /// Album `id`'s tracks in play order; empty if it's gone.
-fn album_tracks(conn: &Connection, id: i64) -> Result<Vec<i64>, DbError> {
+pub(crate) fn album_tracks(conn: &Connection, id: i64) -> Result<Vec<i64>, DbError> {
     let mut stmt = conn.prepare_cached(
         &("SELECT t.id FROM library.track t WHERE t.album_id = ?1 ORDER BY ".to_owned()
             + ALBUM_ORDER),
@@ -524,7 +570,7 @@ fn album_tracks(conn: &Connection, id: i64) -> Result<Vec<i64>, DbError> {
 
 /// The `track_ref` for library track `track`, made (or its hash filled in) if needed;
 /// `None` if the track is gone.
-fn track_ref(conn: &Connection, track: i64) -> Result<Option<i64>, DbError> {
+pub(crate) fn track_ref(conn: &Connection, track: i64) -> Result<Option<i64>, DbError> {
     Ok(conn
         .prepare_cached(
             "INSERT INTO track_ref (folder, rel_path, content_hash)
@@ -562,7 +608,7 @@ fn set_state(
 }
 
 /// Drops `track_ref`s nothing points at any more, so the backup stays small (BAK-2).
-fn drop_unreferenced(conn: &Connection) -> Result<(), DbError> {
+pub(crate) fn drop_unreferenced(conn: &Connection) -> Result<(), DbError> {
     conn.execute(
         "DELETE FROM track_ref WHERE
            NOT EXISTS (SELECT 1 FROM edit WHERE track_ref_id = track_ref.id) AND
@@ -575,8 +621,18 @@ fn drop_unreferenced(conn: &Connection) -> Result<(), DbError> {
 }
 
 /// A count or position as SQLite's integer (saturating; none come near).
-fn int<T: TryInto<i64>>(n: T) -> i64 {
+pub(crate) fn int<T: TryInto<i64>>(n: T) -> i64 {
     n.try_into().unwrap_or(i64::MAX)
+}
+
+/// A seed as SQLite's integer, bit for bit.
+fn signed(seed: u64) -> i64 {
+    i64::from_ne_bytes(seed.to_ne_bytes())
+}
+
+/// A seed saved by [`signed`].
+fn unsigned(seed: i64) -> u64 {
+    u64::from_ne_bytes(seed.to_ne_bytes())
 }
 
 /// A queued track as the player shows it.
@@ -603,20 +659,28 @@ struct ArtistAlbums {
 }
 
 /// A saved track reference.
-struct Ref {
-    folder: Option<String>,
-    rel_path: Option<String>,
-    hash: Option<Vec<u8>>,
+pub(crate) struct Ref {
+    pub(crate) folder: Option<String>,
+    pub(crate) rel_path: Option<String>,
+    pub(crate) hash: Option<Vec<u8>>,
 }
 
-/// A `queue_block` row with its anchor track's reference.
+/// A saved album's identity (LIB-5) and its anchor track (PLS-2).
+pub(crate) struct AlbumKey {
+    pub(crate) title: Option<String>,
+    pub(crate) artist: Option<String>,
+    pub(crate) mb_release_id: Option<String>,
+    pub(crate) anchor: Ref,
+}
+
+/// A `queue_block` row with its album, if it's an album block.
 struct SavedBlock {
     id: i64,
     kind: String,
-    title: Option<String>,
-    artist: Option<String>,
-    mb_release_id: Option<String>,
-    anchor: Ref,
+    album: AlbumKey,
+    /// A playlist block's playlist and seed.
+    playlist: Option<i64>,
+    seed: Option<i64>,
 }
 
 #[cfg(test)]
@@ -800,7 +864,7 @@ mod tests {
                 .iter()
                 .map(|b| match b.kind {
                     BlockKind::Album(a) => a,
-                    BlockKind::Shuffle { .. } => 0,
+                    BlockKind::Shuffle(_) | BlockKind::Playlist { .. } => 0,
                 })
                 .collect(),
         );
@@ -844,6 +908,57 @@ mod tests {
         q.add(db.album_blocks(&[album(db, "Two")]).unwrap());
         db.save_queue(&q, 1234).unwrap();
         q
+    }
+
+    #[test]
+    fn playlists_play_shuffle_and_come_back() {
+        use crate::playlist::Item;
+        let mut db = library();
+        let p = db.create_playlist("road", 1).unwrap();
+        let (one, two) = (album(&db, "One"), album(&db, "Two"));
+        db.add_to_playlist(
+            p,
+            &[
+                Item::Album(two),
+                Item::Track(track(&db, "solo/1.flac")),
+                Item::Album(one),
+            ],
+        )
+        .unwrap();
+        // shuffle songs: every track once, labelled with the playlist.
+        db.add_to_playlist(p, &[Item::Track(track(&db, "two/1.flac"))])
+            .unwrap();
+        let songs = db.shuffle_songs(View::Playlist(p), 5).unwrap();
+        assert_eq!(songs[0].kind, BlockKind::Shuffle(Some("road".into())));
+        assert_eq!(songs[0].tracks.len(), 6);
+        assert_eq!(db.shuffle_songs(View::Playlist(-1), 5).unwrap(), []);
+        assert_eq!(db.shuffle_albums(View::Playlist(-1), 5).unwrap(), []);
+        // Played, then a shuffle of its entries queued after it.
+        let mut q = Queue::default();
+        q.play(db.playlist_block(p, None).unwrap().into_iter().collect(), 3);
+        q.add(db.shuffle_albums(View::Playlist(p), 9).unwrap());
+        db.save_queue(&q, 77).unwrap();
+        let (loaded, ms) = db.load_queue().unwrap();
+        assert_eq!(shape(&loaded), shape(&q));
+        assert_eq!(ms, 77);
+        // Two/1 is in the playlist twice; the saved place keeps the second.
+        let at = q.blocks()[0]
+            .tracks
+            .iter()
+            .rposition(|&t| t == track(&db, "two/1.flac"))
+            .unwrap();
+        q.skip_to(at);
+        db.save_queue_position(&q, 5).unwrap();
+        assert_eq!(db.load_queue().unwrap().0.current().unwrap().0.track, at);
+        // An edit to the playlist shows after a restart.
+        let first = db.playlist_page(p).unwrap().unwrap().entries[0].id;
+        db.remove_entries(p, &[first]).unwrap();
+        let (loaded, _) = db.load_queue().unwrap();
+        assert_eq!(loaded.blocks()[0].tracks.len(), 5);
+        // A deleted playlist isn't saved.
+        db.delete_playlist(p).unwrap();
+        db.save_queue(&q, 0).unwrap();
+        assert!(db.load_queue().unwrap().0.is_empty());
     }
 
     #[test]

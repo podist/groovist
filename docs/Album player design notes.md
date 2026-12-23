@@ -123,7 +123,8 @@ The second page of the now playing sheet, a pivot with small headers `now playin
 A playlist holds entries of two kinds: whole albums and single tracks, in the order the user set. An album entry follows the album, so later tag fixes or added tracks show up in the playlist.
 
 - Opening a playlist shows its entries, both shuffles in `⋮` at the top right, and `play`. Editing uses the long-press selection, with `move up`, `move down` and `remove`.
-- `shuffle albums` on a playlist shuffles its entries: album entries play whole and in order, track entries play alone.
+- `shuffle albums` on a playlist shuffles its entries: album entries play whole and in order, track entries play alone. It stays one playlist block, its entries in shuffled order, and comes back after a restart in that order (its seed is saved). Provisional (2026-12-22): QUE-6's “one block per album” read for a playlist, so `next album` leaves the playlist rather than stepping to its next entry; to be confirmed with the user.
+- A playlist plays as one block (QUE-4), album entries with album gain and single tracks with track gain (PLY-6). A queued playlist follows edits to it at once; one deleted while queued plays on as it was. After a restart it's rebuilt from the playlist's entries.
 
 ### Details
 

@@ -81,6 +81,7 @@
     <string name="queue_empty">nothing is queued</string>
     <string name="queue_shuffle">shuffle songs</string>
     <string name="queue_all_songs">all songs</string>
+    <string name="queue_playlist">playlist</string>
     <!-- Now playing's pivot (the user's choice): the player, and the queue. -->
     <string name="now_playing_page">now playing</string>
     <string name="now_playing_queue">queue</string>

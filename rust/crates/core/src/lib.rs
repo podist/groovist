@@ -12,6 +12,7 @@ pub mod from_path;
 pub mod group;
 pub mod hash;
 pub mod library;
+pub mod playlist;
 pub mod queue;
 pub mod queue_store;
 pub mod replaygain;
