@@ -58,6 +58,7 @@ fun SettingsScreen(
     crashDir: String,
     core: App,
     scanner: Scanner,
+    openHealth: () -> Unit,
 ) {
     // A list picker covers the settings while open.
     var picker by remember { mutableStateOf<Picker?>(null) }
@@ -74,6 +75,7 @@ fun SettingsScreen(
             BasicText(stringResource(R.string.settings), style = Type.title)
             Spacer(Modifier.height(Space.rowGap))
             LibrarySection(scanner)
+            SettingRow(stringResource(R.string.health_row), stringResource(R.string.health_row_value), onClick = openHealth)
             DataRows(core, scanner) { imports++ }
             Spacer(Modifier.height(Space.sectionGap))
             key(imports) {

@@ -43,7 +43,7 @@ pub struct FileWrites {
 }
 
 impl FileWrites {
-    const NONE: Self = Self {
+    pub(crate) const NONE: Self = Self {
         failed: 0,
         reason: None,
     };

@@ -174,7 +174,7 @@ internal data class Unwritten(
 
 /** What went wrong writing to the files: how many, and why the first one. */
 @Composable
-private fun unwrittenText(u: Unwritten): String {
+internal fun unwrittenText(u: Unwritten): String {
     val n = u.writes.failed.toInt()
     val what =
         pluralStringResource(if (u.reverting) R.plurals.tag_revert_unwritten else R.plurals.tag_unwritten, n, n)
