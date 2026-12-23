@@ -230,6 +230,20 @@ impl App {
         Ok(mb::match_release(&tracks, &release).map(|m| (m, release.front)))
     }
 
+    /// Applies release `release` to album `album` as [`App::fix_album`] does, with its
+    /// front cover if it has one that can be had.
+    pub(crate) fn fix_with_cover(
+        &self,
+        album: i64,
+        release: &str,
+    ) -> Result<Option<FileWrites>, NetError> {
+        let Some((_, front)) = self.fix_match(album, release)? else {
+            return Ok(None);
+        };
+        let cover = front && self.front_cover(release).is_ok();
+        self.fix_album(album, release.to_owned(), cover)
+    }
+
     /// Release `release`'s front cover (ONL-4), the kept one if any, if cover lookups are on.
     fn front_cover(&self, release: &str) -> Result<Vec<u8>, NetError> {
         self.get(Feature::Covers, &mb::front_cover_url(release), false)
@@ -261,7 +275,11 @@ pub(crate) mod tests {
         )
     }
 
-    fn store(app: &App, path: &str, title: &str, n: &str) {
+    pub(crate) fn store(app: &App, path: &str, title: &str, n: &str) {
+        store_in(app, path, "hits", title, n);
+    }
+
+    pub(crate) fn store_in(app: &App, path: &str, album: &str, title: &str, n: &str) {
         let track = groovist_core::scan::Track {
             codec: "flac".into(),
             duration_ms: 100_000,
@@ -270,7 +288,7 @@ pub(crate) mod tests {
             channels: None,
             bitrate: None,
             tags: [
-                ("ALBUM", "hits"),
+                ("ALBUM", album),
                 ("ARTIST", "band"),
                 ("TITLE", title),
                 ("TRACKNUMBER", n),

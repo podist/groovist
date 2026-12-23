@@ -51,6 +51,10 @@ pub enum WriteError {
     Field(String),
     #[error("the file didn't read back as written, so it was put back")]
     Check,
+    /// The file's tag can't hold these fields as asked (an `ID3v2.3` tag has no artist sort
+    /// name, say); everything else read back. The file was put back.
+    #[error("the file's tag can't hold {0:?}, so it was put back")]
+    NotHeld(Vec<String>),
     #[error("the file couldn't be put back after a failed write: {0}")]
     Restore(std::io::Error),
     #[error(transparent)]
@@ -115,10 +119,10 @@ pub fn write(
             None => true,
             Some(want) => front_cover(file)?.as_deref() == want.map(|(image, _)| image),
         };
-        if cover_back && reads_back(file, fields, &before)? {
-            Ok(())
-        } else {
-            Err(WriteError::Check)
+        match reads_back(file, fields, &before)? {
+            Some(unheld) if cover_back && unheld.is_empty() => Ok(()),
+            Some(unheld) if cover_back => Err(WriteError::NotHeld(unheld)),
+            _ => Err(WriteError::Check),
         }
     });
     let result = match result {
@@ -262,13 +266,13 @@ fn values_of(tags: &[(String, String)], field: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether every field reads back with the values asked for, and every other one as it
-/// was `before`.
+/// The fields that don't read back with the values asked for, if every other one reads as
+/// it was `before` (else `None`).
 fn reads_back(
     file: &mut File,
     fields: &Fields,
     before: &[(String, String)],
-) -> Result<bool, WriteError> {
+) -> Result<Option<Vec<String>>, WriteError> {
     let now = current(file)?;
     let rest = |tags: &[(String, String)]| {
         let mut rest: Vec<(String, String)> = tags
@@ -279,7 +283,16 @@ fn reads_back(
         rest.sort();
         rest
     };
-    Ok(fields.iter().all(|(f, want)| values_of(&now, f) == *want) && rest(&now) == rest(before))
+    if rest(&now) != rest(before) {
+        return Ok(None);
+    }
+    Ok(Some(
+        fields
+            .iter()
+            .filter(|(f, want)| values_of(&now, f) != *want)
+            .map(|(f, _)| f.clone())
+            .collect(),
+    ))
 }
 
 /// Writes `fields` into the file's own tag, made if it has none, and the front cover:
@@ -644,6 +657,33 @@ mod tests {
     }
 
     #[test]
+    fn an_id3v23_tag_says_which_fields_it_cant_hold() {
+        let (path, _) = copy("mp3.mp3");
+        // Made v2.3, as many taggers write it.
+        let mut tagged = lofty::read_from_path(&path).unwrap();
+        if tagged.primary_tag().is_none() {
+            tagged.insert_tag(Tag::new(lofty::tag::TagType::Id3v2));
+        }
+        lofty::tag::Accessor::set_title(tagged.primary_tag_mut().unwrap(), "One".into());
+        tagged
+            .save_to_path(&path, WriteOptions::default().use_id3v23(true))
+            .unwrap();
+        let mut file = File::options().read(true).write(true).open(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let fields = [("ARTISTSORT", "Band, The"), ("ALBUM", "Hits")]
+            .map(|(f, v)| (f.to_owned(), vec![v.to_owned()]));
+        match write(&mut file, &fields, None, &spare("id3v23"), "t") {
+            Err(WriteError::NotHeld(f)) => assert_eq!(f, ["ARTISTSORT"]),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before, "put back");
+        // Without it, the rest is written.
+        write(&mut file, &fields[1..], None, &spare("id3v23"), "t").unwrap();
+        assert_eq!(read_back(&path, "ALBUM"), ["Hits"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn an_mp4_cover_write_keeps_its_other_pictures() {
         let png = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cover.png"))
             .unwrap();
@@ -843,7 +883,7 @@ mod tests {
 
     #[test]
     fn a_value_that_doesnt_read_back_puts_the_file_back() {
-        // ID3 and MP4 track numbers are numbers: "x" is dropped, so the check fails.
+        // ID3 and MP4 track numbers are numbers: "x" is dropped, so the tag can't hold it.
         for name in ["mp3.mp3", "m4a-alac.m4a"] {
             let (path, mut file) = copy(name);
             let before = std::fs::read(&path).unwrap();
@@ -855,7 +895,10 @@ mod tests {
                 "test",
             )
             .unwrap_err();
-            assert!(matches!(err, WriteError::Check), "{name}: {err}");
+            assert!(
+                matches!(&err, WriteError::NotHeld(f) if f == &["TRACKNUMBER"]),
+                "{name}: {err}"
+            );
             assert_eq!(std::fs::read(&path).unwrap(), before, "{name}: as it was");
             std::fs::remove_file(path).unwrap();
         }

@@ -44,6 +44,7 @@ import java.util.Date
 internal fun OnlineSection(
     core: App,
     openLog: () -> Unit,
+    openFixAll: () -> Unit,
 ) {
     if (!remember { core.canGoOnline() }) return
     var settings by remember { mutableStateOf(load(core)) }
@@ -70,6 +71,9 @@ internal fun OnlineSection(
             stringResource(R.string.online_albums),
             stringResource(R.string.online_feature_value, onOff(s.albumLookups), stringResource(R.string.online_albums_sends)),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
+        if (s.albumLookups) {
+            SettingRow(stringResource(R.string.fix_all), stringResource(R.string.fix_all_value), onClick = openFixAll)
+        }
         SettingRow(
             stringResource(R.string.online_covers),
             stringResource(R.string.online_feature_value, onOff(s.covers), stringResource(R.string.online_covers_sends)),

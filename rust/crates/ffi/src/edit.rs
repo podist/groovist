@@ -322,7 +322,7 @@ impl App {
             return Ok(writes);
         };
         for &track in &edited.tracks {
-            let done = || self.db().written(track, edited, now_secs());
+            let done = |_: &[String]| self.db().written(track, edited, now_secs());
             if let Err(why) = self.write_track(track, &fields, false, false, done) {
                 writes.fail(why);
             }
@@ -358,9 +358,12 @@ impl App {
                 .filter(|(ids, _, _)| ids.contains(&track))
                 .map(|(_, field, values)| (field.clone(), values.clone()))
                 .collect();
-            let done = || {
+            let done = |unheld: &[String]| {
                 let mut db = self.db();
-                for e in edited.iter().filter(|e| e.tracks.contains(&track)) {
+                for e in edited
+                    .iter()
+                    .filter(|e| e.tracks.contains(&track) && !unheld.contains(&e.field))
+                {
                     db.written(track, e, now_secs())?;
                 }
                 Ok(())
@@ -385,7 +388,7 @@ impl App {
         };
         for e in edits {
             let fields = [(e.original.field.clone(), e.original.values.clone())];
-            let done = || self.db().unwritten(e.track, &e.original);
+            let done = |_: &[String]| self.db().unwritten(e.track, &e.original);
             if let Err(why) = self.write_track(e.track, &fields, true, false, done) {
                 writes.fail(why);
             }
@@ -415,7 +418,7 @@ impl App {
         fields: &write::Fields,
         revert: bool,
         whole: bool,
-        done: impl FnOnce() -> Result<(), groovist_core::db::DbError>,
+        done: impl FnOnce(&[String]) -> Result<(), groovist_core::db::DbError>,
     ) -> Result<(), WriteFailure> {
         let opener: Arc<dyn FileOpener> = self
             .opener
@@ -481,18 +484,26 @@ impl App {
                 )
                 .map_err(|_| WriteFailure::Other)?;
         }
-        write::write(
-            file,
-            &fields,
-            cover.as_ref().map(|c| {
-                c.as_ref()
-                    .map(|(image, mime)| (image.as_slice(), mime.as_deref()))
-            }),
-            &spare,
-            &of,
-        )
-        .map_err(|e| match e {
-            WriteError::Unsupported | WriteError::Field(_) => WriteFailure::Unsupported,
+        let cover = cover.as_ref().map(|c| {
+            c.as_ref()
+                .map(|(image, mime)| (image.as_slice(), mime.as_deref()))
+        });
+        let mut unheld = Vec::new();
+        let mut written = write::write(file, &fields, cover, &spare, &of);
+        if whole && let Err(WriteError::NotHeld(fields_not_held)) = &written {
+            // A whole set: the file gets what its tag can hold; the rest stay edits only.
+            unheld.clone_from(fields_not_held);
+            let held: Vec<(String, Vec<String>)> = fields
+                .iter()
+                .filter(|(f, _)| !unheld.contains(f))
+                .cloned()
+                .collect();
+            written = write::write(file, &held, cover, &spare, &of);
+        }
+        written.map_err(|e| match e {
+            WriteError::Unsupported | WriteError::Field(_) | WriteError::NotHeld(_) => {
+                WriteFailure::Unsupported
+            }
             WriteError::Check => WriteFailure::Check,
             WriteError::Restore(_) => WriteFailure::Damaged,
             _ => WriteFailure::Other,
@@ -517,7 +528,7 @@ impl App {
         if !writing.finish() {
             return Err(WriteFailure::Other);
         }
-        done().map_err(|_| WriteFailure::Other)
+        done(&unheld).map_err(|_| WriteFailure::Other)
     }
 }
 

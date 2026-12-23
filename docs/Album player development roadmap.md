@@ -151,7 +151,8 @@ M6 lets the user fix their library on the phone, and brings in the network layer
 - Library health with its issue groups and fixes. Done 2026-12-23 (`core/src/health.rs`, `Health.kt`): six issues with counts, albums opening their pages, merges by tag edits; `fix this album` joins when it's built.
 - Settings → about with the licence of every dependency, generated from the build. Moved to the very end of 1.0 (the user's call, 2026-12-23), so it lists every dependency added before it.
 - The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting. Done 2026-12-23 (`core/src/net.rs`, `ffi/src/net.rs`, the standard flavour's `Network.kt`, `Online.kt`).
-- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums. Done 2026-12-23 (`core/src/musicbrainz.rs`, `ffi/src/fix.rs`, `Fix.kt`); covers are edits (`COVER`), written as the front cover.
+- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums. Done 2026-12-23 (`core/src/musicbrainz.rs`, `ffi/src/fix.rs`, `Fix.kt`); covers are edits (`~COVER`), written as the front cover.
+- `fix all albums` in settings › online: every album with a gap looked up in the background into a review list (the user's request, 2026-12-23). Done 2026-12-23 (`ffi/src/fix_all.rs`, `FixAll.kt`).
 
 Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL-4, OSS-1.
 

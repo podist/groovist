@@ -435,6 +435,43 @@
     <string name="tag_mb_recording">MusicBrainz recording</string>
     <string name="tag_mb_track">MusicBrainz track</string>
     <string name="fix_album">fix this album</string>
+    <string name="fix_all">fix all albums</string>
+    <string name="fix_all_value">look up every album missing tags or a cover, then review the matches</string>
+    <string name="fix_all_about">Looks up, on MusicBrainz, every album missing its MusicBrainz ID, album artist, date, track numbers or cover: each one\'s artist and title go to MusicBrainz. One request a second, so it takes a few seconds an album. It goes on if you leave this screen. Nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
+    <string name="fix_all_start">start</string>
+    <string name="fix_all_again">look up again</string>
+    <string name="fix_all_stop">stop</string>
+    <string name="fix_all_no_gaps">no album is missing anything</string>
+    <string name="fix_all_applying">applying…</string>
+    <string name="fix_all_matches">matches</string>
+    <string name="fix_all_unmatched">no match</string>
+    <string name="fix_all_release">%1$s · %2$s</string>
+    <string name="fix_all_checked">applies (tap to skip)</string>
+    <string name="fix_all_unchecked">skipped (tap to apply)</string>
+    <plurals name="fix_all_running">
+        <item quantity="one">looking up albums: %1$d of %2$d</item>
+        <item quantity="other">looking up albums: %1$d of %2$d</item>
+    </plurals>
+    <plurals name="fix_all_done">
+        <item quantity="one">looked up %d album</item>
+        <item quantity="other">looked up %d albums</item>
+    </plurals>
+    <plurals name="fix_all_unasked">
+        <item quantity="one">MusicBrainz couldn\'t be asked about %d album; look up again later for it</item>
+        <item quantity="other">MusicBrainz couldn\'t be asked about %d albums; look up again later for them</item>
+    </plurals>
+    <plurals name="fix_all_apply">
+        <item quantity="one">apply %d album</item>
+        <item quantity="other">apply %d albums</item>
+    </plurals>
+    <plurals name="fix_all_fixed">
+        <item quantity="one">fixed %d album</item>
+        <item quantity="other">fixed %d albums</item>
+    </plurals>
+    <plurals name="fix_all_skipped">
+        <item quantity="one">%d album wasn\'t fixed: it changed since, or MusicBrainz couldn\'t be asked</item>
+        <item quantity="other">%d albums weren\'t fixed: they changed since, or MusicBrainz couldn\'t be asked</item>
+    </plurals>
     <string name="fix_asking">asking MusicBrainz…</string>
     <string name="fix_none">MusicBrainz found no releases by that name</string>
     <string name="fix_search_again">search again</string>

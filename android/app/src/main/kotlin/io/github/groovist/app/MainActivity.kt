@@ -186,6 +186,9 @@ private sealed interface Screen {
     /** Every request made (PRV-6), from settings. */
     data object RequestLog : Screen
 
+    /** `fix all albums` (MET-6), from settings. */
+    data object FixAll : Screen
+
     /** `fix this album` (MET-6). */
     data class Fix(
         val id: Long,
@@ -205,6 +208,7 @@ private fun parseStack(saved: String): List<Screen> =
         if (s == "s0") return@mapNotNull Screen.Search
         if (s == "h0") return@mapNotNull Screen.Health
         if (s == "l0") return@mapNotNull Screen.RequestLog
+        if (s == "y0") return@mapNotNull Screen.FixAll
         // The queue screen, before it moved into now playing.
         if (s == "q0") return@mapNotNull null
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
@@ -229,6 +233,7 @@ private fun saveStack(stack: List<Screen>): String =
             is Screen.Playlist -> "p${it.id}"
             Screen.Health -> "h0"
             Screen.RequestLog -> "l0"
+            Screen.FixAll -> "y0"
             is Screen.Fix -> "x${it.id}"
         }
     }
@@ -323,9 +328,13 @@ private fun Home(
                             settings = false
                             push(Screen.Health)
                         },
+                        {
+                            settings = false
+                            push(Screen.RequestLog)
+                        },
                     ) {
                         settings = false
-                        push(Screen.RequestLog)
+                        push(Screen.FixAll)
                     }
                 }
             }
@@ -416,6 +425,7 @@ private fun Screens(
     openSettings: () -> Unit,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
+    openFixAll: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
@@ -443,12 +453,13 @@ private fun Screens(
                         is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)
                         Screen.Health -> HealthScreen(core, scanner, openAlbum)
                         Screen.RequestLog -> RequestLogScreen(core)
+                        Screen.FixAll -> FixAllScreen(core, scanner)
                         is Screen.Fix -> FixScreen(core, scanner, screen.id, pop)
                     }
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog)
+        if (settings) SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog, openFixAll)
     }
 }
 
