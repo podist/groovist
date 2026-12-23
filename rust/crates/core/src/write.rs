@@ -39,8 +39,6 @@ pub enum WriteError {
     Field(String),
     #[error("the file didn't read back as written, so it was put back")]
     Check,
-    #[error("the file doesn't hold the values expected, so it wasn't written")]
-    Changed,
     #[error("the file couldn't be put back after a failed write: {0}")]
     Restore(std::io::Error),
     #[error(transparent)]
@@ -54,22 +52,15 @@ pub enum WriteError {
 }
 
 /// Writes `fields` to `file` (open for reading and writing), then checks they read back
-/// and every other field reads as before. With `expect`, writes only if the file holds
-/// those values now. `spare` is where the file is copied first, to put it back if anything
+/// and every other field reads as before. `spare` is where the file is copied first, to put it back if anything
 /// fails (MET-4); `of` says which file it is, kept beside the copy (see [`recover`]) until
 /// the write is done.
 ///
 /// # Errors
-/// If the format or a field can't be written, the file can't be read or written, it
-/// doesn't hold what's expected, or the check fails. The file is as it was, unless the
+/// If the format or a field can't be written, the file can't be read or written, or the
+/// check fails. The file is as it was, unless the
 /// error is [`WriteError::Restore`].
-pub fn write(
-    file: &mut File,
-    fields: &Fields,
-    expect: Option<&Fields>,
-    spare: &Path,
-    of: &str,
-) -> Result<(), WriteError> {
+pub fn write(file: &mut File, fields: &Fields, spare: &Path, of: &str) -> Result<(), WriteError> {
     if !matches!(
         file_type(file)?,
         Some(
@@ -85,13 +76,6 @@ pub fn write(
         return Err(WriteError::Unsupported);
     }
     let before = current(file)?;
-    if let Some(expect) = expect
-        && !expect
-            .iter()
-            .all(|(f, want)| values_of(&before, f) == *want)
-    {
-        return Err(WriteError::Changed);
-    }
     let mut copy = File::options()
         .read(true)
         .write(true)
@@ -134,41 +118,46 @@ fn record_of(spare: &Path) -> std::path::PathBuf {
     name.into()
 }
 
+/// A file a spare copy belongs to, as [`recover`] finds it.
+pub enum Reopened {
+    File(File),
+    /// It's gone: there's nothing to put the copy into.
+    Gone,
+    /// It can't be opened now (no access, the card not mounted): the copy waits.
+    Unavailable,
+}
+
 /// Puts back a spare copy left by a write that didn't finish, the app having died during
-/// it: `reopen` opens, for writing, the file named by the `of` given to [`write`]. A copy
-/// whose file can't be opened (gone, or no access) is dropped: there's nothing to put it
-/// into. Returns the name of the file put back, if any.
+/// it, or the file not having been put back: `reopen` opens, for writing, the file named by
+/// the `of` given to [`write`]. Returns whether no copy is left, so writing can go on.
 ///
 /// # Errors
-/// If the copy can't be put back: it stays, for the next try.
-pub fn recover(
-    spare: &Path,
-    reopen: impl FnOnce(&str) -> Option<File>,
-) -> Result<Option<String>, std::io::Error> {
+/// If the copy can't be put back now: it stays, for the next try.
+pub fn recover(spare: &Path, reopen: impl FnOnce(&str) -> Reopened) -> Result<(), std::io::Error> {
     let record = record_of(spare);
     if !spare.exists() {
         std::fs::remove_file(&record).ok();
-        return Ok(None);
+        return Ok(());
     }
     let of = match std::fs::read_to_string(&record) {
         Ok(of) => of,
         // No record: the write hadn't started, or had finished. The file is whole.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::remove_file(spare).ok();
-            return Ok(None);
+            std::fs::remove_file(spare)?;
+            return Ok(());
         }
         Err(e) => return Err(e),
     };
-    let restored = match reopen(&of) {
-        Some(mut file) => {
-            put_back(&mut file, &mut File::open(spare)?)?;
-            Some(of)
+    match reopen(&of) {
+        Reopened::File(mut file) => put_back(&mut file, &mut File::open(spare)?)?,
+        Reopened::Gone => {}
+        Reopened::Unavailable => {
+            return Err(std::io::Error::other(format!("{of} can't be opened now")));
         }
-        None => None,
-    };
+    }
     std::fs::remove_file(&record)?;
-    std::fs::remove_file(spare).ok();
-    Ok(restored)
+    std::fs::remove_file(spare)?;
+    Ok(())
 }
 
 /// Puts the copy back over `file`.
@@ -420,7 +409,6 @@ mod tests {
             write(
                 &mut file,
                 &[field("ALBUM", &["Blue (Live)"]), field("DATE", &["1973"])],
-                None,
                 &spare("every_format_writes_reads_back_and_reverts"),
                 "test",
             )
@@ -435,7 +423,6 @@ mod tests {
             write(
                 &mut file,
                 &[field("ALBUM", &old)],
-                None,
                 &spare("every_format_writes_reads_back_and_reverts"),
                 "test",
             )
@@ -458,7 +445,6 @@ mod tests {
                 field("ARTIST", &["Band", "Guest"]),
                 field("MOOD", &["calm"]),
             ],
-            None,
             &spare("vorbis_comments_keep_any_field_and_several_values"),
             "test",
         )
@@ -468,7 +454,6 @@ mod tests {
         write(
             &mut file,
             &[field("MOOD", &[])],
-            None,
             &spare("vorbis_comments_keep_any_field_and_several_values"),
             "test",
         )
@@ -484,7 +469,6 @@ mod tests {
         let err = write(
             &mut file,
             &[field("MOOD_OF_THE_DAY", &["calm"])],
-            None,
             &spare("a_field_lofty_has_no_key_for_isnt_written_to_id3"),
             "test",
         )
@@ -503,7 +487,6 @@ mod tests {
             let err = write(
                 &mut file,
                 &[field("TRACKNUMBER", &["x"])],
-                None,
                 &spare("a_value_that_doesnt_read_back_puts_the_file_back"),
                 "test",
             )
@@ -542,16 +525,10 @@ mod tests {
             let album = values_of(&before.tags, "ALBUM");
             let old: Vec<&str> = album.iter().map(String::as_str).collect();
             let name = path.display();
-            write(
-                &mut file,
-                &[field("ALBUM", &["Written"])],
-                None,
-                &spare,
-                "test",
-            )
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            write(&mut file, &[field("ALBUM", &["Written"])], &spare, "test")
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(read_back(&path, "ALBUM"), ["Written"], "{name}");
-            write(&mut file, &[field("ALBUM", &old)], None, &spare, "test")
+            write(&mut file, &[field("ALBUM", &old)], &spare, "test")
                 .unwrap_or_else(|e| panic!("{name}: revert: {e}"));
             let after = crate::scan::read(File::open(&path).unwrap()).unwrap();
             let (mut a, mut b) = (before.tags.clone(), after.tags.clone());
@@ -562,33 +539,6 @@ mod tests {
             written += 1;
         }
         eprintln!("wrote and reverted {written} files");
-    }
-
-    #[test]
-    fn a_file_that_doesnt_hold_whats_expected_isnt_written() {
-        let (path, mut file) = copy("flac16.flac");
-        let before = std::fs::read(&path).unwrap();
-        let spare = spare("a_file_that_doesnt_hold_whats_expected_isnt_written");
-        let err = write(
-            &mut file,
-            &[field("ALBUM", &["Old"])],
-            Some(&[field("ALBUM", &["Changed elsewhere"])]),
-            &spare,
-            "test",
-        )
-        .unwrap_err();
-        assert!(matches!(err, WriteError::Changed), "{err}");
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-        write(
-            &mut file,
-            &[field("ALBUM", &["Old"])],
-            Some(&[field("ALBUM", &["Record"])]),
-            &spare,
-            "test",
-        )
-        .unwrap();
-        assert_eq!(read_back(&path, "ALBUM"), ["Old"]);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -606,7 +556,7 @@ mod tests {
             f.save_to(&mut file, WriteOptions::default().use_id3v23(true))
                 .unwrap();
         }
-        write(&mut file, &[field("GENRE", &["Jazz"])], None, &spare, "t").unwrap();
+        write(&mut file, &[field("GENRE", &["Jazz"])], &spare, "t").unwrap();
         file.seek(SeekFrom::Start(0)).unwrap();
         let f = MpegFile::read_from(&mut file, ParseOptions::new()).unwrap();
         assert_eq!(f.id3v2().unwrap().original_version(), Id3v2Version::V3);
@@ -624,28 +574,31 @@ mod tests {
         std::fs::write(&spare, &before).unwrap();
         std::fs::write(record_of(&spare), "the file").unwrap();
         file.set_len(100).unwrap();
-        let named = recover(&spare, |of| {
+        recover(&spare, |of| {
             assert_eq!(of, "the file");
-            File::options().write(true).open(&path).ok()
+            Reopened::File(File::options().write(true).open(&path).unwrap())
         })
         .unwrap();
-        assert_eq!(named.as_deref(), Some("the file"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(!spare.exists() && !record_of(&spare).exists());
 
+        // A copy whose file can't be opened now waits for the next try.
+        std::fs::write(&spare, &before).unwrap();
+        std::fs::write(record_of(&spare), "the file").unwrap();
+        assert!(recover(&spare, |_| Reopened::Unavailable).is_err());
+        assert!(spare.exists() && record_of(&spare).exists());
+        // One whose file is gone goes.
+        recover(&spare, |_| Reopened::Gone).unwrap();
+        assert!(!spare.exists() && !record_of(&spare).exists());
         // A copy without its record: the write never started, or finished.
         std::fs::write(&spare, b"x").unwrap();
-        assert_eq!(recover(&spare, |_| panic!("not opened")).unwrap(), None);
+        recover(&spare, |_| panic!("not opened")).unwrap();
         assert!(!spare.exists());
-        // A record without its copy, or a file that can't be opened: dropped.
+        // A record without its copy, or nothing at all: nothing to do.
         std::fs::write(record_of(&spare), "gone").unwrap();
-        assert_eq!(recover(&spare, |_| panic!("not opened")).unwrap(), None);
-        std::fs::write(&spare, b"x").unwrap();
-        std::fs::write(record_of(&spare), "gone").unwrap();
-        assert_eq!(recover(&spare, |_| None).unwrap(), None);
-        assert!(!spare.exists() && !record_of(&spare).exists());
-        // Nothing left over: nothing to do.
-        assert_eq!(recover(&spare, |_| panic!("not opened")).unwrap(), None);
+        recover(&spare, |_| panic!("not opened")).unwrap();
+        assert!(!record_of(&spare).exists());
+        recover(&spare, |_| panic!("not opened")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 
@@ -656,7 +609,6 @@ mod tests {
             write(
                 &mut file,
                 &[field("ALBUM", &["x"])],
-                None,
                 &spare("not_audio_is_unsupported"),
                 "test"
             ),

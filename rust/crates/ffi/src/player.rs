@@ -293,6 +293,11 @@ enum Command {
     LibraryChanged,
     /// A playlist was edited: queued ones follow it.
     PlaylistsChanged,
+    /// Files are about to be written (MET-3): pause, let go of every file, and keep later
+    /// commands until [`Command::Unhold`]. Answered once done.
+    Hold(std::sync::mpsc::Sender<()>),
+    /// The files are written: play on if playback was playing, then the kept commands.
+    Unhold,
     /// `Player` was dropped.
     Shutdown,
 }
@@ -392,6 +397,20 @@ impl Player {
 
     pub fn pause(&self) -> u64 {
         self.send(Command::Pause)
+    }
+
+    /// Pauses playback and closes every file it has open, before files are written
+    /// (MET-3); later commands wait for [`Player::unhold`]. Returns once done, or false if
+    /// the control thread didn't answer in time.
+    pub fn hold(&self) -> bool {
+        let (done, held) = std::sync::mpsc::channel();
+        self.send(Command::Hold(done));
+        held.recv_timeout(Duration::from_secs(5)).is_ok()
+    }
+
+    /// Ends [`Player::hold`]: playback goes on where it was if it was playing.
+    pub fn unhold(&self) -> u64 {
+        self.send(Command::Unhold)
     }
 
     pub fn seek_to(&self, ms: u64) -> u64 {
@@ -518,6 +537,13 @@ struct Control {
     /// the library changes, unless something was queued meanwhile.
     restore_pending: bool,
     last_save: Instant,
+    /// Playback was started and not paused since (the engine's state can't say: a paused
+    /// stream that ran dry reads as buffering).
+    wants_play: bool,
+    /// Held while files are written: whether it was playing.
+    held: Option<bool>,
+    /// The commands that came while held, with their numbers.
+    deferred: Vec<(u64, Command)>,
 }
 
 impl Control {
@@ -546,6 +572,9 @@ impl Control {
             resume: None,
             restore_pending: true,
             last_save: Instant::now(),
+            wants_play: false,
+            held: None,
+            deferred: Vec::new(),
         }
     }
 
@@ -559,13 +588,29 @@ impl Control {
                 // The engine stops here, off the caller's thread.
                 Ok((_, Command::Shutdown)) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok((number, command)) => {
-                    self.handle(command);
+                    let mut held = None;
+                    match command {
+                        Command::Hold(done) => {
+                            self.hold();
+                            held = Some(done);
+                        }
+                        Command::Unhold => self.unhold(),
+                        command if self.held.is_some() => {
+                            self.deferred.push((number, command));
+                            continue;
+                        }
+                        command => self.handle(command),
+                    }
                     if number != INTERNAL {
                         self.last_command = number;
                     }
                     // Every call gets an answer at once, and the tick rate follows the state.
                     let active = self.publish(true);
                     next_tick = next_tick.min(Instant::now() + tick(active));
+                    // Answered once the state says so.
+                    if let Some(done) = held {
+                        let _ = done.send(());
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     let active = self.publish(false);
@@ -602,9 +647,11 @@ impl Control {
                 }
                 if let Some(e) = self.engine.as_mut() {
                     e.play();
+                    self.wants_play = true;
                 }
             }
             Command::Pause => {
+                self.wants_play = false;
                 if let Some(e) = self.engine.as_mut() {
                     e.pause();
                 }
@@ -654,7 +701,8 @@ impl Control {
                     self.renew();
                 }
             }
-            Command::Shutdown => {}
+            // Taken in `run`.
+            Command::Shutdown | Command::Hold(_) | Command::Unhold => {}
         }
     }
 
@@ -743,8 +791,44 @@ impl Control {
         self.save();
     }
 
+    /// Pauses and drops the engine, closing every file it had open, to load the current
+    /// track again where it was when playback starts.
+    fn hold(&mut self) {
+        if self.held.is_some() {
+            return;
+        }
+        let loaded = self.resume.is_none() && self.current.is_some();
+        let playing = loaded && self.wants_play && !self.ended();
+        self.wants_play = false;
+        if loaded {
+            self.resume = self.position_ms();
+        }
+        self.engine = None;
+        self.current = None;
+        self.queued = None;
+        self.entries.clear();
+        self.held = Some(playing);
+        self.save_position();
+    }
+
+    fn unhold(&mut self) {
+        let Some(playing) = self.held.take() else {
+            return;
+        };
+        if playing {
+            self.handle(Command::Play);
+        }
+        for (number, command) in std::mem::take(&mut self.deferred) {
+            self.handle(command);
+            if number != INTERNAL {
+                self.last_command = number;
+            }
+        }
+    }
+
     /// Silences the engine and forgets what it holds (the queue emptied under it).
     fn stop(&mut self) {
+        self.wants_play = false;
         if let Some(e) = self.engine.as_mut() {
             e.pause();
         }
@@ -1619,6 +1703,40 @@ mod tests {
             }
         }
         out.into_iter().map(|(_, _, id)| id).collect()
+    }
+
+    #[test]
+    fn held_while_files_are_written_it_lets_go_and_plays_on() {
+        let (p, _events, shared) = player();
+        p.play_albums(vec![1], None);
+        let cmd = p.play();
+        wait(&p, "playing", |s| {
+            s.last_command >= cmd && s.state == PlaybackState::Playing
+        });
+        assert!(p.hold());
+        let held = p.state();
+        // Nothing loaded: its decoders, and their files, are gone.
+        assert_eq!(held.state, PlaybackState::Idle);
+        assert_eq!(now(&held), Some(11));
+        let opens = shared.opened.lock().unwrap().len();
+        // Commands wait for the write.
+        let next = p.next();
+        thread::sleep(Duration::from_millis(50));
+        assert!(p.state().last_command < next);
+        assert_eq!(shared.opened.lock().unwrap().len(), opens);
+        p.unhold();
+        let s = wait(&p, "on, then the next", |s| s.last_command >= next);
+        assert_ne!(now(&s), Some(11), "on past where it was");
+        wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        // Not playing when held: it stays paused after.
+        let cmd = p.pause();
+        let ps = wait(&p, "paused", |s| s.last_command >= cmd);
+        let paused = now(&ps);
+        assert!(p.hold());
+        let cmd = p.unhold();
+        let s = wait(&p, "unheld", |s| s.last_command >= cmd);
+        assert_eq!(s.state, PlaybackState::Idle);
+        assert_eq!(now(&s), paused);
     }
 
     #[test]

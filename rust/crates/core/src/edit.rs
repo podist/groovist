@@ -291,10 +291,9 @@ impl Db {
                  ON CONFLICT (track_ref_id, field) DO UPDATE SET
                    value = excluded.value, edited_at = excluded.edited_at,
                    -- What a revert puts back: the file's values before the first write.
+                   -- Kept while the file holds what groovist wrote: a revert puts it back.
                    original = CASE WHEN edit.written = 0
-                                   THEN excluded.original ELSE edit.original END,
-                   -- The file doesn't hold the new value until it's written.
-                   written = 0",
+                                   THEN excluded.original ELSE edit.original END",
                 params![
                     track_ref,
                     field,
@@ -409,22 +408,15 @@ impl Db {
         Ok(())
     }
 
-    /// Drops the written edits whose revert window is over: written before `before` (Unix
-    /// seconds), or whose file has changed elsewhere since (it no longer holds the edit's
-    /// values). Either way the file's values are the truth again; a revert would only undo
-    /// what someone else has done since. Run after a regroup, which keeps every edited
-    /// field's file values; takes effect at the next. Returns how many it dropped.
+    /// Drops the edits written before `before` (Unix seconds): their revert window is over,
+    /// and the file's values are the truth again. Takes effect at the next regroup. Returns
+    /// how many it dropped.
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn expire_written(&mut self, before: i64) -> Result<usize, DbError> {
         Ok(self.conn.execute(
-            "DELETE FROM edit WHERE written != 0 AND (written < ?1 OR EXISTS (
-               SELECT 1 FROM track_ref r
-               JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
-               JOIN library.file_tag f ON f.track_id = t.id AND f.field = edit.field
-               WHERE r.id = edit.track_ref_id
-                 AND json(coalesce(f.value, 'null')) != json(coalesce(edit.value, 'null'))))",
+            "DELETE FROM edit WHERE written != 0 AND written < ?1",
             [before],
         )?)
     }
@@ -700,14 +692,15 @@ fn file_values(tx: &Transaction, track: i64, field: &str) -> Result<Option<Vec<S
 }
 
 /// Track `track`'s edited fields, each with the file's own values (empty: none), or once
-/// written, the values it had before; and whether it's written.
+/// written, the values it had before; and whether the file holds the edit's values.
 fn edited_fields(
     conn: &rusqlite::Connection,
     track: i64,
 ) -> Result<HashMap<String, (Vec<String>, bool)>, DbError> {
     let mut out: HashMap<String, (Vec<String>, bool)> = HashMap::new();
     let mut stmt = conn.prepare_cached(
-        "SELECT e.field, j.value, e.written != 0
+        "SELECT e.field, j.value,
+           e.written != 0 AND json(coalesce(f.value, 'null')) = json(coalesce(e.value, 'null'))
          FROM main.edit e JOIN main.track_ref r ON r.id = e.track_ref_id
          JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
          LEFT JOIN library.file_tag f ON f.track_id = t.id AND f.field = e.field
@@ -1193,7 +1186,8 @@ mod tests {
         assert_eq!(album_titles(&db), ["Green"]);
         assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
 
-        // Edited again without writing (writing turned off): the edit outlives the window.
+        // Edited again without writing (writing off, or it failed): the file still holds
+        // what groovist wrote, so the way back to what it had before stays.
         let edited = db.edit(&[a], "ALBUM", &strings(&["Grey"]), 600).unwrap();
         tags[0].1 = "Grey";
         store(&mut db, "a.flac", &tags);
@@ -1205,35 +1199,16 @@ mod tests {
         assert_eq!(
             tag(&db, a, "ALBUM").source,
             TagSource::Library {
-                file: strings(&["Grey"]),
+                file: strings(&["Green"]),
                 written: false
             }
         );
-        assert_eq!(db.expire_written(701).unwrap(), 0);
+        let back = db.written_edits(&[a], None).unwrap();
+        assert_eq!(back[0].original.values, strings(&["Green"]));
+        // Its window still ends with the write's.
+        assert_eq!(db.expire_written(701).unwrap(), 1);
         db.regroup().unwrap();
-        assert_eq!(album_titles(&db), ["Black"]);
-        assert_eq!(
-            tag(&db, a, "ALBUM").source,
-            TagSource::Library {
-                file: strings(&["Grey"]),
-                written: false
-            }
-        );
-        db.revert(&[a], None).unwrap();
-
-        // Retagged elsewhere within the window: the edit goes, and the new value shows.
-        let edited = db.edit(&[a], "ALBUM", &strings(&["Red"]), 900).unwrap();
-        tags[0].1 = "Red";
-        store(&mut db, "a.flac", &tags);
-        db.written(a, &edited, 1000).unwrap();
-        db.regroup().unwrap();
-        assert_eq!(db.expire_written(0).unwrap(), 0, "the file holds Red");
-        tags[0].1 = "Pink";
-        store(&mut db, "a.flac", &tags);
-        db.regroup().unwrap();
-        assert_eq!(db.expire_written(0).unwrap(), 1);
-        db.regroup().unwrap();
-        assert_eq!(album_titles(&db), ["Pink"]);
+        assert_eq!(album_titles(&db), ["Grey"]);
         assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
     }
 

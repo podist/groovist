@@ -32,6 +32,9 @@ import java.util.concurrent.ExecutionException
 
 private const val TAG = "groovist"
 
+/** What [DocumentOpener.openForWriting] gives for a file gone from its folder. */
+private const val GONE = -2
+
 /**
  * Receives the Rust player's callbacks (on its thread) as flows, which the UI and the
  * playback service collect on the main thread.
@@ -81,14 +84,47 @@ class DocumentOpener(
     private val writing = ConcurrentHashMap<Int, ParcelFileDescriptor>()
 
     /**
-     * For writing an edit to the file (MET-3): -1 without write access to its folder. The
-     * descriptor isn't detached: [finishWriting] closes it, which a provider may need to
-     * save the file or tell the media store.
+     * For writing an edit to the file (MET-3): -1 without write access to its folder, -2 if
+     * it's gone from a folder that can be reached. The descriptor isn't detached:
+     * [finishWriting] closes it, which a provider may need to save the file or tell the
+     * media store.
      */
     override fun openForWriting(
         folder: String,
         docId: String,
-    ): Int = document(folder, docId, "rw")?.let { pfd -> pfd.fd.also { writing[it] = pfd } } ?: -1
+    ): Int {
+        var missing = false
+        val pfd = document(folder, docId, "rw") { missing = true }
+        return when {
+            pfd != null -> pfd.fd.also { writing[it] = pfd }
+            missing && reachable(folder) -> GONE
+            else -> -1
+        }
+    }
+
+    /** Whether music folder [folder] itself can be read now: not an unmounted card. */
+    private fun reachable(folder: String): Boolean =
+        try {
+            val tree =
+                core
+                    .folders()
+                    .firstOrNull { it.docId == folder }
+                    ?.treeUri
+                    ?.toUri()
+            tree != null &&
+                context.contentResolver
+                    .query(
+                        DocumentsContract.buildDocumentUriUsingTree(tree, folder),
+                        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                        null,
+                        null,
+                        null,
+                    )?.use { it.moveToFirst() } == true
+        } catch (_: AppException) {
+            false
+        } catch (_: RuntimeException) {
+            false // the provider failed
+        }
 
     override fun finishWriting(fd: Int): Boolean =
         try {
@@ -107,6 +143,7 @@ class DocumentOpener(
         folder: String,
         docId: String,
         mode: String,
+        missing: () -> Unit = {},
     ): ParcelFileDescriptor? {
         val tree =
             try {
@@ -122,6 +159,7 @@ class DocumentOpener(
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
             context.contentResolver.openFileDescriptor(uri, mode)
         } catch (_: FileNotFoundException) {
+            missing()
             null // moved or deleted since the scan
         } catch (_: SecurityException) {
             null // the folder's grant is gone

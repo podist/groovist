@@ -267,7 +267,7 @@
     <string name="write_access">groovist can\'t write to its folder</string>
     <string name="write_unsupported">this kind of file can\'t hold this field</string>
     <string name="write_untagged">it has no tags of its own yet, only what its path says, so the edit stays in groovist</string>
-    <string name="write_playing">it\'s playing or up next: save again once it isn\'t</string>
+    <string name="tag_writing">writing to the files; playback waits until it\'s done</string>
     <string name="write_check">it didn\'t read back as written, so it was left as it was</string>
     <string name="write_damaged">a write failed and the file couldn\'t be put back: check it</string>
     <string name="write_other">reading or writing it failed</string>

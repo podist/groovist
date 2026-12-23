@@ -30,6 +30,7 @@ import io.github.groovist.app.core.TagGroup
 import io.github.groovist.app.core.TagSource
 import io.github.groovist.app.core.TrackTag
 import io.github.groovist.app.core.WriteFailure
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The details' groups of tags (DET-2), in order, each under its title. */
@@ -91,6 +92,9 @@ internal fun parseValues(
 
 /** Rows show this many lines of a value. */
 private const val ROW_LINES = 3
+
+/** How long a save runs before the editor says it's writing to the files. */
+private const val SLOW_SAVE_MS = 300L
 
 /** A value with line breaks gets this many lines in the editor, scrolling past them. */
 private const val EDITOR_LINES = 8
@@ -180,7 +184,6 @@ private fun unwrittenText(u: Unwritten): String {
             WriteFailure.UNSUPPORTED -> R.string.write_unsupported
             WriteFailure.CHECK -> R.string.write_check
             WriteFailure.UNTAGGED -> R.string.write_untagged
-            WriteFailure.PLAYING -> R.string.write_playing
             WriteFailure.DAMAGED -> R.string.write_damaged
             WriteFailure.OTHER, null -> R.string.write_other
         }
@@ -229,6 +232,15 @@ internal fun TagEditor(
     var failed by remember { mutableStateOf(false) }
     var unwritten by remember { mutableStateOf<Unwritten?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Said only if it takes a moment: files are being written, with playback paused.
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        slow = false
+        if (busy) {
+            delay(SLOW_SAVE_MS)
+            slow = true
+        }
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val scope = rememberCoroutineScope()
@@ -270,6 +282,7 @@ internal fun TagEditor(
             }
             val problem =
                 when {
+                    busy && slow -> stringResource(R.string.tag_writing)
                     failed -> stringResource(R.string.tag_failed)
                     else -> unwritten?.let { unwrittenText(it) }
                 }
