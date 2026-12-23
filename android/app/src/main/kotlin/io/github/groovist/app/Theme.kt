@@ -125,6 +125,13 @@ internal val LocalSetArtworkAccent = staticCompositionLocalOf<(Boolean) -> Unit>
 private val LocalPageAccent = staticCompositionLocalOf<Color?> { null }
 
 internal const val ARTWORK_ACCENT_KEY = "artwork_accent"
+
+/** The look settings: the user's accent, and whether album and artist pages take the artwork's. */
+data class Look(
+    val accent: Accent = Accent.MAGENTA,
+    val artworkAccent: Boolean = false,
+)
+
 internal const val ON = "on"
 internal const val OFF = "off"
 

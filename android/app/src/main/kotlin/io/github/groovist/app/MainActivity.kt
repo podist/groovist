@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
@@ -58,12 +59,14 @@ class MainActivity : ComponentActivity() {
         val error = app.startupError
         val scanner = app.scanner
         setContent {
-            // The user's accent (BRW-12): read before the first frame, so it never flashes magenta.
-            var accent by remember { mutableStateOf(accentOf(app.core?.let { runCatching { it.setting(ACCENT_KEY) }.getOrNull() })) }
-            var artworkAccent by remember {
-                mutableStateOf(app.core?.let { runCatching { it.setting(ARTWORK_ACCENT_KEY) }.getOrNull() } == ON)
-            }
-            GroovistTheme(accent, { accent = it }, artworkAccent, { artworkAccent = it }) {
+            // The look (BRW-12, BRW-13), known before the first frame: never a flash of magenta.
+            val look by app.look.collectAsState()
+            GroovistTheme(
+                look.accent,
+                { a -> app.look.update { it.copy(accent = a) } },
+                look.artworkAccent,
+                { on -> app.look.update { it.copy(artworkAccent = on) } },
+            ) {
                 val core = app.core
                 if (error != null || scanner == null || core == null) {
                     StartupError(error.orEmpty())

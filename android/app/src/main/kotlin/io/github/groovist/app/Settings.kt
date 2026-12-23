@@ -41,7 +41,6 @@ import io.github.groovist.app.core.crashReportCount
 import io.github.groovist.app.core.exportCrashReports
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -67,7 +66,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(Space.sectionGap))
             PlaybackSection(core) { picker = it }
             Spacer(Modifier.height(Space.sectionGap))
-            LookSection(core) { picker = it }
+            LookSection { picker = it }
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
         }
@@ -147,27 +146,19 @@ private fun PlaybackSection(
 /** The accent (BRW-12), from Metro's six, everywhere at once; and album and artist pages
  * taking theirs from the artwork (BRW-13). Both kept. */
 @Composable
-private fun LookSection(
-    core: App,
-    open: (Picker) -> Unit,
-) {
+private fun LookSection(open: (Picker) -> Unit) {
     val accent = currentAccent
     val setAccent = LocalSetAccent.current
     val artwork = LocalArtworkAccent.current
     val setArtwork = LocalSetArtworkAccent.current
-    val scope = rememberCoroutineScope()
     SectionTitle(stringResource(R.string.settings_look))
     val title = stringResource(R.string.accent)
     val names = Accent.entries.map { stringResource(it.label) }
     SettingRow(title, stringResource(accent.label)) {
         open(
             Picker(title, names, accent.ordinal) {
-                val picked = Accent.entries[it]
-                setAccent(picked)
-                // Off the main thread: a scan may hold the database; the last pick wins.
-                scope.launch(Dispatchers.IO) {
-                    settingWrites.withLock { runCatching { core.setSetting(ACCENT_KEY, picked.name) } }
-                }
+                // Stored by the Application, off the main thread.
+                setAccent(Accent.entries[it])
             },
         )
     }
@@ -176,11 +167,7 @@ private fun LookSection(
         stringResource(R.string.artwork_accent),
         stringResource(if (artwork) R.string.artwork_accent_on else R.string.artwork_accent_off),
     ) {
-        val now = !artwork
-        setArtwork(now)
-        scope.launch(Dispatchers.IO) {
-            settingWrites.withLock { runCatching { core.setSetting(ARTWORK_ACCENT_KEY, if (now) ON else OFF) } }
-        }
+        setArtwork(!artwork)
     }
 }
 

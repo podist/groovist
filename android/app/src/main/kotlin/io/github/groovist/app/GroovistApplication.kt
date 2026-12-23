@@ -10,6 +10,9 @@ import io.github.groovist.app.core.recordJvmCrash
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 /** Creates the one Rust [App] for the process. */
 class GroovistApplication : Application() {
@@ -28,6 +31,13 @@ class GroovistApplication : Application() {
     /** The process's background work (scans): outlives every screen. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * The look settings (BRW-12, BRW-13): read once at start, before a scan can hold the
+     * database, and kept here, so the UI never waits on it and a recreated activity shows
+     * what was picked even before it's stored.
+     */
+    val look = MutableStateFlow(Look())
+
     /** Why the core couldn't start (e.g. a database from a newer version), shown instead of the UI. */
     var startupError: String? = null
         private set
@@ -42,6 +52,20 @@ class GroovistApplication : Application() {
             // userdata.db where backup looks (BAK-1); library.db where it doesn't (BAK-2).
             val app = App(AppConfig(userdataDir = filesDir.path, libraryDir = noBackupFilesDir.path))
             core = app
+            look.value =
+                Look(
+                    accentOf(runCatching { app.setting(ACCENT_KEY) }.getOrNull()),
+                    runCatching { app.setting(ARTWORK_ACCENT_KEY) }.getOrNull() == ON,
+                )
+            // One writer, in order: the last pick is the one stored.
+            scope.launch {
+                look.drop(1).collect { l ->
+                    runCatching {
+                        app.setSetting(ACCENT_KEY, l.accent.name)
+                        app.setSetting(ARTWORK_ACCENT_KEY, if (l.artworkAccent) ON else OFF)
+                    }
+                }
+            }
             scanner = Scanner(this, app, scope)
             val flows = PlayerFlows()
             // Only a thread: the audio output opens on the first album played.
