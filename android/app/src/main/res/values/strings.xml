@@ -94,6 +94,7 @@
     <string name="now_playing_previous">previous track</string>
     <string name="now_playing_next">next track</string>
     <string name="now_playing_seek">position in the track</string>
+    <string name="now_playing_shrink">back to the mini player</string>
     <string name="now_playing_more">more</string>
     <!-- Time left in the track. -->
     <string name="now_playing_left">−%1$s</string>

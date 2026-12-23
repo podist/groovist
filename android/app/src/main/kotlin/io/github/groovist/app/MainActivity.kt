@@ -11,7 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.pager.PagerState
@@ -19,14 +21,17 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.App
@@ -35,6 +40,7 @@ import io.github.groovist.app.core.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
@@ -188,6 +194,13 @@ private fun Home(
     // Now playing, over everything (PLY-9); back closes it first.
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = nowPlaying) { nowPlaying = false }
+    val morph = remember { PlayerMorph() }
+    // Still closing (the queue emptied under it): kept until it's down, so it slides away and
+    // the next play starts from the mini player.
+    val closing by remember { derivedStateOf { morph.progress.value > 0f } }
+    var miniHeight by remember { mutableIntStateOf(0) }
+    // Something to play: the mini player shows (only this, not every position update, here).
+    val queued by remember(player) { player?.map { it?.now() != null }?.distinctUntilChanged() ?: flowOf(false) }.collectAsState(false)
     Box(
         Modifier
             .fillMaxSize()
@@ -203,15 +216,14 @@ private fun Home(
                     }
                 }
             }
-            // Under every screen while something is queued.
-            if (player != null && !nowPlaying) PlayerStrip(player, controls) { nowPlaying = true }
+            // The mini player's room, under every screen while something is queued.
+            if (queued) Spacer(Modifier.height(with(LocalDensity.current) { miniHeight.toDp() }))
         }
-        if (player != null) {
-            PlayerSheet(open = nowPlaying, onClose = { nowPlaying = false }) {
-                val state by player.collectAsState()
+        if (player != null && (queued || nowPlaying || closing)) {
+            Player(player, controls, morph, nowPlaying, { nowPlaying = true }, { nowPlaying = false }, { miniHeight = it }) { now ->
                 NowPlayingScreen(
                     core,
-                    state?.now(),
+                    now,
                     player,
                     controls,
                     openAlbum = {
@@ -225,22 +237,39 @@ private fun Home(
                         push(Screen.TrackDetails(it))
                     },
                     queue = { shown -> QueuePane(core, player, controls, shown) },
+                    morph = morph,
+                    close = { nowPlaying = false },
                 )
             }
         }
     }
 }
 
-/** The mini player, from the player's state (four times a second while playing: only this redraws). */
+/** The player sheet, from the player's state (four times a second while playing: only this redraws). */
 @Composable
-private fun PlayerStrip(
+private fun Player(
     player: StateFlow<PlayerState?>,
     controls: Controls,
-    open: () -> Unit,
+    morph: PlayerMorph,
+    open: Boolean,
+    onOpen: () -> Unit,
+    onClose: () -> Unit,
+    onMiniHeight: (Int) -> Unit,
+    content: @Composable (Now?) -> Unit,
 ) {
     val state by player.collectAsState()
-    val now = state?.now() ?: return
-    MiniPlayer(now, controls, open)
+    val now = state?.now()
+    val track = now?.track
+    PlayerSheet(
+        open,
+        onOpen,
+        onClose,
+        morph,
+        track?.coverPath?.let { thumbnail(it) },
+        track?.album.orEmpty(),
+        onMiniHeight,
+        mini = { if (now != null) MiniPlayer(now, controls, morph, onOpen) },
+    ) { content(now) }
 }
 
 /** The library and the screens opened over it; only the top one is placed. */

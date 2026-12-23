@@ -1233,6 +1233,8 @@ mod tests {
             2 => Some(vec![21, 22, 23]),
             3 => Some(vec![31, 32]),
             4 => Some(vec![41]),
+            // Long tracks: still playing when a loaded machine gets round to looking.
+            5 => Some(vec![51, 52]),
             _ => None,
         }
     }
@@ -1316,7 +1318,11 @@ mod tests {
                 21 | 22 => Err("can't open the file".into()),
                 23 => panic!("a Kotlin exception"),
                 _ => Ok(Box::new(Fake {
-                    frames: if id == 13 { 96_000 } else { 9600 },
+                    frames: if id == 13 || id / 10 == 5 {
+                        96_000
+                    } else {
+                        9600
+                    },
                     fail: id == 12,
                 })),
             }
@@ -1732,10 +1738,10 @@ mod tests {
     #[test]
     fn removing_the_current_block_plays_on() {
         let (p, _, _) = player();
-        p.play_albums(vec![3, 4], None);
+        p.play_albums(vec![5, 4], None);
         p.play();
         let s = wait(&p, "playing", |s| {
-            s.state == PlaybackState::Playing && now(s) == Some(31)
+            s.state == PlaybackState::Playing && now(s) == Some(51)
         });
         let current = s.queue[usize::try_from(s.index.unwrap()).unwrap()].block;
         p.remove(vec![current]);
@@ -1747,7 +1753,7 @@ mod tests {
     #[test]
     fn removing_everything_while_playing_stays_silent() {
         let (p, _, _) = player();
-        p.play_albums(vec![3], None);
+        p.play_albums(vec![5], None);
         p.play();
         let s = wait(&p, "playing", |s| s.state == PlaybackState::Playing);
         let block = s.queue[0].block;
@@ -1762,11 +1768,11 @@ mod tests {
     #[test]
     fn removing_the_current_block_before_one_that_wont_open_goes_silent() {
         let (p, events, _) = player();
-        p.play_albums(vec![3], None);
+        p.play_albums(vec![5], None);
         p.add(vec![2]);
         p.play();
         let s = wait(&p, "playing", |s| {
-            s.state == PlaybackState::Playing && now(s) == Some(31)
+            s.state == PlaybackState::Playing && now(s) == Some(51)
         });
         let cmd = p.remove(vec![s.queue[0].block]);
         let s = wait(&p, "removed", |s| s.last_command >= cmd);
