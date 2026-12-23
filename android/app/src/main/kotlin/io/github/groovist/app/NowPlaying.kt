@@ -198,6 +198,8 @@ fun NowPlayingScreen(
     }
     // Decoded in Rust once a track (a while for a long one): the line until then.
     val peaks by produceState<List<Float>?>(null, track.id, waveform) {
+        // Not the last track's while this one decodes.
+        value = null
         value =
             if (waveform) {
                 withContext(Dispatchers.IO) { runCatching { core.waveform(track.id, WAVE_BINS) }.getOrNull()?.takeIf { it.isNotEmpty() } }
