@@ -376,11 +376,7 @@ private fun Screens(
     }
 }
 
-/**
- * `albums · artists · playlists`. The
- * `settings` action at the foot is provisional: where it sits is settled with `search` in
- * M1's design rounds.
- */
+/** `albums · artists · playlists`, with `settings`, `search` and `⋮` along the foot. */
 @Composable
 private fun Library(
     state: PagerState,
@@ -401,13 +397,6 @@ private fun Library(
             stringResource(R.string.pivot_playlists),
         )
     Column(Modifier.fillMaxSize()) {
-        // Pinned top left, over every page.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SearchButton(stringResource(R.string.search), Modifier.padding(start = Space.margin - 12.dp), onClick = openSearch)
-            Spacer(Modifier.weight(1f))
-            // The library's shuffles, on every page.
-            ShuffleMenu(null, queueing, Modifier.padding(end = Space.margin / 2))
-        }
         PivotScreen(labels, state, Modifier.weight(1f)) { page ->
             when (page.mod(PAGES)) {
                 0 -> AlbumsPage(core, scanner, queueing, shown && state.pivotPage(PAGES) == 0, openAlbum)
@@ -415,16 +404,21 @@ private fun Library(
                 else -> PlaylistsPage(openPlaylist)
             }
         }
-        // Bottom left, out of the content's way; `search` goes top left when it lands.
-        CogButton(
-            stringResource(R.string.settings),
-            Modifier.padding(start = Space.margin - 12.dp, top = COG_GAP, bottom = COG_GAP),
-            onClick = openSettings,
-        )
+        // Along the foot, in the thumb's reach, over every page: settings at the left; search
+        // and the library's shuffles at the right.
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = COG_GAP),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CogButton(stringResource(R.string.settings), Modifier.padding(start = Space.margin - 12.dp), onClick = openSettings)
+            Spacer(Modifier.weight(1f))
+            SearchButton(stringResource(R.string.search), onClick = openSearch)
+            ShuffleMenu(null, queueing, Modifier.padding(end = Space.margin / 2), up = true)
+        }
     }
 }
 
 private const val PAGES = 3
 
-/** Room above and below the cog, so it sits clear of the list and the mini player. */
+/** Room above and below the foot's buttons, so they sit clear of the list and the mini player. */
 private val COG_GAP = 12.dp

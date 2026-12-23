@@ -429,20 +429,25 @@ private fun ShrinkButton(onClick: () -> Unit) {
 }
 
 /**
- * A short menu dropping from the top right: text actions on black. Each closes it. [inset] keeps
- * it in from its parent's right edge.
+ * A short menu dropping from the top right (or, [up], rising from the bottom right): text actions
+ * on black. Each closes it. [inset] keeps it in from its parent's right edge.
  */
 @Composable
 internal fun Menu(
     actions: List<Pair<String, () -> Unit>>,
     inset: Dp = Space.margin / 2,
+    up: Boolean = false,
     dismiss: () -> Unit,
 ) {
-    Popup(alignment = Alignment.TopEnd, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
+    Popup(
+        alignment = if (up) Alignment.BottomEnd else Alignment.TopEnd,
+        onDismissRequest = dismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
         // As wide as its longest action.
         Column(
             Modifier
-                .padding(top = Space.touch, end = inset)
+                .padding(top = if (up) 0.dp else Space.touch, bottom = if (up) Space.touch else 0.dp, end = inset)
                 .width(IntrinsicSize.Max)
                 .widthIn(min = MENU_WIDTH)
                 .background(Palette.background)
