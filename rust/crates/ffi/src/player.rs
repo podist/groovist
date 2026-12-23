@@ -223,8 +223,11 @@ enum Command {
         albums: Vec<i64>,
         track: Option<i64>,
     },
-    /// Playlist `id`, replacing the current block (QUE-4).
-    PlayPlaylist(i64),
+    /// Playlist `id`, replacing the current block (QUE-4), from its track `start`.
+    PlayPlaylist {
+        id: i64,
+        start: usize,
+    },
     PlayNext(Source),
     Add(Source),
     Shuffle(Shuffle, View),
@@ -314,9 +317,10 @@ impl Player {
         self.send(Command::PlayAlbums { albums, track })
     }
 
-    /// `play` on a playlist (QUE-4): it replaces the current block, from its start.
-    pub fn play_playlist(&self, id: i64) -> u64 {
-        self.send(Command::PlayPlaylist(id))
+    /// `play` on a playlist (QUE-4): it replaces the current block, from its track `start`
+    /// (its first if there's no such track).
+    pub fn play_playlist(&self, id: i64, start: usize) -> u64 {
+        self.send(Command::PlayPlaylist { id, start })
     }
 
     /// `play next` (QUE-2): `source` right after the current block.
@@ -525,7 +529,7 @@ impl Control {
     fn handle(&mut self, command: Command) {
         match command {
             Command::PlayAlbums { albums, track } => self.play_albums(&albums, track),
-            Command::PlayPlaylist(id) => self.play_playlist(id),
+            Command::PlayPlaylist { id, start } => self.play_playlist(id, start),
             Command::PlayNext(source) => self.insert(&source, Queue::play_next),
             Command::Add(source) => self.insert(&source, Queue::add),
             Command::Shuffle(which, view) => self.shuffle(which, view),
@@ -695,26 +699,26 @@ impl Control {
             Ok(_) => return self.error(format!("albums {albums:?} are gone")),
             Err(e) => return self.error(e),
         };
-        self.play_blocks(blocks, track);
-    }
-
-    /// `play` on playlist `id`.
-    fn play_playlist(&mut self, id: i64) {
-        match self.store.playlist_block(id, None) {
-            Ok(Some(block)) if !block.tracks.is_empty() => self.play_blocks(vec![block], None),
-            Ok(_) => self.error(format!("playlist {id} has nothing to play")),
-            Err(e) => self.error(e),
-        }
-    }
-
-    /// `blocks` (not empty) replace the current block, from track `track` of the first.
-    fn play_blocks(&mut self, blocks: Vec<NewBlock>, track: Option<i64>) {
         let start = track
             .and_then(|t| blocks[0].tracks.iter().position(|&x| x == t))
             .unwrap_or(0);
         let before = self.queue.clone();
         self.queue.play(blocks, start);
         self.changed_or(before);
+    }
+
+    /// `play` on playlist `id`, from its track `start`.
+    fn play_playlist(&mut self, id: i64, start: usize) {
+        match self.store.playlist_block(id, None) {
+            Ok(Some(block)) if !block.tracks.is_empty() => {
+                let start = if start < block.tracks.len() { start } else { 0 };
+                let before = self.queue.clone();
+                self.queue.play(vec![block], start);
+                self.changed_or(before);
+            }
+            Ok(_) => self.error(format!("playlist {id} has nothing to play")),
+            Err(e) => self.error(e),
+        }
     }
 
     /// `play next` or `add to queue`: `source` put in by `put`.
@@ -1505,7 +1509,7 @@ mod tests {
         p.play_albums(vec![1], None);
         p.add(Source::Albums(vec![4]));
         // Replaces album 1; album 4 stays after it.
-        p.play_playlist(1);
+        p.play_playlist(1, 0);
         p.play();
         wait(&p, "the end", |s| s.state == PlaybackState::Ended);
         // Album 1 was loaded, not played.
@@ -1514,10 +1518,14 @@ mod tests {
         opened.retain(|&(id, _)| id / 10 != 1);
         assert_eq!(opened, [(41, false), (31, true), (32, true), (41, true)]);
         assert!(events.errors.lock().unwrap().is_empty());
+        // From a tapped entry: album 3's start.
+        let cmd = p.play_playlist(1, 1);
+        let s = wait(&p, "from album 3", |s| s.last_command >= cmd);
+        assert_eq!(now(&s), Some(31));
         // Nothing to play, or gone: an error, and the queue as it was.
-        p.play_playlist(2);
-        p.play_playlist(9);
-        let cmd = p.play_playlist(3);
+        p.play_playlist(2, 0);
+        p.play_playlist(9, 0);
+        let cmd = p.play_playlist(3, 0);
         wait(&p, "the commands", |s| s.last_command >= cmd);
         assert_eq!(events.errors.lock().unwrap().len(), 3);
     }

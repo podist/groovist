@@ -14,6 +14,10 @@ class PlayRequestTest {
             PlayRequest.Albums(listOf(3, 1, 2)),
             PlayRequest.Shuffle(songs = true, artist = null),
             PlayRequest.Shuffle(songs = false, artist = 7),
+            PlayRequest.Playlist(4, 0),
+            PlayRequest.Playlist(4, 12),
+            PlayRequest.PlaylistShuffle(songs = true, playlist = 4),
+            PlayRequest.PlaylistShuffle(songs = false, playlist = 4),
         )) {
             assertEquals(r, parsePlayRequest(r.mediaId()))
         }
@@ -34,6 +38,14 @@ class PlayRequestTest {
             "shuffle:songs",
             "shuffle:tracks:",
             "shuffle:albums:x",
+            "playlist:",
+            "playlist:4",
+            "playlist:x:0",
+            "playlist:4:-1",
+            "playlist:4:x",
+            "playlist-shuffle:songs",
+            "playlist-shuffle:songs:",
+            "playlist-shuffle:tracks:4",
             "episode:1",
             "12",
         )) {
