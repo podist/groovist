@@ -47,6 +47,9 @@ android {
         compose = true
     }
 
+    // Android's classes in JVM tests answer defaults (the browse tree's Bundle extras).
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     lint {
         warningsAsErrors = true
         abortOnError = true

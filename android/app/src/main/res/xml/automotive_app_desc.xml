@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Android Auto lists a media app only with this declaration (AUT-1). -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

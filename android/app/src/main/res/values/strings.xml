@@ -88,6 +88,8 @@
     <!-- Now playing's pivot (the user's choice): the player, and the queue. -->
     <string name="now_playing_page">now playing</string>
     <string name="now_playing_queue">queue</string>
+    <!-- Android Auto: between a subtitle's parts, “artist · 1973”. -->
+    <string name="browse_separator">" · "</string>
     <string name="action_cancel" tools:ignore="ButtonCase">cancel</string>
     <string name="action_next_album">next album</string>
     <!-- Now playing and the mini player (PLY-9). -->

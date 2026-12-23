@@ -302,6 +302,7 @@ class RustPlayer(
                 is PlayRequest.PlaylistShuffle ->
                     if (request.songs) core.shufflePlaylistSongs(request.playlist) else core.shufflePlaylistAlbums(request.playlist)
                 is PlayRequest.Track -> core.playTrack(request.track)
+                is PlayRequest.QueueBlock -> core.skipTo(request.block.toULong(), 0u)
             }
         val loading = handled(number)
         // Playing on: the new album sounds too (with focus).
@@ -356,6 +357,12 @@ class RustPlayer(
      */
     fun nextAlbum() {
         core.nextAlbum()
+        if (prepared && playWhenReady) sound()
+    }
+
+    /** The library's `shuffle albums` or `shuffle songs` (AUT-6): as a seek, it plays on with focus. */
+    fun shuffle(songs: Boolean) {
+        if (songs) core.shuffleSongs(null) else core.shuffleAlbums(null)
         if (prepared && playWhenReady) sound()
     }
 

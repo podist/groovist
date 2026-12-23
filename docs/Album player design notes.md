@@ -329,10 +329,13 @@ The car plays the same queue with the same rules; the phone and the car never di
 - **Root tabs:** `albums`, `artists`, `playlists`, `queue`.
 - **albums** is a grid in chronological order. Each album is both playable (plays the whole album, replacing the current block) and browsable (opens its tracks; a track plays the album from there).
 - **artists** is a list with “N albums” subtitles; an artist opens their albums as a grid.
-- **playlists** lists playlists, each playable and browsable.
+- **playlists** lists playlists, each playable and browsable. A playlist opens its entries (albums and songs, missing files left out); an entry plays the playlist from there, as on the phone.
+- **queue** lists the queue's blocks as the queue screen labels them; tapping one skips to its start (provisional, 2026-12-23).
 - **Subtitles** read “artist · 1973” for albums. Long names are cut on grapheme boundaries.
-- **Custom commands** on the playback screen: `shuffle albums` and `shuffle songs` for the current view, and `next album`.
+- **Custom commands** on the playback screen: `shuffle albums` and `shuffle songs`, and `next album`. The car's playback screen has no current view, so its shuffles are the whole library's (provisional, 2026-12-23).
 - **Search** always answers: it searches albums, then artists, then tracks in the library, and returns an empty result rather than nothing.
+- **Voice** (“play X on groovist”) plays the best match: an album, else that artist's albums shuffled, else a track's album from that track; with no X, the library's albums shuffled (provisional, 2026-12-23).
+- **Artwork** reaches the car through a content provider serving the cover thumbnails, read only and only to the browser it was granted to. Names longer than 30 characters are cut before the year, so the year always shows.
 - **Legacy fallback.** The car can ask for an item by media ID alone, so items are always rebuilt from the library, never from a cache that might lack titles.
 
 Test with the Desktop Head Unit, and take screenshots only in it: podist found its lower-area tap coordinates don’t match screenshots.
