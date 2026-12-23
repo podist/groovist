@@ -114,7 +114,7 @@ The queue is a list of blocks (album, playlist or shuffle mix), and every way of
 | QUE-6 | `shuffle albums` replaces the whole queue with one block per album in the current view, in random order, each played in track order. On a playlist, it shuffles the entries. | Must |
 | QUE-7 | When a block ends it leaves the queue, and the next block starts with no gap. | Must |
 | QUE-8 | The queue screen shows blocks in order, the current one expanded with the playing track in the accent; selected blocks can be moved next or removed. | Must |
-| QUE-9 | A `next album` command skips to the start of the next block, from the app, notification and car. | Should |
+| QUE-9 | A `next album` command skips to the start of the next block (in a playlist, its next entry), from the app, notification and car. | Should |
 
 ## Playlists, backup and restore
 

@@ -1552,7 +1552,10 @@ mod tests {
         assert_eq!(now(&s), Some(41));
         // `next album`: the playlist's next entry (QUE-9).
         let cmd = p.next_album();
-        assert_eq!(now(&wait(&p, "album 3", |s| s.last_command >= cmd)), Some(31));
+        assert_eq!(
+            now(&wait(&p, "album 3", |s| s.last_command >= cmd)),
+            Some(31)
+        );
         p.play_playlist(1, Some(9));
         // Nothing to play, or gone: an error, and the queue as it was.
         p.play_playlist(2, None);
