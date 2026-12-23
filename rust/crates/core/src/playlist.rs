@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, DbError};
 use crate::library::{fold, title_or_file_name};
-use crate::queue::{BlockKind, NewBlock, shuffle};
+use crate::queue::{BlockKind, NewBlock};
 use crate::queue_store::{AlbumKey, Ref, album_tracks, drop_unreferenced, int, track_ref};
 
 /// Something to add to a playlist (PLS-3).
@@ -115,16 +115,31 @@ impl Db {
         Ok(rows)
     }
 
-    /// A new, empty playlist named `name` (PLS-1); its id.
+    /// A new, empty playlist named `name` (PLS-1); its id. Ids are never given out twice:
+    /// a deleted playlist still queued must not become a new one.
     ///
     /// # Errors
     /// If SQLite fails.
-    pub fn create_playlist(&self, name: &str, now: i64) -> Result<i64, DbError> {
-        Ok(self.conn.query_row(
-            "INSERT INTO playlist (name, created_at) VALUES (?1, ?2) RETURNING id",
-            params![name, now],
+    pub fn create_playlist(&mut self, name: &str, now: i64) -> Result<i64, DbError> {
+        let tx = self.conn.transaction()?;
+        let id: i64 = tx.query_row(
+            "SELECT max(coalesce((SELECT max(id) FROM playlist), 0),
+                        coalesce((SELECT CAST(value AS INTEGER) FROM setting WHERE key = ?1), 0))
+                    + 1",
+            [LAST_ID],
             |r| r.get(0),
-        )?)
+        )?;
+        tx.execute(
+            "INSERT INTO playlist (id, name, created_at) VALUES (?1, ?2, ?3)",
+            params![id, name, now],
+        )?;
+        tx.execute(
+            "INSERT INTO setting (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![LAST_ID, id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(id)
     }
 
     /// Renames playlist `id` (PLS-1).
@@ -279,7 +294,8 @@ impl Db {
     }
 
     /// Playlist `id` as one block (QUE-4): its entries in order, or shuffled from `seed`
-    /// (QUE-6), each album whole and in track order. Missing entries are left out. `None`
+    /// (QUE-6), each album whole and in track order. A shuffle orders entries by a hash of
+    /// the seed and each entry, so an edit to the playlist leaves the others' order alone. Missing entries are left out. `None`
     /// if there's no such playlist; it may have no tracks.
     ///
     /// # Errors
@@ -290,11 +306,12 @@ impl Db {
         }
         let mut found = Vec::new();
         for saved in self.saved_entries(id)? {
-            found.push(self.find(&saved)?);
+            found.push((saved.id, self.find(&saved)?));
         }
         if let Some(seed) = seed {
-            shuffle(&mut found, seed);
+            found.sort_by_key(|&(entry, _)| mix(seed, entry));
         }
+        let found = found.into_iter().map(|(_, f)| f);
         let (mut tracks, mut albums) = (Vec::new(), Vec::new());
         for f in found {
             match f {
@@ -478,8 +495,19 @@ fn moved(order: &mut [i64], picked: &[i64], up: bool) {
     }
 }
 
+/// A well-spread hash of `seed` and entry `entry` (`SplitMix64`'s finalizer).
+fn mix(seed: u64, entry: i64) -> u64 {
+    let mut z = seed ^ u64::from_ne_bytes(entry.to_ne_bytes()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// Covers in a playlist's mosaic.
 const MOSAIC: usize = 4;
+
+/// The setting holding the last playlist id given out.
+const LAST_ID: &str = "playlist_last_id";
 
 #[cfg(test)]
 mod tests {
@@ -578,6 +606,10 @@ mod tests {
         db.add_to_playlist(a, &[Item::Album(album(&db, "One"))])
             .unwrap();
         db.delete_playlist(a).unwrap();
+        // Its id isn't given out again.
+        let c = db.create_playlist("new", 3).unwrap();
+        assert!(c > a);
+        db.delete_playlist(c).unwrap();
         assert_eq!(db.playlists().unwrap().len(), 1);
         assert!(db.playlist_page(a).unwrap().is_none());
         assert!(db.playlist_block(a, None).unwrap().is_none());
@@ -660,6 +692,17 @@ mod tests {
             shuffled.tracks[i..i + 3],
             [t("One/1.flac"), t("One/2.flac"), t("One/3.flac")]
         );
+        // The first entry (the track Two/2) removed: the others keep their shuffled order.
+        let (two1, two2) = (t("Two/1.flac"), t("Two/2.flac"));
+        let first = db.playlist_page(p).unwrap().unwrap().entries[0].id;
+        db.remove_entries(p, &[first]).unwrap();
+
+        let mut want = shuffled.tracks.clone();
+        let solo = (0..want.len())
+            .find(|&k| want[k] == two2 && (k == 0 || want[k - 1] != two1))
+            .unwrap();
+        want.remove(solo);
+        assert_eq!(db.playlist_block(p, Some(3)).unwrap().unwrap().tracks, want);
     }
 
     #[test]

@@ -291,11 +291,15 @@ impl Queue {
         };
         if i == 0 {
             let now = self.blocks[0].tracks[self.track];
-            self.track = block
-                .tracks
-                .iter()
-                .position(|&t| t == now)
-                .unwrap_or(self.track.min(block.tracks.len() - 1));
+            // Its place if the track is still there (a playlist can hold it twice), else
+            // wherever it is now.
+            if block.tracks.get(self.track) != Some(&now) {
+                self.track = block
+                    .tracks
+                    .iter()
+                    .position(|&t| t == now)
+                    .unwrap_or(self.track.min(block.tracks.len() - 1));
+            }
         }
         self.blocks[i].kind = block.kind;
         self.blocks[i].tracks = block.tracks;
@@ -422,6 +426,26 @@ mod tests {
         let mut q = Queue::default();
         q.add(vec![album(4, 2), album(5, 1)]);
         assert_eq!(shape(&q), (vec![4, 5], Some(41)));
+    }
+
+    #[test]
+    fn a_renewal_keeps_the_place_of_a_track_queued_twice() {
+        let mut q = Queue::default();
+        let playlist = |tracks: Vec<i64>| NewBlock {
+            kind: BlockKind::Playlist {
+                id: 1,
+                seed: None,
+                albums: vec![false; tracks.len()],
+            },
+            tracks,
+        };
+        q.play(vec![playlist(vec![11, 12, 11])], 2);
+        let id = q.blocks()[0].id;
+        q.renew(id, Some(playlist(vec![11, 12, 11, 13])));
+        assert_eq!(q.current().unwrap().0.track, 2);
+        // Gone from its place: where it is now.
+        q.renew(id, Some(playlist(vec![12, 11])));
+        assert_eq!(q.current().unwrap().0.track, 1);
     }
 
     #[test]

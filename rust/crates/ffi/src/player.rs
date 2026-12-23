@@ -245,6 +245,8 @@ enum Command {
     MoveNext(Vec<u64>),
     /// The library changed (a scan or regroup finished).
     LibraryChanged,
+    /// A playlist was edited: queued ones follow it.
+    PlaylistsChanged,
     /// `Player` was dropped.
     Shutdown,
 }
@@ -389,6 +391,12 @@ impl Player {
     /// The library changed: queued albums follow it, and a queue not yet restored is.
     pub fn library_changed(&self) -> u64 {
         self.send(Command::LibraryChanged)
+    }
+
+    /// A playlist was edited: queued playlists follow it. A queue not yet restored waits
+    /// for the library.
+    pub fn playlists_changed(&self) -> u64 {
+        self.send(Command::PlaylistsChanged)
     }
 
     /// The last published state.
@@ -574,6 +582,11 @@ impl Control {
                 if self.restore_pending {
                     self.restore();
                 } else {
+                    self.renew();
+                }
+            }
+            Command::PlaylistsChanged => {
+                if !self.restore_pending {
                     self.renew();
                 }
             }
@@ -1518,7 +1531,7 @@ mod tests {
         let s = wait(&p, "queued", |s| s.last_command >= cmd);
         assert_eq!(ids(&s), [41, 41, 31, 32]);
         shared.edited.store(true, Ordering::SeqCst);
-        let cmd = p.library_changed();
+        let cmd = p.playlists_changed();
         let s = wait(&p, "renewed", |s| s.last_command >= cmd);
         assert_eq!(ids(&s), [41, 31, 32]);
         // Deleted, it stays as it was.

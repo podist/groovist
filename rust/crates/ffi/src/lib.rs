@@ -583,7 +583,7 @@ impl App {
     /// If SQLite fails.
     pub fn rename_playlist(&self, id: i64, name: &str) -> Result<(), AppError> {
         self.db().rename_playlist(id, name)?;
-        self.with_player(0, Player::library_changed);
+        self.with_player(0, Player::playlists_changed);
         Ok(())
     }
 
@@ -608,7 +608,7 @@ impl App {
             })
             .collect();
         let added = self.db().add_to_playlist(id, &items)?;
-        self.with_player(0, Player::library_changed);
+        self.with_player(0, Player::playlists_changed);
         Ok(added)
     }
 
@@ -622,7 +622,7 @@ impl App {
     )]
     pub fn remove_playlist_entries(&self, id: i64, entries: Vec<i64>) -> Result<(), AppError> {
         self.db().remove_entries(id, &entries)?;
-        self.with_player(0, Player::library_changed);
+        self.with_player(0, Player::playlists_changed);
         Ok(())
     }
 
@@ -641,7 +641,7 @@ impl App {
         up: bool,
     ) -> Result<(), AppError> {
         self.db().move_entries(id, &entries, up)?;
-        self.with_player(0, Player::library_changed);
+        self.with_player(0, Player::playlists_changed);
         Ok(())
     }
 
