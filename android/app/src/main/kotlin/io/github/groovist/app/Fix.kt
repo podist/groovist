@@ -184,7 +184,7 @@ private fun change(
 
 /** “Band · 2001 · GB · CD · 11 tracks · lengths within 2 s”. */
 @Composable
-private fun candidateLine(c: FixCandidate): String {
+internal fun candidateLine(c: FixCandidate): String {
     val parts = mutableListOf<String>()
     if (c.artist.isNotEmpty()) parts += c.artist
     if (c.date.isNotEmpty()) parts += c.date
@@ -213,7 +213,7 @@ private fun failure(e: NetException?): String =
     )
 
 @Composable
-private fun Note(
+internal fun Note(
     text: String,
     color: androidx.compose.ui.graphics.Color = Palette.secondary,
 ) {

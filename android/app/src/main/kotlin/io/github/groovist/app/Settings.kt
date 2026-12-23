@@ -60,6 +60,7 @@ fun SettingsScreen(
     scanner: Scanner,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
+    openFixAll: () -> Unit,
 ) {
     // A list picker covers the settings while open.
     var picker by remember { mutableStateOf<Picker?>(null) }
@@ -84,7 +85,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(Space.sectionGap))
                 LookSection { picker = it }
             }
-            OnlineSection(core, openRequestLog)
+            OnlineSection(core, openRequestLog, openFixAll)
             AndroidAutoSection { autoHelp = true }
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)

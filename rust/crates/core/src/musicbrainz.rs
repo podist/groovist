@@ -315,6 +315,25 @@ pub fn release(body: &[u8]) -> Result<Release, ParseError> {
     })
 }
 
+/// The fields whose absence from a track's tags makes its album one `fix all` looks at.
+pub const GAP_FIELDS: [&str; 5] = [
+    "MUSICBRAINZ_ALBUMID",
+    "ALBUMARTIST",
+    "DATE",
+    "TRACKNUMBER",
+    crate::write::COVER,
+];
+
+/// An album with a gap a match could fill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GapAlbum {
+    pub id: i64,
+    /// One of its tracks, which finds it again once albums regroup.
+    pub track: i64,
+    pub title: String,
+    pub artist: String,
+}
+
 /// An album's track as matching sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalTrack {
@@ -471,6 +490,36 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
 }
 
 impl Db {
+    /// The albums `fix all` looks at (MET-6): those with a title (to search by) where some
+    /// track lacks one of [`GAP_FIELDS`] from its tags (a value from its path doesn't
+    /// count), by title.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn albums_with_gaps(&self) -> Result<Vec<GapAlbum>, DbError> {
+        let wanted = GAP_FIELDS.map(|f| format!("'{f}'")).join(", ");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT a.id, MIN(t.id), a.title, a.artist FROM library.album a
+             JOIN library.track t ON t.album_id = a.id
+             WHERE a.title <> ''
+             GROUP BY a.id
+             HAVING SUM((SELECT COUNT(DISTINCT g.field) FROM library.tag g
+                         WHERE g.track_id = t.id AND g.inferred = 0
+                           AND g.field IN ({wanted})) < {}) > 0
+             ORDER BY a.title COLLATE NOCASE, a.id",
+            GAP_FIELDS.len()
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok(GapAlbum {
+                id: r.get(0)?,
+                track: r.get(1)?,
+                title: r.get(2)?,
+                artist: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Album `album`'s tracks as matching sees them.
     ///
     /// # Errors
@@ -669,5 +718,37 @@ mod tests {
         assert_eq!(numbers, [1, 2]);
         assert_eq!(tracks[0].duration_ms, 1000);
         assert_eq!(tracks[0].value("ARTIST"), "Y");
+        // Both lack an album ID, album artist, date and cover: the album has gaps.
+        let gaps = db.albums_with_gaps().unwrap();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!((gaps[0].id, gaps[0].title.as_str()), (album, "X"));
+        assert_eq!(gaps[0].track, tracks[0].id);
+        // Filled in on every track: no gaps left.
+        let tx = db.conn.transaction().unwrap();
+        for t in &tracks {
+            for (f, v) in [
+                ("MUSICBRAINZ_ALBUMID", "r"),
+                ("ALBUMARTIST", "Y"),
+                ("DATE", "2001"),
+                (crate::write::COVER, "00"),
+            ] {
+                tx.execute(
+                    "INSERT INTO library.tag (track_id, field, ord, value, inferred)
+                     VALUES (?1, ?2, 0, ?3, 0)",
+                    params![t.id, f, v],
+                )
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        assert_eq!(db.albums_with_gaps().unwrap(), []);
+        // A value from its path isn't one from its tags.
+        db.conn
+            .execute(
+                "UPDATE library.tag SET inferred = 1 WHERE field = 'DATE' AND track_id = ?1",
+                [tracks[1].id],
+            )
+            .unwrap();
+        assert_eq!(db.albums_with_gaps().unwrap().len(), 1);
     }
 }

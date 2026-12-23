@@ -25,6 +25,7 @@ use groovist_core::waveform::Levels;
 mod details;
 mod edit;
 mod fix;
+mod fix_all;
 mod gain;
 mod health;
 mod net;
@@ -461,6 +462,8 @@ pub struct App {
     wave_calls: AtomicU64,
     /// Online requests' fetcher and rate.
     net: net::Net,
+    /// The `fix all` run.
+    fix_all: fix_all::FixAll,
 }
 
 #[uniffi::export]
@@ -489,6 +492,7 @@ impl App {
             waves: Mutex::new(Vec::new()),
             wave_calls: AtomicU64::new(0),
             net: net::Net::default(),
+            fix_all: fix_all::FixAll::default(),
         })
     }
 
