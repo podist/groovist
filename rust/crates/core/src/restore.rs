@@ -4,11 +4,18 @@
 //! track reference is matched to the library by path, else by content hash (a moved or
 //! renamed file, or a folder picked from a new place), and moved references are rewritten
 //! so later lookups find them by path. The report says how much was found.
+//!
+//! Export and import (BAK-6) carry the same data in a file the user keeps: an export is a
+//! copy of `userdata.db`; an import replaces the playlists, edits and settings with the
+//! file's, then rematches as after a restore. The queue and the folders stay as they are.
 
-use rusqlite::params;
+use std::path::Path;
 
-use crate::db::{Db, DbError};
-use crate::playlist::Found;
+use rusqlite::{Connection, OpenFlags, params};
+
+use crate::db::{Db, DbError, USERDATA, migrate};
+use crate::playlist::{Found, LAST_ID};
+use crate::queue_store::drop_unreferenced;
 
 /// What the rematch found (BAK-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +100,104 @@ impl Db {
         }
         tx.commit()?;
         self.report()
+    }
+
+    /// Writes the user's data to `path`, a new file (BAK-6).
+    ///
+    /// # Errors
+    /// If SQLite fails, or `path` exists.
+    pub fn export_userdata(&self, path: &Path) -> Result<(), DbError> {
+        self.conn
+            .execute("VACUUM main INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Replaces the playlists, edits and settings with those of the export at `path`
+    /// (BAK-6), which is migrated in place: pass a copy. Its playlists get new ids, so a
+    /// queued playlist doesn't turn into another.
+    ///
+    /// # Errors
+    /// [`DbError::NotAnExport`] if `path` isn't one; [`DbError::TooNew`] if a newer
+    /// groovist wrote it; else if SQLite fails (nothing is changed).
+    pub fn import_userdata(&mut self, path: &Path) -> Result<(), DbError> {
+        {
+            let file = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let tables: i64 = file
+                .query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE type = 'table'
+                     AND name IN ('playlist', 'playlist_entry', 'track_ref', 'edit', 'setting')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|_| DbError::NotAnExport)?;
+            if tables != 5 {
+                return Err(DbError::NotAnExport);
+            }
+            migrate(&file, "main", USERDATA)?;
+        }
+        self.conn
+            .execute("ATTACH DATABASE ?1 AS import", [path.to_string_lossy()])?;
+        let imported = self.import_attached();
+        self.conn.execute("DETACH DATABASE import", [])?;
+        imported
+    }
+
+    fn import_attached(&mut self) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        // New ids above every one used here (as `create_playlist` gives them).
+        let base: i64 = tx.query_row(
+            "SELECT max(coalesce((SELECT max(id) FROM playlist), 0),
+                        coalesce((SELECT CAST(value AS INTEGER) FROM setting WHERE key = ?1), 0))",
+            [LAST_ID],
+            |r| r.get(0),
+        )?;
+        tx.execute_batch(
+            "DELETE FROM playlist;
+             DELETE FROM edit;
+             INSERT INTO track_ref (folder, rel_path, content_hash)
+             SELECT folder, rel_path, content_hash FROM import.track_ref
+             WHERE id IN (SELECT track_ref_id FROM import.playlist_entry
+                          UNION SELECT track_ref_id FROM import.edit)
+             ON CONFLICT (folder, rel_path)
+             DO UPDATE SET content_hash = coalesce(track_ref.content_hash, excluded.content_hash);",
+        )?;
+        tx.execute(
+            "INSERT INTO playlist (id, name, created_at)
+             SELECT ?1 + id, name, created_at FROM import.playlist",
+            [base],
+        )?;
+        tx.execute(
+            "INSERT INTO playlist_entry
+               (playlist_id, position, kind, track_ref_id, title, artist, mb_release_id)
+             SELECT ?1 + e.playlist_id, e.position, e.kind, l.id, e.title, e.artist,
+                    e.mb_release_id
+             FROM import.playlist_entry e
+             JOIN import.track_ref r ON r.id = e.track_ref_id
+             JOIN track_ref l ON l.folder = r.folder AND l.rel_path = r.rel_path",
+            [base],
+        )?;
+        tx.execute_batch(
+            "INSERT INTO edit (track_ref_id, field, value, original, written, edited_at)
+             SELECT l.id, e.field, e.value, e.original, e.written, e.edited_at
+             FROM import.edit e
+             JOIN import.track_ref r ON r.id = e.track_ref_id
+             JOIN track_ref l ON l.folder = r.folder AND l.rel_path = r.rel_path;",
+        )?;
+        tx.execute("DELETE FROM setting WHERE key <> ?1", [LAST_ID])?;
+        tx.execute(
+            "INSERT INTO setting (key, value)
+             SELECT key, value FROM import.setting WHERE key <> ?1",
+            [LAST_ID],
+        )?;
+        tx.execute(
+            "INSERT INTO setting (key, value)
+             SELECT ?1, ?2 + max(id) FROM import.playlist HAVING count(*) > 0
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![LAST_ID, base],
+        )?;
+        drop_unreferenced(&tx)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// How many playlist entries and edits the library has now.
@@ -338,6 +443,135 @@ mod tests {
             )
             .unwrap();
         assert!(bytes < 5_000_000, "{bytes} bytes");
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("groovist-restore-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(db: &Db) -> Vec<(i64, String)> {
+        db.playlists()
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect()
+    }
+
+    #[test]
+    fn an_export_imports_into_another_install() {
+        let dir = temp("export");
+        // The old phone: a playlist with an album and a track, an edit and a setting.
+        let mut old = Db::open_in_memory().unwrap();
+        library(&mut old, "old", "");
+        let p = old.create_playlist("trip", 1).unwrap();
+        let one: i64 = old
+            .conn
+            .query_row(
+                "SELECT id FROM library.album WHERE title = 'One'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        old.add_to_playlist(p, &[Item::Album(one), Item::Track(track(&old, "s/1.flac"))])
+            .unwrap();
+        old.conn
+            .execute(
+                "INSERT INTO edit (track_ref_id, field, value, edited_at)
+                 SELECT id, 'GENRE', '[\"x\"]', 0 FROM track_ref WHERE rel_path = 's/1.flac'",
+                [],
+            )
+            .unwrap();
+        old.set_setting("accent", "lime").unwrap();
+        let file = dir.join("groovist.db");
+        old.export_userdata(&file).unwrap();
+        // Not over a file that's there.
+        assert!(old.export_userdata(&file).is_err());
+
+        // The new phone: its music elsewhere, a playlist of its own (made and deleted, so
+        // ids 1 and 2 are spent), and a setting of its own.
+        let mut new = Db::open_in_memory().unwrap();
+        library(&mut new, "new", "Music/");
+        let mine = new.create_playlist("mine", 1).unwrap();
+        new.delete_playlist(mine).unwrap();
+        new.create_playlist("mine too", 1).unwrap();
+        new.set_setting("album_sort", "year").unwrap();
+        new.import_userdata(&file).unwrap();
+        assert_eq!(names(&new), [(3, "trip".to_owned())]);
+        assert_eq!(new.setting("accent").unwrap().as_deref(), Some("lime"));
+        assert_eq!(new.setting("album_sort").unwrap(), None);
+        // The next playlist made comes after the imported ones.
+        assert_eq!(new.create_playlist("next", 2).unwrap(), 4);
+        // Found by album identity and hash; the rematch rewrites them to their new paths.
+        let r = new.rematch().unwrap();
+        assert_eq!(
+            (r.entries, r.matched_entries, r.edits, r.matched_edits),
+            (2, 2, 1, 1)
+        );
+        assert!(
+            new.playlist_page(3)
+                .unwrap()
+                .unwrap()
+                .entries
+                .iter()
+                .all(|e| !e.missing)
+        );
+
+        // An empty export: no playlists, and the id counter stays.
+        let empty = dir.join("empty.db");
+        Db::open_in_memory()
+            .unwrap()
+            .export_userdata(&empty)
+            .unwrap();
+        new.import_userdata(&empty).unwrap();
+        assert_eq!(names(&new), []);
+        assert_eq!(new.create_playlist("after", 3).unwrap(), 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_not_an_export_is_refused() {
+        let dir = temp("refused");
+        let mut db = Db::open_in_memory().unwrap();
+        db.create_playlist("kept", 1).unwrap();
+        let text = dir.join("notes.txt");
+        std::fs::write(
+            &text,
+            "not a database at all, just some text to fill a page",
+        )
+        .unwrap();
+        assert!(matches!(
+            db.import_userdata(&text),
+            Err(DbError::NotAnExport)
+        ));
+        let other = dir.join("other.db");
+        Connection::open(&other)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (x)")
+            .unwrap();
+        assert!(matches!(
+            db.import_userdata(&other),
+            Err(DbError::NotAnExport)
+        ));
+        let newer = dir.join("newer.db");
+        db.export_userdata(&newer).unwrap();
+        Connection::open(&newer)
+            .unwrap()
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+        assert!(matches!(
+            db.import_userdata(&newer),
+            Err(DbError::TooNew { .. })
+        ));
+        assert!(matches!(
+            db.import_userdata(&dir.join("gone.db")),
+            Err(DbError::Sql(_))
+        ));
+        assert_eq!(names(&db), [(1, "kept".to_owned())]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

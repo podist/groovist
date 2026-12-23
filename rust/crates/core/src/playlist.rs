@@ -528,7 +528,7 @@ fn mix(seed: u64, entry: i64) -> u64 {
 const MOSAIC: usize = 4;
 
 /// The setting holding the last playlist id given out.
-const LAST_ID: &str = "playlist_last_id";
+pub(crate) const LAST_ID: &str = "playlist_last_id";
 
 #[cfg(test)]
 mod tests {

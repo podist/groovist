@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,7 +44,9 @@ import io.github.groovist.app.core.exportCrashReports
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 
 /** Settings (design notes, "Settings"), in sections: library, playback and crash reports so far. */
 @Composable
@@ -50,9 +54,12 @@ fun SettingsScreen(
     crashDir: String,
     core: App,
     scanner: Scanner,
+    imported: () -> Unit,
 ) {
     // A list picker covers the settings while open.
     var picker by remember { mutableStateOf<Picker?>(null) }
+    // Bumped by an import: the sections read their settings again.
+    var imports by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -63,10 +70,16 @@ fun SettingsScreen(
             BasicText(stringResource(R.string.settings), style = Type.title)
             Spacer(Modifier.height(Space.rowGap))
             LibrarySection(scanner)
+            DataRows(core, scanner) {
+                imports++
+                imported()
+            }
             Spacer(Modifier.height(Space.sectionGap))
-            PlaybackSection(core) { picker = it }
-            Spacer(Modifier.height(Space.sectionGap))
-            LookSection { picker = it }
+            key(imports) {
+                PlaybackSection(core) { picker = it }
+                Spacer(Modifier.height(Space.sectionGap))
+                LookSection { picker = it }
+            }
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
         }
@@ -266,6 +279,140 @@ internal fun folderName(key: String): String {
     return id.substringAfter(':').ifEmpty { id }
 }
 
+/**
+ * Export and import of the library data (BAK-6): playlists, edits and settings, to and from
+ * a file the user picks through the system's file picker. Import replaces them, so it asks
+ * for a second tap; then its entries are matched to the library as after a restore.
+ */
+@Composable
+private fun DataRows(
+    core: App,
+    scanner: Scanner,
+    imported: () -> Unit,
+) {
+    // The app's context, not the activity's: the copy can outlast this screen.
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    var exported by remember { mutableStateOf<String?>(null) }
+    var importedValue by remember { mutableStateOf<String?>(null) }
+
+    /** Runs [work] off the main thread unless an export or import is already running. */
+    fun once(work: () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { work() }
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val save =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DATA_TYPE)) { uri ->
+            if (uri != null) once { exported = exportData(context, core, uri) }
+        }
+    val open =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            once {
+                val failure = importData(context, core, uri)
+                importedValue = failure ?: context.getString(R.string.data_imported)
+                if (failure == null) {
+                    (context as? GroovistApplication)?.look?.value =
+                        Look(
+                            accentOf(runCatching { core.setting(ACCENT_KEY) }.getOrNull()),
+                            runCatching { core.setting(ARTWORK_ACCENT_KEY) }.getOrNull() == ON,
+                        )
+                    scanner.imported()
+                    scope.launch { imported() }
+                }
+            }
+        }
+    SettingRow(stringResource(R.string.data_export), exported ?: stringResource(R.string.data_export_value)) {
+        confirming = false
+        if (!busy) save.launch(context.getString(R.string.data_file_name, LocalDate.now().toString()))
+    }
+    val importValue =
+        when {
+            confirming -> stringResource(R.string.data_import_confirm)
+            else -> importedValue ?: stringResource(R.string.data_import_value)
+        }
+    SettingRow(stringResource(R.string.data_import), importValue) {
+        if (!confirming) {
+            confirming = true
+            return@SettingRow
+        }
+        confirming = false
+        if (!busy) open.launch(arrayOf("*/*"))
+    }
+}
+
+/** Writes the library data to [uri], just created by the file picker; deleted again on failure. What to show. */
+private fun exportData(
+    context: Context,
+    core: App,
+    uri: Uri,
+): String {
+    val resolver = context.contentResolver
+    val temp = File(context.cacheDir, "export.db")
+    temp.delete()
+    val failure =
+        try {
+            core.exportUserdata(temp.path)
+            // "wt": some providers don't truncate on "w", leaving an older, longer file's tail.
+            val out = resolver.openOutputStream(uri, "wt") ?: throw IOException(uri.toString())
+            out.use { o -> temp.inputStream().use { it.copyTo(o) } }
+            return context.getString(R.string.data_exported)
+        } catch (e: AppException) {
+            e
+        } catch (e: IOException) {
+            e
+        } catch (e: SecurityException) {
+            e
+        } catch (e: IllegalArgumentException) {
+            e
+        } finally {
+            temp.delete()
+        }
+    try {
+        DocumentsContract.deleteDocument(resolver, uri)
+    } catch (_: Exception) {
+        // Best effort: the provider may not allow it.
+    }
+    return context.getString(R.string.crash_failed, failure.message.orEmpty())
+}
+
+/** Replaces the library data with that of the export at [uri]. Null if done, else what went wrong. */
+private fun importData(
+    context: Context,
+    core: App,
+    uri: Uri,
+): String? {
+    // A copy: the import migrates it in place, and SQLite needs a real file.
+    val temp = File(context.cacheDir, "import.db")
+    return try {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException(uri.toString())
+        input.use { i -> temp.outputStream().use { i.copyTo(it) } }
+        core.importUserdata(temp.path)
+        null
+    } catch (_: AppException.NotAnExport) {
+        context.getString(R.string.data_not_export)
+    } catch (_: AppException.TooNew) {
+        context.getString(R.string.data_too_new)
+    } catch (e: AppException) {
+        context.getString(R.string.crash_failed, e.message.orEmpty())
+    } catch (e: IOException) {
+        context.getString(R.string.crash_failed, e.message.orEmpty())
+    } catch (e: SecurityException) {
+        context.getString(R.string.crash_failed, e.message.orEmpty())
+    } finally {
+        temp.delete()
+    }
+}
+
 /** What the crash rows last did, shown in place of their usual value. */
 private sealed interface CrashResult {
     data object Exported : CrashResult
@@ -398,6 +545,9 @@ private const val TAG = "groovist"
 
 private const val CRASH_TYPE = "text/plain"
 private const val CRASH_NAME = "groovist-crashes.txt"
+
+/** An export: SQLite, which no other app opens on its own. */
+private const val DATA_TYPE = "application/octet-stream"
 
 @Composable
 private fun SectionTitle(text: String) {

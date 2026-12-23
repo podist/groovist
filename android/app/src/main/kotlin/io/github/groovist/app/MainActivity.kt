@@ -367,7 +367,10 @@ private fun Screens(
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner)
+        if (settings) {
+            val playlists = LocalPlaylists.current
+            SettingsScreen(crashDir, core, scanner) { playlists?.refresh() }
+        }
     }
 }
 

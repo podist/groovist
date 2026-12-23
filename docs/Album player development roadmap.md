@@ -113,7 +113,7 @@ M4 adds playlists and makes sure everything the user creates survives a reinstal
 - Playlists with album and track entries: create, rename, delete, add, reorder, remove, missing-file handling. Model done 2026-12-22 (`core/src/playlist.rs`): entries stored as the queue stores albums (identity and an anchor track) or as a `track_ref`, so they follow rescans and moved files; missing ones stay, marked, until removed; `move up`/`move down` of a selection; the list's mosaic covers and lengths. Screens done 2026-12-22: the `playlists` page (mosaic, name, “N items · length”, `new playlist`), the playlist page and `add to playlist` from albums, selections and tracks.
 - `play`, `shuffle songs` and `shuffle albums` on playlists. Player done 2026-12-22: `play`, `play next`, `add to queue` and both shuffles on a playlist, saved with the queue; the queue screen labels its block `playlist`.
 - Backup and device-to-device transfer of user data; the restore screen that asks for folders again; rematching by path, then content hash; the match report. Done 2026-12-22 (`core/src/restore.rs`, `Setup.kt`): only `userdata.db` is backed up, and its rollback journal keeps the file consistent between commits (BAK-3); 500 playlists of 30 tracks plus 2,000 edits measure 4.6 MB (BAK-2, a test); passed with `bmgr` on the emulator: backup, uninstall, reinstall, restore, re-pick, then every playlist entry found and the queue back at its place.
-- Export and import of library data to a file.
+- Export and import of library data to a file. Done 2026-12-22 (`core/src/restore.rs`, settings → library): the export is a copy of `userdata.db`; the import replaces playlists, edits and settings, then rematches as after a restore.
 
 Closes: PLS-1 to PLS-4, QUE-4, QUE-5 and QUE-6 (playlists), BAK-1 to BAK-7.
 
@@ -121,7 +121,7 @@ Closes: PLS-1 to PLS-4, QUE-4, QUE-5 and QUE-6 (playlists), BAK-1 to BAK-7.
 
 - [x] Backup, uninstall, reinstall and restore with `bmgr` bring back every playlist and edit, with a correct match report. (Emulator 2026-12-22; edits have no screen until M6, so they're covered by tests only.)
 - [x] The same passes after moving the music folder to a different location. (Emulator 2026-12-22: `Music/` to `Download/`, every entry found by hash.)
-- [ ] Export from one install and import into a fresh one reproduce the library data.
+- [x] Export from one install and import into a fresh one reproduce the library data. (Emulator 2026-12-22: export, clear the app's data, pick the folder, import; the playlist and ReplayGain mode came back, 1 of 1 entry found.)
 
 ## M5 Android Auto
 

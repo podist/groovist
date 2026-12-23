@@ -163,6 +163,22 @@ class Scanner(
     fun permitted(folder: MusicFolder): Boolean =
         context.contentResolver.persistedUriPermissions.any { it.uri.toString() == folder.treeUri && it.isReadPermission }
 
+    /**
+     * After an import (BAK-6): its playlists and edits are matched to the library as after a
+     * restore, once a scan has run; its settings are read again.
+     */
+    fun imported() {
+        scope.launch {
+            try {
+                core.setSetting(REMATCH, REMATCH_PENDING)
+                mutableShowUnknown.value = core.showUnknown()
+            } catch (_: AppException) {
+                // The scan's own failure says more.
+            }
+            scan()
+        }
+    }
+
     fun dismissReport() {
         mutableReport.value = null
     }
