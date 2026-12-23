@@ -586,7 +586,7 @@ private fun ConfirmDialog(
 
 /** [content] over the whole screen, wherever it's called from; back dismisses it. */
 @Composable
-private fun FullScreen(
+internal fun FullScreen(
     dismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {

@@ -30,6 +30,8 @@ pub enum BlockKind {
         albums: Vec<bool>,
         starts: Vec<usize>,
     },
+    /// One song alone, put in from search; it plays with track gain.
+    Track,
 }
 
 /// One block: what it is and its tracks in play order.
@@ -44,12 +46,12 @@ pub struct Block {
 impl Block {
     /// Whether ReplayGain's smart mode uses album gain for its track `track`: album blocks
     /// (and those of `shuffle albums`) and a playlist's album entries play as albums; a song
-    /// shuffle and a playlist's single tracks as single tracks.
+    /// shuffle, a playlist's single tracks and a lone song as single tracks.
     #[must_use]
     pub fn in_album(&self, track: usize) -> bool {
         match &self.kind {
             BlockKind::Album(_) => true,
-            BlockKind::Shuffle(_) => false,
+            BlockKind::Shuffle(_) | BlockKind::Track => false,
             BlockKind::Playlist { albums, .. } => albums.get(track).copied().unwrap_or(false),
         }
     }
@@ -392,7 +394,7 @@ mod tests {
             .iter()
             .map(|b| match b.kind {
                 BlockKind::Album(a) => a,
-                BlockKind::Shuffle(_) | BlockKind::Playlist { .. } => 0,
+                BlockKind::Shuffle(_) | BlockKind::Playlist { .. } | BlockKind::Track => 0,
             })
             .collect();
         (ids, q.current().map(|(_, t)| t))

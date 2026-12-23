@@ -4,7 +4,8 @@
 //!
 //! Albums are stored by identity (release ID, else title and album artist), with an anchor
 //! track as a fallback, so a queued album follows its album through rescans and regrouping.
-//! A song shuffle isn't saved: it lasts until the app closes, and a restart goes on from the
+//! A song queued alone (from search) is stored as a `track_ref`, found again by path or content
+//! hash. A song shuffle isn't saved: it lasts until the app closes, and a restart goes on from the
 //! next album block. The current track is stored as a `track_ref` (folder and path, with the content hash to find
 //! a moved file), so playback resumes on that song even if tracks before it came or went.
 
@@ -140,6 +141,43 @@ impl Db {
         })
     }
 
+    /// Track `id` alone, as a block; `None` if it's gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_block(&self, id: i64) -> Result<Option<NewBlock>, DbError> {
+        let found: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM library.track WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(found.map(|id| NewBlock {
+            kind: BlockKind::Track,
+            tracks: vec![id],
+        }))
+    }
+
+    /// Queued song block `block` (track `track` when queued) as the library has it now: the
+    /// song its saved row names, by path or content hash (an id alone can't be trusted: one
+    /// freed by a removed file goes to the next file stored); `track` itself only for a block
+    /// not saved yet. `None` if it's gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_now(&self, block: u64, track: i64) -> Result<Option<NewBlock>, DbError> {
+        let Some(&row) = self.saved_rows.get(&block) else {
+            return self.track_block(track);
+        };
+        match saved_blocks(&self.conn, Some(row))?.first() {
+            Some(saved) => match self.track_of(&saved.album.anchor)? {
+                Some(id) => self.track_block(id),
+                None => Ok(None),
+            },
+            None => Ok(None),
+        }
+    }
+
     /// Tracks `ids` as the player shows them, in that order; ones gone are left out.
     ///
     /// # Errors
@@ -200,6 +238,10 @@ impl Db {
                  FROM library.album WHERE id = ?3
                  RETURNING id",
             )?;
+            let mut song = tx.prepare_cached(
+                "INSERT INTO queue_block (position, kind, track_ref_id) VALUES (?1, 'track', ?2)
+                 RETURNING id",
+            )?;
             // One deleted since it was queued isn't saved.
             let mut playlist = tx.prepare_cached(
                 "INSERT INTO queue_block (position, kind, playlist_id, seed)
@@ -231,6 +273,10 @@ impl Db {
                     BlockKind::Playlist { id, seed, .. } => playlist
                         .query_row(params![int(position), id, seed.map(signed)], |r| r.get(0))
                         .optional()?,
+                    BlockKind::Track => match track_ref(&tx, block.tracks[0])? {
+                        Some(r) => Some(song.query_row(params![int(position), r], |r| r.get(0))?),
+                        None => None,
+                    },
                     BlockKind::Shuffle(_) => None,
                 };
                 // A block gone from the library since it was queued isn't saved.
@@ -322,6 +368,10 @@ impl Db {
                         .playlist_block(id, saved.seed.map(unsigned))?
                         .into_iter()
                         .collect(),
+                    None => Vec::new(),
+                },
+                "track" => match self.track_of(&saved.album.anchor)? {
+                    Some(id) => self.track_block(id)?.into_iter().collect(),
                     None => Vec::new(),
                 },
                 _ => Vec::new(),
@@ -673,7 +723,8 @@ pub(crate) struct AlbumKey {
     pub(crate) anchor: Ref,
 }
 
-/// A `queue_block` row with its album, if it's an album block.
+/// A `queue_block` row with its album, if it's an album block (a song block's song is the
+/// album's anchor).
 struct SavedBlock {
     id: i64,
     kind: String,
@@ -864,7 +915,7 @@ mod tests {
                 .iter()
                 .map(|b| match b.kind {
                     BlockKind::Album(a) => a,
-                    BlockKind::Shuffle(_) | BlockKind::Playlist { .. } => 0,
+                    BlockKind::Shuffle(_) | BlockKind::Playlist { .. } | BlockKind::Track => 0,
                 })
                 .collect(),
         );
@@ -1306,6 +1357,57 @@ mod tests {
             .execute("DELETE FROM library.track WHERE album_id = ?1", [two])
             .unwrap();
         assert_eq!(db.album_now(0, two, &tracks).unwrap(), None);
+    }
+
+    #[test]
+    fn a_song_alone_is_saved_and_follows_its_file() {
+        let mut db = library();
+        let song = track(&db, "two/2.flac");
+        assert_eq!(db.track_block(-1).unwrap(), None);
+        let block = db.track_block(song).unwrap().unwrap();
+        assert_eq!(
+            (block.kind.clone(), block.tracks.clone()),
+            (BlockKind::Track, vec![song])
+        );
+        let mut q = Queue::default();
+        q.play(db.album_blocks(&[album(&db, "One")]).unwrap(), 0);
+        q.add(vec![block]);
+        db.save_queue(&q, 0).unwrap();
+        let (loaded, _) = db.load_queue().unwrap();
+        assert_eq!(shape(&loaded), shape(&q));
+        // Still there: the same block.
+        let id = loaded.blocks()[1].id;
+        assert_eq!(db.track_now(id, song).unwrap().unwrap().tracks, [song]);
+        // Its file moved: a new id, found by its content hash; while queued, and on a load.
+        db.conn
+            .execute_batch(&format!(
+                "INSERT INTO library.track (id, folder, rel_path, size, mtime_ms, album_id, number,
+                                            content_hash)
+                 SELECT 9000, 'f', 'moved/2.flac', 1, 1, album_id, number, content_hash
+                 FROM library.track WHERE id = {song};
+                 DELETE FROM library.track WHERE id = {song};"
+            ))
+            .unwrap();
+        assert_eq!(db.track_now(id, song).unwrap().unwrap().tracks, [9000]);
+        // A block never saved: its track, if it's there.
+        assert_eq!(db.track_now(999, song).unwrap(), None);
+        assert_eq!(db.track_now(999, 9000).unwrap().unwrap().tracks, [9000]);
+        // Its old id given to another file: not taken for it.
+        db.conn
+            .execute_batch(&format!(
+                "INSERT INTO library.track (id, folder, rel_path, size, mtime_ms, content_hash)
+                 VALUES ({song}, 'f', 'other.flac', 1, 1, x'00');"
+            ))
+            .unwrap();
+        assert_eq!(db.track_now(id, song).unwrap().unwrap().tracks, [9000]);
+        let (loaded, _) = db.load_queue().unwrap();
+        assert_eq!(loaded.blocks()[1].tracks, [9000]);
+        // Gone: not loaded, and gone while queued.
+        db.conn
+            .execute("DELETE FROM library.track WHERE id = 9000", [])
+            .unwrap();
+        assert_eq!(db.load_queue().unwrap().0.blocks().len(), 1);
+        assert_eq!(db.track_now(id, 9000).unwrap(), None);
     }
 
     #[test]

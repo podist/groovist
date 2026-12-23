@@ -107,8 +107,8 @@ The queue is a list of blocks (album, playlist or shuffle mix), and every way of
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | QUE-1 | Playing an album (from its art, a track, or a selection) replaces the current block with that album and keeps the rest of the queue. | Must |
-| QUE-2 | `play next` inserts an album or playlist right after the current block. | Must |
-| QUE-3 | `add to queue` adds an album or playlist at the end. | Must |
+| QUE-2 | `play next` inserts an album or playlist (or, from search, a song alone) right after the current block. | Must |
+| QUE-3 | `add to queue` adds an album or playlist (or, from search, a song alone) at the end. | Must |
 | QUE-4 | `play` on a playlist replaces the current block with the playlist. | Must |
 | QUE-5 | `shuffle songs` replaces the whole queue with one block of every track in the current view (library, artist or playlist), shuffled. | Must |
 | QUE-6 | `shuffle albums` replaces the whole queue with one block per album in the current view, in random order, each played in track order. On a playlist, it shuffles the entries. | Must |

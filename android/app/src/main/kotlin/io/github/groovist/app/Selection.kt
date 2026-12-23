@@ -35,6 +35,9 @@ class Queueing(
     /** `play next` and `add to queue` on a playlist. */
     val playlistNext: (Long) -> Unit,
     val playlistAdd: (Long) -> Unit,
+    /** `play next` and `add to queue` on a song alone (from search). */
+    val trackNext: (Long) -> Unit,
+    val trackAdd: (Long) -> Unit,
 )
 
 /** Now playing is open over the screens: their back handlers stand down, so back closes it first. */

@@ -36,6 +36,7 @@ pub(crate) const USERDATA: &[&str] = &[
     include_str!("db/userdata_v1.sql"),
     include_str!("db/userdata_v2.sql"),
     include_str!("db/userdata_v3.sql"),
+    include_str!("db/userdata_v4.sql"),
 ];
 
 /// `library.db` migrations (table names qualified with `library.`).
@@ -266,7 +267,7 @@ mod tests {
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 3);
+        assert_eq!(version(&db, "main"), 4);
         assert_eq!(version(&db, "library"), 9);
     }
 
@@ -429,6 +430,50 @@ mod tests {
     }
 
     #[test]
+    fn v4_keeps_the_saved_queue() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&conn, "main", &USERDATA[..3]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO track_ref (id, folder, rel_path) VALUES (1, 'primary:Music', 'a.flac');
+             INSERT INTO queue_block (id, position, kind, track_ref_id, title, artist, mb_release_id)
+               VALUES (5, 0, 'album', 1, 'A', 'X', 'MB');
+             INSERT INTO queue_block (id, position, kind) VALUES (6, 1, 'shuffle');
+             UPDATE queue_state SET block_id = 5, track = 2, position_ms = 70;",
+        )
+        .unwrap();
+        migrate(&conn, "main", USERDATA).unwrap();
+        let state: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT block_id, track, position_ms FROM queue_state",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(state, (5, 2, 70));
+        let album: (String, String) = conn
+            .query_row(
+                "SELECT kind, mb_release_id FROM queue_block WHERE id = 5",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(album, ("album".into(), "MB".into()));
+        conn.execute(
+            "INSERT INTO queue_block (position, kind, track_ref_id) VALUES (2, 'track', 1)",
+            [],
+        )
+        .unwrap();
+        // Still cleared when its block goes.
+        conn.execute("DELETE FROM queue_block WHERE id = 5", [])
+            .unwrap();
+        let cleared: Option<i64> = conn
+            .query_row("SELECT block_id FROM queue_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cleared, None);
+    }
+
+    #[test]
     fn queue_blocks_must_say_what_they_hold() {
         let db = Db::open_in_memory().unwrap();
         db.conn
@@ -439,6 +484,7 @@ mod tests {
                    VALUES (1, 0, 'album', 1, 'A', 'X');
                  INSERT INTO queue_block (id, position, kind, playlist_id) VALUES (2, 1, 'playlist', 1);
                  INSERT INTO queue_block (id, position, kind) VALUES (3, 2, 'shuffle');
+                 INSERT INTO queue_block (id, position, kind, track_ref_id) VALUES (4, 3, 'track', 1);
                  UPDATE queue_state SET block_id = 2;",
             )
             .unwrap();
@@ -448,13 +494,14 @@ mod tests {
             "INSERT INTO queue_block (position, kind, track_ref_id, title, artist) VALUES (9, 'playlist', 1, 'A', 'X')",
             "INSERT INTO queue_block (position, kind, track_ref_id, title, artist) VALUES (9, 'shuffle', 1, 'A', 'X')",
             "INSERT INTO queue_block (position, kind) VALUES (9, 'song')",
+            "INSERT INTO queue_block (position, kind) VALUES (9, 'track')",
         ] {
             assert!(db.conn.execute(bad, []).is_err(), "{bad}");
         }
         // Deleting a playlist takes its queued block with it (and clears the current block).
         db.conn
             .execute_batch(
-                "DELETE FROM playlist WHERE id = 1; DELETE FROM queue_block WHERE id = 3;",
+                "DELETE FROM playlist WHERE id = 1; DELETE FROM queue_block WHERE id IN (3, 4);",
             )
             .unwrap();
         assert_eq!(count(&db, "SELECT count(*) FROM queue_block"), 1);

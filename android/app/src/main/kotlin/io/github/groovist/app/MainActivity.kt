@@ -207,6 +207,8 @@ private fun Home(
                 add = { core.addToQueue(it) },
                 playlistNext = { core.playPlaylistNext(it) },
                 playlistAdd = { core.addPlaylistToQueue(it) },
+                trackNext = { core.playTrackNext(it) },
+                trackAdd = { core.addTrackToQueue(it) },
             )
         }
     // Playlist edits, for every screen that makes them.
@@ -366,7 +368,7 @@ private fun Screens(
                             AlbumDetailsScreen(core, screen.id, player) { push(Screen.TrackDetails(it)) }
                         is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
-                        Screen.Search -> SearchScreen(core, !settings && i == stack.lastIndex, openAlbum, openArtist)
+                        Screen.Search -> SearchScreen(core, queueing, !settings && i == stack.lastIndex, openAlbum, openArtist)
                         is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)
                     }
                 }
