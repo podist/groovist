@@ -23,6 +23,7 @@ use groovist_core::scan;
 use groovist_core::waveform::Levels;
 
 mod details;
+mod edit;
 mod gain;
 mod player;
 
@@ -1878,6 +1879,57 @@ mod tests {
         app.regroup().unwrap();
         assert_eq!(app.wanted_art().unwrap(), []);
         assert_eq!(app.plan_scan("f", listing()).unwrap(), NONE);
+    }
+
+    #[test]
+    fn an_album_edit_renames_it_in_place_and_a_revert_restores_it() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("edits")).unwrap();
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://f".into(),
+        })
+        .unwrap();
+        app.plan_scan("f", vec![entry("A/1.flac")]).unwrap();
+        assert!(
+            app.scan_file("f", entry("A/1.flac"), data("art.flac").as_raw_fd())
+                .unwrap()
+        );
+        app.regroup().unwrap();
+        let id = app.albums(AlbumSort::Year, true).unwrap()[0].albums[0].id;
+        let track = app.album_page(id).unwrap().unwrap().tracks[0].id;
+
+        app.edit_album(id, "ALBUM", vec!["Record (Live)".into()])
+            .unwrap();
+        // Same id, new title, and the details say where it came from.
+        assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record (Live)");
+        let album = app.album_tags(id).unwrap().unwrap();
+        assert_eq!(
+            (
+                album[0].field.as_str(),
+                album[0].values.clone(),
+                album[0].edited
+            ),
+            ("ALBUM", Some(vec!["Record (Live)".to_owned()]), 1)
+        );
+        let tags = app.track_tags(track).unwrap().unwrap();
+        let tag = tags.iter().find(|t| t.field == "ALBUM").unwrap();
+        assert_eq!(
+            tag.source,
+            edit::TagSource::Library {
+                file: vec!["Record".into()]
+            }
+        );
+        assert_eq!(tags[0].group, edit::TagGroup::Tags);
+
+        app.edit_track(track, "GENRE", vec!["Jazz".into()]).unwrap();
+        app.revert_track(track, Some("GENRE".into())).unwrap();
+        app.revert_album(id, None).unwrap();
+        assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record");
+        let tags = app.track_tags(track).unwrap().unwrap();
+        assert!(tags.iter().all(|t| t.source == edit::TagSource::File));
+        assert_eq!(app.track_tags(-1).unwrap(), None);
+        assert_eq!(app.album_tags(-1).unwrap(), None);
     }
 
     #[test]

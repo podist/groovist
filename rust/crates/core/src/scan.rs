@@ -386,6 +386,8 @@ impl Db {
             |r| r.get(0),
         )?;
         tx.execute("DELETE FROM library.tag WHERE track_id = ?1", [id])?;
+        // Read afresh: the next regroup lays the user's edits over it again.
+        tx.execute("DELETE FROM library.file_tag WHERE track_id = ?1", [id])?;
         {
             let mut insert = tx.prepare(
                 "INSERT INTO library.tag (track_id, field, ord, value, inferred)

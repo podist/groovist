@@ -369,6 +369,7 @@ impl Db {
         self.search = None;
         let tx = self.conn.transaction()?;
         forget_unpicked(&tx)?;
+        crate::edit::sync(&tx)?;
         let tracks = load(&tx)?;
         // A hidden unknown album's tracks are in no album: no page, list or search has them.
         let show_unknown = shows_unknown(&tx)?;
