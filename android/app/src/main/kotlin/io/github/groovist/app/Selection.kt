@@ -110,12 +110,16 @@ internal fun SelectionBar(
     }
 }
 
-/** `⋮` at the top right: `shuffle albums` and `shuffle songs` of [artist]'s, or the library (QUE-5, QUE-6). */
+/**
+ * `⋮`: `shuffle albums` and `shuffle songs` of [artist]'s, or the library (QUE-5, QUE-6). [up]: at
+ * the foot, its menu rises.
+ */
 @Composable
 fun ShuffleMenu(
     artist: Long?,
     queueing: Queueing,
     modifier: Modifier = Modifier,
+    up: Boolean = false,
 ) {
     MoreMenu(
         listOf(
@@ -123,19 +127,21 @@ fun ShuffleMenu(
             stringResource(R.string.shuffle_songs) to { queueing.play(PlayRequest.Shuffle(songs = true, artist)) },
         ),
         modifier,
+        up,
     )
 }
 
-/** `⋮`, dropping a menu of [actions] under it. */
+/** `⋮`, dropping a menu of [actions] under it, or, [up], raising it above. */
 @Composable
 fun MoreMenu(
     actions: List<Pair<String, () -> Unit>>,
     modifier: Modifier = Modifier,
+    up: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
-    // The menu drops from this box, under the button.
+    // The menu opens from this box, by the button.
     Box(modifier) {
         MoreButton(Modifier) { open = true }
-        if (open) Menu(actions, inset = 0.dp) { open = false }
+        if (open) Menu(actions, inset = 0.dp, up = up) { open = false }
     }
 }
