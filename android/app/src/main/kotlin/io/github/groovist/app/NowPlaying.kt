@@ -30,10 +30,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -78,6 +81,8 @@ import io.github.groovist.app.core.PlayerState
 import io.github.groovist.app.core.QueueTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -186,6 +191,23 @@ fun NowPlayingScreen(
     val path = signalPath(core, player) { it == track.id }
     var menu by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Scrub?>(null) }
+    // The waveform in place of the seek line (PLY-13), shown or hidden from `⋮` and kept.
+    var waveform by remember { mutableStateOf(false) }
+    LaunchedEffect(core) {
+        waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == WAVEFORM_SHOWN }
+    }
+    // Decoded in Rust once a track (a while for a long one): the line until then.
+    val peaks by produceState<List<Float>?>(null, track.id, waveform) {
+        // Not the last track's while this one decodes.
+        value = null
+        value =
+            if (waveform) {
+                withContext(Dispatchers.IO) { runCatching { core.waveform(track.id, WAVE_BINS) }.getOrNull()?.takeIf { it.isNotEmpty() } }
+            } else {
+                null
+            }
+    }
+    val scope = rememberCoroutineScope()
     // `now playing · queue` (the user's choice): the queue is part of the player. Opens on now
     // playing every time.
     val pivot = rememberPivotState(PLAYER_PAGES, 0)
@@ -282,7 +304,7 @@ fun NowPlayingScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            SeekBar(now, controls, scrub) { scrub = it }
+                            SeekBar(now, controls, peaks, scrub) { scrub = it }
                             // Following a scrub, to the second.
                             val position = scrub?.let { (it.at * now.durationMs).toLong() } ?: now.positionMs
                             Row(Modifier.fillMaxWidth()) {
@@ -349,7 +371,20 @@ fun NowPlayingScreen(
             }
         }
         if (menu) {
-            Menu(listOf(stringResource(R.string.action_next_album) to controls.nextAlbum)) { menu = false }
+            Menu(
+                listOf(
+                    stringResource(R.string.action_next_album) to controls.nextAlbum,
+                    stringResource(if (waveform) R.string.action_hide_waveform else R.string.action_show_waveform) to {
+                        waveform = !waveform
+                        // Off the main thread; quick toggles race, so the last one wins.
+                        scope.launch(Dispatchers.IO) {
+                            settingWrites.withLock {
+                                runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) WAVEFORM_SHOWN else WAVEFORM_HIDDEN) }
+                            }
+                        }
+                    },
+                ),
+            ) { menu = false }
         }
     }
 }
@@ -449,6 +484,8 @@ private fun ProgressLine(
 private fun SeekBar(
     now: Now,
     controls: Controls,
+    // The waveform's peaks, from 0 to 1; null for the line.
+    peaks: List<Float>?,
     scrub: Scrub?,
     onScrub: (Scrub?) -> Unit,
 ) {
@@ -512,12 +549,39 @@ private fun SeekBar(
         contentAlignment = Alignment.Center,
     ) {
         val color = accent
-        Canvas(Modifier.fillMaxWidth().height(2.dp)) {
-            drawRect(Palette.ghost)
-            drawRect(color, size = size.copy(width = size.width * shown))
+        if (peaks == null) {
+            Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+                drawRect(Palette.ghost)
+                drawRect(color, size = size.copy(width = size.width * shown))
+            }
+        } else {
+            // A bar a peak, centred, the played part in the accent.
+            Canvas(Modifier.fillMaxWidth().height(WAVE_HEIGHT)) {
+                val step = size.width / peaks.size
+                val min = 2.dp.toPx()
+                peaks.forEachIndexed { i, p ->
+                    val h = maxOf(min, p * size.height)
+                    drawRect(
+                        if ((i + 0.5f) / peaks.size <= shown) color else Palette.secondary,
+                        topLeft = Offset(i * step + step * WAVE_GAP / 2, (size.height - h) / 2),
+                        size = Size(step * (1 - WAVE_GAP), h),
+                    )
+                }
+            }
         }
     }
 }
+
+private const val WAVEFORM_KEY = "waveform"
+private const val WAVEFORM_SHOWN = "shown"
+private const val WAVEFORM_HIDDEN = "hidden"
+
+/** The waveform's bars across the seek bar. */
+private const val WAVE_BINS = 120u
+private val WAVE_HEIGHT = 40.dp
+
+/** The share of each bar's slot left as a gap. */
+private const val WAVE_GAP = 0.3f
 
 /** A scrub in progress: where it is (0 to 1), and its speed's index in [SCRUB_SPEEDS]. */
 internal data class Scrub(
