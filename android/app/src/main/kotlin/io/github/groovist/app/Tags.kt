@@ -179,6 +179,8 @@ private fun unwrittenText(u: Unwritten): String {
             WriteFailure.ACCESS -> R.string.write_access
             WriteFailure.UNSUPPORTED -> R.string.write_unsupported
             WriteFailure.CHECK -> R.string.write_check
+            WriteFailure.UNTAGGED -> R.string.write_untagged
+            WriteFailure.PLAYING -> R.string.write_playing
             WriteFailure.DAMAGED -> R.string.write_damaged
             WriteFailure.OTHER, null -> R.string.write_other
         }

@@ -69,6 +69,14 @@ pub struct Edited {
     pub tracks: Vec<i64>,
 }
 
+/// A written edit, for a revert: what its file had before, and the edit's own values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenEdit {
+    pub track: i64,
+    pub original: Edited,
+    pub value: Vec<String>,
+}
+
 /// Where a track's value of a field comes from (DET-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagSource {
@@ -280,8 +288,13 @@ impl Db {
             tx.execute(
                 "INSERT INTO edit (track_ref_id, field, value, original, edited_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (track_ref_id, field)
-                   DO UPDATE SET value = excluded.value, edited_at = excluded.edited_at",
+                 ON CONFLICT (track_ref_id, field) DO UPDATE SET
+                   value = excluded.value, edited_at = excluded.edited_at,
+                   -- What a revert puts back: the file's values before the first write.
+                   original = CASE WHEN edit.written = 0
+                                   THEN excluded.original ELSE edit.original END,
+                   -- The file doesn't hold the new value until it's written.
+                   written = 0",
                 params![
                     track_ref,
                     field,
@@ -313,8 +326,9 @@ impl Db {
         Ok(())
     }
 
-    /// The written edits of `field` (every field if `None`) on each of `tracks`, each with
-    /// what its file had before: what a revert writes back (MET-5).
+    /// The written edits of `field` (every field if `None`) on each of `tracks`: each with
+    /// what its file had before, which a revert writes back (MET-5), and the edit's values,
+    /// which the file should hold for that.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -322,39 +336,59 @@ impl Db {
         &self,
         tracks: &[i64],
         field: Option<&str>,
-    ) -> Result<Vec<(i64, Edited)>, DbError> {
+    ) -> Result<Vec<WrittenEdit>, DbError> {
         let mut out = Vec::new();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT e.field, e.original
+            "SELECT e.field, e.original, e.value
              FROM edit e JOIN track_ref r ON r.id = e.track_ref_id
              JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
              WHERE t.id = ?1 AND e.written != 0 AND (?2 IS NULL OR e.field = ?2)
              ORDER BY e.field",
         )?;
         for &track in tracks {
-            let rows: Vec<(String, Option<String>)> = stmt
-                .query_map(params![track, field], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let rows: Vec<(String, Option<String>, Option<String>)> = stmt
+                .query_map(params![track, field], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
-            for (field, original) in rows {
-                let values = match original {
-                    Some(json) => self
-                        .conn
-                        .prepare_cached("SELECT value FROM json_each(?1) ORDER BY key")?
-                        .query_map([json], |r| r.get(0))?
-                        .collect::<Result<_, _>>()?,
-                    None => Vec::new(),
-                };
-                out.push((
+            for (field, original, value) in rows {
+                out.push(WrittenEdit {
                     track,
-                    Edited {
+                    value: self.json_values(value)?,
+                    original: Edited {
+                        values: self.json_values(original)?,
                         field,
-                        values,
                         tracks: vec![track],
                     },
-                ));
+                });
             }
         }
         Ok(out)
+    }
+
+    /// The strings of a JSON array; none for `None`.
+    fn json_values(&self, json: Option<String>) -> Result<Vec<String>, DbError> {
+        let Some(json) = json else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .conn
+            .prepare_cached("SELECT value FROM json_each(?1) ORDER BY key")?
+            .query_map([json], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Whether any of track `track`'s values came from its path (LIB-16), edited or not.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn from_path(&self, track: i64) -> Result<bool, DbError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM library.tag WHERE track_id = ?1 AND inferred)
+                 OR EXISTS (SELECT 1 FROM library.file_tag WHERE track_id = ?1 AND inferred)",
+            [track],
+            |r| r.get(0),
+        )?)
     }
 
     /// Drops `track`'s written edit of `original.field` once `original`'s values are back in
@@ -377,14 +411,15 @@ impl Db {
 
     /// Ends the revert window of the edits written before `before` (Unix seconds). One
     /// whose value the file still holds is dropped: the file's values are the truth again.
-    /// One edited since without being written stays, as a library edit. Takes effect at the
-    /// next regroup.
+    /// One whose file has changed since stays, as a library edit. Run after a regroup, which
+    /// keeps every edited field's file values; takes effect at the next. Returns how many
+    /// edits it changed.
     ///
     /// # Errors
     /// If SQLite fails.
-    pub fn expire_written(&mut self, before: i64) -> Result<(), DbError> {
+    pub fn expire_written(&mut self, before: i64) -> Result<usize, DbError> {
         let tx = self.conn.transaction()?;
-        tx.execute(
+        let dropped = tx.execute(
             "DELETE FROM edit WHERE written != 0 AND written < ?1 AND EXISTS (
                SELECT 1 FROM track_ref r
                JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
@@ -393,12 +428,12 @@ impl Db {
                  AND json(coalesce(f.value, 'null')) = json(coalesce(edit.value, 'null')))",
             [before],
         )?;
-        tx.execute(
+        let kept = tx.execute(
             "UPDATE edit SET written = 0 WHERE written != 0 AND written < ?1",
             [before],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(dropped + kept)
     }
 
     /// Drops the library edits of `field` (every field if `None`) on each of `tracks`, so
@@ -1142,9 +1177,10 @@ mod tests {
         assert_eq!(album_titles(&db), ["Red"]);
         let back = db.written_edits(&[a], Some("ALBUM")).unwrap();
         assert_eq!(back.len(), 1);
-        assert_eq!(back[0].1.values, strings(&["Blue"]));
+        assert_eq!(back[0].original.values, strings(&["Blue"]));
+        assert_eq!(back[0].value, strings(&["Red"]));
         store(&mut db, "a.flac", &album());
-        db.unwritten(a, &back[0].1).unwrap();
+        db.unwritten(a, &back[0].original).unwrap();
         db.regroup().unwrap();
         assert_eq!(album_titles(&db), ["Blue"]);
         assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
@@ -1171,7 +1207,16 @@ mod tests {
         db.written(a, &edited, 700).unwrap();
         db.regroup().unwrap();
         db.edit(&[a], "ALBUM", &strings(&["Black"]), 800).unwrap();
-        db.expire_written(701).unwrap();
+        db.regroup().unwrap();
+        // The file doesn't hold Black: the details mustn't say it does.
+        assert_eq!(
+            tag(&db, a, "ALBUM").source,
+            TagSource::Library {
+                file: strings(&["Grey"]),
+                written: false
+            }
+        );
+        assert_eq!(db.expire_written(701).unwrap(), 0);
         db.regroup().unwrap();
         assert_eq!(album_titles(&db), ["Black"]);
         assert_eq!(
@@ -1181,6 +1226,26 @@ mod tests {
                 written: false
             }
         );
+    }
+
+    #[test]
+    fn an_unwritten_edit_keeps_the_files_latest_value_to_revert_to() {
+        let mut db = Db::open_in_memory().unwrap();
+        let a = store(&mut db, "a.flac", &album());
+        db.regroup().unwrap();
+        db.edit(&[a], "ALBUM", &strings(&["X"]), 100).unwrap();
+        db.regroup().unwrap();
+        // Retagged elsewhere: the rescan reads Purple.
+        let mut tags = album();
+        tags[0].1 = "Purple";
+        store(&mut db, "a.flac", &tags);
+        db.regroup().unwrap();
+        let edited = db.edit(&[a], "ALBUM", &strings(&["Y"]), 200).unwrap();
+        tags[0].1 = "Y";
+        store(&mut db, "a.flac", &tags);
+        db.written(a, &edited, 300).unwrap();
+        let back = db.written_edits(&[a], None).unwrap();
+        assert_eq!(back[0].original.values, strings(&["Purple"]));
     }
 
     #[test]

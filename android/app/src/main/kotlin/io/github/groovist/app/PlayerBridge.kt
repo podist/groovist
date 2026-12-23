@@ -4,6 +4,7 @@ package io.github.groovist.app
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -24,7 +25,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 
 private const val TAG = "groovist"
@@ -74,17 +77,37 @@ class DocumentOpener(
         docId: String,
     ): Int = open(folder, docId, "r")
 
-    /** For writing an edit to the file (MET-3): -1 without write access to its folder. */
+    /** Files open for writing, by descriptor: closed here so their provider hears of it. */
+    private val writing = ConcurrentHashMap<Int, ParcelFileDescriptor>()
+
+    /**
+     * For writing an edit to the file (MET-3): -1 without write access to its folder. The
+     * descriptor isn't detached: [finishWriting] closes it, which a provider may need to
+     * save the file or tell the media store.
+     */
     override fun openForWriting(
         folder: String,
         docId: String,
-    ): Int = open(folder, docId, "rw")
+    ): Int = document(folder, docId, "rw")?.let { pfd -> pfd.fd.also { writing[it] = pfd } } ?: -1
+
+    override fun finishWriting(fd: Int): Boolean =
+        try {
+            writing.remove(fd)?.close() != null
+        } catch (_: IOException) {
+            false // the provider couldn't save it
+        }
 
     private fun open(
         folder: String,
         docId: String,
         mode: String,
-    ): Int {
+    ): Int = document(folder, docId, mode)?.detachFd() ?: -1
+
+    private fun document(
+        folder: String,
+        docId: String,
+        mode: String,
+    ): ParcelFileDescriptor? {
         val tree =
             try {
                 core
@@ -94,18 +117,18 @@ class DocumentOpener(
                     ?.toUri()
             } catch (_: AppException) {
                 null
-            } ?: return -1
+            } ?: return null
         return try {
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
-            context.contentResolver.openFileDescriptor(uri, mode)?.detachFd() ?: -1
+            context.contentResolver.openFileDescriptor(uri, mode)
         } catch (_: FileNotFoundException) {
-            -1 // moved or deleted since the scan
+            null // moved or deleted since the scan
         } catch (_: SecurityException) {
-            -1 // the folder's grant is gone
+            null // the folder's grant is gone
         } catch (_: IllegalArgumentException) {
-            -1 // the provider doesn't know the ID
+            null // the provider doesn't know the ID
         } catch (_: RuntimeException) {
-            -1 // the provider failed (an unmounted card): an exception here would reach Rust
+            null // the provider failed (an unmounted card): an exception here would reach Rust
         }
     }
 }

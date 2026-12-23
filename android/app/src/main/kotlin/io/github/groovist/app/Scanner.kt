@@ -647,14 +647,14 @@ class Scanner(
     }
 
     private companion object {
+        private const val READ_WRITE =
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
         /**
          * A folder's key: the provider's authority and the tree's document ID
          * (`com.android.externalstorage.documents/primary:Music`). Both survive a restore,
          * unlike the URI's grant; the authority keeps two providers' IDs apart.
          */
-        private const val READ_WRITE =
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-
         fun folderKey(tree: Uri): String = "${tree.authority}/${DocumentsContract.getTreeDocumentId(tree)}"
 
         const val TAG = "groovist"

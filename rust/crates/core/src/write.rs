@@ -15,7 +15,7 @@ use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
 use lofty::config::{ParseOptions, WriteOptions};
-use lofty::file::{AudioFile, FileType};
+use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::flac::FlacFile;
 use lofty::id3::v2::Id3v2Tag;
 use lofty::iff::aiff::AiffFile;
@@ -25,7 +25,7 @@ use lofty::mpeg::MpegFile;
 use lofty::ogg::tag::VorbisComments;
 use lofty::ogg::{OpusFile, VorbisFile};
 use lofty::probe::Probe;
-use lofty::tag::{ItemKey, ItemValue, MergeTag, SplitTag, Tag, TagItem, TagType};
+use lofty::tag::{ItemKey, ItemValue, MergeTag, SplitTag, Tag, TagExt, TagItem, TagType};
 
 /// Fields to write: each Vorbis comment name with its values (none: removed).
 pub type Fields = [(String, Vec<String>)];
@@ -39,6 +39,8 @@ pub enum WriteError {
     Field(String),
     #[error("the file didn't read back as written, so it was put back")]
     Check,
+    #[error("the file doesn't hold the values expected, so it wasn't written")]
+    Changed,
     #[error("the file couldn't be put back after a failed write: {0}")]
     Restore(std::io::Error),
     #[error(transparent)]
@@ -51,13 +53,21 @@ pub enum WriteError {
     Io(#[from] std::io::Error),
 }
 
-/// Writes `fields` to `file` (open for reading and writing), then checks they read back.
-/// `spare` is where the file is copied first, to put it back if anything fails (MET-4).
+/// Writes `fields` to `file` (open for reading and writing), then checks they read back
+/// and every other field reads as before. With `expect`, writes only if the file holds
+/// those values now. `spare` is where the file is copied first, to put it back if anything
+/// fails (MET-4).
 ///
 /// # Errors
-/// If the format or a field can't be written, the file can't be read or written, or the
-/// check fails. The file is as it was, unless the error is [`WriteError::Restore`].
-pub fn write(file: &mut File, fields: &Fields, spare: &Path) -> Result<(), WriteError> {
+/// If the format or a field can't be written, the file can't be read or written, it
+/// doesn't hold what's expected, or the check fails. The file is as it was, unless the
+/// error is [`WriteError::Restore`].
+pub fn write(
+    file: &mut File,
+    fields: &Fields,
+    expect: Option<&Fields>,
+    spare: &Path,
+) -> Result<(), WriteError> {
     if !matches!(
         file_type(file)?,
         Some(
@@ -72,6 +82,14 @@ pub fn write(file: &mut File, fields: &Fields, spare: &Path) -> Result<(), Write
     ) {
         return Err(WriteError::Unsupported);
     }
+    let before = current(file)?;
+    if let Some(expect) = expect
+        && !expect
+            .iter()
+            .all(|(f, want)| values_of(&before, f) == *want)
+    {
+        return Err(WriteError::Changed);
+    }
     let mut copy = File::options()
         .read(true)
         .write(true)
@@ -81,7 +99,7 @@ pub fn write(file: &mut File, fields: &Fields, spare: &Path) -> Result<(), Write
     rewind(file)?;
     std::io::copy(file, &mut copy)?;
     let result = apply(file, fields).and_then(|()| {
-        if reads_back(file, fields)? {
+        if reads_back(file, fields, &before)? {
             Ok(())
         } else {
             Err(WriteError::Check)
@@ -121,10 +139,24 @@ fn values_of(tags: &[(String, String)], field: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether every field reads back with the values asked for.
-fn reads_back(file: &mut File, fields: &Fields) -> Result<bool, WriteError> {
+/// Whether every field reads back with the values asked for, and every other one as it
+/// was `before`.
+fn reads_back(
+    file: &mut File,
+    fields: &Fields,
+    before: &[(String, String)],
+) -> Result<bool, WriteError> {
     let now = current(file)?;
-    Ok(fields.iter().all(|(f, want)| values_of(&now, f) == *want))
+    let rest = |tags: &[(String, String)]| {
+        let mut rest: Vec<(String, String)> = tags
+            .iter()
+            .filter(|(f, _)| !fields.iter().any(|(w, _)| w == f))
+            .cloned()
+            .collect();
+        rest.sort();
+        rest
+    };
+    Ok(fields.iter().all(|(f, want)| values_of(&now, f) == *want) && rest(&now) == rest(before))
 }
 
 /// Writes `fields` into the file's own tag, made if it has none.
@@ -155,22 +187,31 @@ fn apply(file: &mut File, fields: &Fields) -> Result<(), WriteError> {
         }
         Some(FileType::Mpeg) => {
             let mut f = MpegFile::read_from(file, options)?;
-            let tag = id3v2(f.id3v2().cloned().unwrap_or_default(), fields)?;
-            f.set_id3v2(tag);
+            match f.id3v2().cloned() {
+                Some(tag) => f.set_id3v2(id3v2(tag, fields)?),
+                None if save_scanned(file, fields)? => return Ok(()),
+                None => f.set_id3v2(id3v2(Id3v2Tag::default(), fields)?),
+            };
             rewind(file)?;
             f.save_to(file, write)?;
         }
         Some(FileType::Wav) => {
             let mut f = WavFile::read_from(file, options)?;
-            let tag = id3v2(f.id3v2().cloned().unwrap_or_default(), fields)?;
-            f.set_id3v2(tag);
+            match f.id3v2().cloned() {
+                Some(tag) => f.set_id3v2(id3v2(tag, fields)?),
+                None if save_scanned(file, fields)? => return Ok(()),
+                None => f.set_id3v2(id3v2(Id3v2Tag::default(), fields)?),
+            };
             rewind(file)?;
             f.save_to(file, write)?;
         }
         Some(FileType::Aiff) => {
             let mut f = AiffFile::read_from(file, options)?;
-            let tag = id3v2(f.id3v2().cloned().unwrap_or_default(), fields)?;
-            f.set_id3v2(tag);
+            match f.id3v2().cloned() {
+                Some(tag) => f.set_id3v2(id3v2(tag, fields)?),
+                None if save_scanned(file, fields)? => return Ok(()),
+                None => f.set_id3v2(id3v2(Id3v2Tag::default(), fields)?),
+            };
             rewind(file)?;
             f.save_to(file, write)?;
         }
@@ -227,6 +268,23 @@ fn id3v2(tag: Id3v2Tag, fields: &Fields) -> Result<Id3v2Tag, WriteError> {
     let (rest, mut generic_tag) = tag.split_tag();
     generic(&mut generic_tag, fields)?;
     Ok(rest.merge_tag(generic_tag))
+}
+
+/// For a file with no `ID3v2` tag: sets `fields` in the tag a scan reads (`ID3v1`, APE,
+/// RIFF INFO, AIFF text), as that tag. False if the file has no tag at all.
+fn save_scanned(file: &mut File, fields: &Fields) -> Result<bool, WriteError> {
+    rewind(file)?;
+    let tagged = Probe::new(&mut *file)
+        .options(ParseOptions::new().read_properties(false))
+        .guess_file_type()?
+        .read()?;
+    let Some(mut tag) = tagged.first_tag().cloned() else {
+        return Ok(false);
+    };
+    generic(&mut tag, fields)?;
+    rewind(file)?;
+    tag.save_to(file, WriteOptions::default())?;
+    Ok(true)
 }
 
 /// Sets `fields` on lofty's generic view of a tag, by the keys lofty knows.
@@ -299,6 +357,7 @@ mod tests {
             write(
                 &mut file,
                 &[field("ALBUM", &["Blue (Live)"]), field("DATE", &["1973"])],
+                None,
                 &spare("every_format_writes_reads_back_and_reverts"),
             )
             .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -312,6 +371,7 @@ mod tests {
             write(
                 &mut file,
                 &[field("ALBUM", &old)],
+                None,
                 &spare("every_format_writes_reads_back_and_reverts"),
             )
             .unwrap();
@@ -333,6 +393,7 @@ mod tests {
                 field("ARTIST", &["Band", "Guest"]),
                 field("MOOD", &["calm"]),
             ],
+            None,
             &spare("vorbis_comments_keep_any_field_and_several_values"),
         )
         .unwrap();
@@ -341,6 +402,7 @@ mod tests {
         write(
             &mut file,
             &[field("MOOD", &[])],
+            None,
             &spare("vorbis_comments_keep_any_field_and_several_values"),
         )
         .unwrap();
@@ -355,6 +417,7 @@ mod tests {
         let err = write(
             &mut file,
             &[field("MOOD_OF_THE_DAY", &["calm"])],
+            None,
             &spare("a_field_lofty_has_no_key_for_isnt_written_to_id3"),
         )
         .unwrap_err();
@@ -372,6 +435,7 @@ mod tests {
             let err = write(
                 &mut file,
                 &[field("TRACKNUMBER", &["x"])],
+                None,
                 &spare("a_value_that_doesnt_read_back_puts_the_file_back"),
             )
             .unwrap_err();
@@ -409,10 +473,10 @@ mod tests {
             let album = values_of(&before.tags, "ALBUM");
             let old: Vec<&str> = album.iter().map(String::as_str).collect();
             let name = path.display();
-            write(&mut file, &[field("ALBUM", &["Written"])], &spare)
+            write(&mut file, &[field("ALBUM", &["Written"])], None, &spare)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(read_back(&path, "ALBUM"), ["Written"], "{name}");
-            write(&mut file, &[field("ALBUM", &old)], &spare)
+            write(&mut file, &[field("ALBUM", &old)], None, &spare)
                 .unwrap_or_else(|e| panic!("{name}: revert: {e}"));
             let after = crate::scan::read(File::open(&path).unwrap()).unwrap();
             let (mut a, mut b) = (before.tags.clone(), after.tags.clone());
@@ -426,12 +490,38 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_doesnt_hold_whats_expected_isnt_written() {
+        let (path, mut file) = copy("flac16.flac");
+        let before = std::fs::read(&path).unwrap();
+        let spare = spare("a_file_that_doesnt_hold_whats_expected_isnt_written");
+        let err = write(
+            &mut file,
+            &[field("ALBUM", &["Old"])],
+            Some(&[field("ALBUM", &["Changed elsewhere"])]),
+            &spare,
+        )
+        .unwrap_err();
+        assert!(matches!(err, WriteError::Changed), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        write(
+            &mut file,
+            &[field("ALBUM", &["Old"])],
+            Some(&[field("ALBUM", &["Record"])]),
+            &spare,
+        )
+        .unwrap();
+        assert_eq!(read_back(&path, "ALBUM"), ["Old"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn not_audio_is_unsupported() {
         let (path, mut file) = copy("cover.png");
         assert!(matches!(
             write(
                 &mut file,
                 &[field("ALBUM", &["x"])],
+                None,
                 &spare("not_audio_is_unsupported")
             ),
             Err(WriteError::Unsupported)

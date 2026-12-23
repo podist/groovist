@@ -49,8 +49,12 @@ pub trait FileOpener: Send + Sync {
     /// the descriptor: Rust closes it. -1 if it can't be opened.
     fn open(&self, folder: String, doc_id: String) -> i32;
     /// As [`FileOpener::open`], for reading and writing (MET-3). -1 if it can't be: no
-    /// write access to the folder, among others.
+    /// write access to the folder, among others. Rust doesn't close the descriptor: it
+    /// hands it back through [`FileOpener::finish_writing`].
     fn open_for_writing(&self, folder: String, doc_id: String) -> i32;
+    /// Closes a descriptor from [`FileOpener::open_for_writing`], so the provider knows the
+    /// write is done; false if it failed to save it.
+    fn finish_writing(&self, fd: i32) -> bool;
 }
 
 /// The app's version.
@@ -799,8 +803,12 @@ impl App {
     pub fn regroup(&self) -> Result<(), AppError> {
         {
             let mut db = self.db();
-            db.expire_written(now_secs() - groovist_core::edit::WRITTEN_KEPT_SECS)?;
             db.regroup()?;
+            // After the regroup: it keeps every edited field's file values, which expiry
+            // compares with.
+            if db.expire_written(now_secs() - groovist_core::edit::WRITTEN_KEPT_SECS)? > 0 {
+                db.regroup()?;
+            }
             self.art.prune(&db)?;
         }
         // The queue follows the library (and is restored, if it was waiting for one).
@@ -2294,6 +2302,12 @@ mod tests {
                     .open(self.0.join(doc_id))
                     .map_or(-1, IntoRawFd::into_raw_fd)
             }
+            fn finish_writing(&self, fd: i32) -> bool {
+                use std::os::fd::FromRawFd;
+                // SAFETY: a descriptor `open_for_writing` gave up.
+                drop(unsafe { File::from_raw_fd(fd) });
+                true
+            }
         }
 
         /// An app whose library holds one album of `tracks` (name, rate, ms), and its
@@ -2378,35 +2392,82 @@ mod tests {
             }
         }
 
+        /// Tags fixture file `name` in `root` as a tagger would, and scans it again.
+        fn tag(app: &App, root: &Path, name: &str) {
+            use std::os::fd::AsRawFd;
+            let path = root.join(name);
+            let mut f = File::options().read(true).write(true).open(&path).unwrap();
+            let fields = [
+                ("TITLE", name),
+                ("ARTIST", "Band"),
+                ("ALBUMARTIST", "Band"),
+                ("ALBUM", "Record"),
+            ]
+            .map(|(k, v)| (k.to_owned(), vec![v.to_owned()]));
+            groovist_core::write::write(&mut f, &fields, None, &root.join("tagger.spare")).unwrap();
+            let rel = format!("Band/2020 - Record/{name}");
+            let entry = ScanEntry {
+                doc_id: rel.clone(),
+                rel_path: rel,
+                size: 2,
+                mtime_ms: 2,
+            };
+            let file = File::open(&path).unwrap();
+            assert!(app.scan_file("f", entry, file.as_raw_fd()).unwrap());
+            app.regroup().unwrap();
+        }
+
+        fn album_root(name: &str) -> PathBuf {
+            std::env::temp_dir()
+                .join(format!("groovist-ffi-{name}-{}", std::process::id()))
+                .join("no_backup/music/Band/2020 - Record")
+        }
+
+        /// Field `field` of `file` as a scan reads it.
+        fn file_tag(file: &Path, field: &str) -> Vec<String> {
+            groovist_core::scan::read(File::open(file).unwrap())
+                .unwrap()
+                .tags
+                .into_iter()
+                .filter(|(f, _)| f == field)
+                .map(|(_, v)| v)
+                .collect()
+        }
+
+        fn album_source(app: &App, track: i64) -> edit::TagSource {
+            app.track_tags(track)
+                .unwrap()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.field == "ALBUM")
+                .unwrap()
+                .source
+        }
+
         #[test]
         fn edits_are_written_to_the_files_and_reverts_put_them_back() {
             let (app, _events, id) = album(
                 "writes",
                 &[("01 One", 48_000, 100), ("02 broken", 48_000, 100)],
             );
-            let root = std::env::temp_dir()
-                .join(format!("groovist-ffi-writes-{}", std::process::id()))
-                .join("no_backup/music/Band/2020 - Record");
-            let album_of = |name: &str| -> Vec<String> {
-                groovist_core::scan::read(File::open(root.join(name)).unwrap())
-                    .unwrap()
-                    .tags
-                    .into_iter()
-                    .filter(|(f, _)| f == "ALBUM")
-                    .map(|(_, v)| v)
-                    .collect()
-            };
+            let root = album_root("writes");
+            tag(&app, &root, "01 One.wav");
+            tag(&app, &root, "02 broken.wav");
             let one = app.album_page(id).unwrap().unwrap().tracks[0].id;
+            let none = edit::FileWrites {
+                failed: 0,
+                reason: None,
+            };
 
             // Off by default: the library only.
             assert!(!app.write_files().unwrap());
-            let w = app.edit_track(one, "GENRE", vec!["Jazz".into()]).unwrap();
             assert_eq!(
-                w,
-                edit::FileWrites {
-                    failed: 0,
-                    reason: None
-                }
+                app.edit_track(one, "GENRE", vec!["Jazz".into()]).unwrap(),
+                none
+            );
+            assert_eq!(
+                file_tag(&root.join("01 One.wav"), "GENRE"),
+                Vec::<String>::new()
             );
             app.revert_track(one, None).unwrap();
 
@@ -2422,85 +2483,72 @@ mod tests {
                     reason: Some(edit::WriteFailure::Access)
                 }
             );
-            assert_eq!(album_of("01 One.wav"), ["Record (Live)"]);
-            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record (Live)");
-            let source = |track: i64| {
-                app.track_tags(track)
-                    .unwrap()
-                    .unwrap()
-                    .into_iter()
-                    .find(|t| t.field == "ALBUM")
-                    .unwrap()
-                    .source
-            };
-            // The album came from the path: the file had none, so a revert removes it.
             assert_eq!(
-                source(one),
+                file_tag(&root.join("01 One.wav"), "ALBUM"),
+                ["Record (Live)"]
+            );
+            // Nothing else in the file changed.
+            assert_eq!(file_tag(&root.join("01 One.wav"), "TITLE"), ["01 One.wav"]);
+            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record (Live)");
+            assert_eq!(
+                album_source(&app, one),
                 edit::TagSource::Library {
-                    file: vec![],
+                    file: vec!["Record".into()],
                     written: true
                 }
             );
 
             // A revert puts the file back, even with writing off.
             app.set_write_files(false).unwrap();
-            let w = app.revert_album(id, None).unwrap();
-            assert_eq!(
-                w,
-                edit::FileWrites {
-                    failed: 0,
-                    reason: None
-                }
-            );
-            assert_eq!(album_of("01 One.wav"), Vec::<String>::new());
+            assert_eq!(app.revert_album(id, None).unwrap(), none);
+            assert_eq!(file_tag(&root.join("01 One.wav"), "ALBUM"), ["Record"]);
             assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record");
             assert_eq!(
                 app.album_tags(id).unwrap().unwrap()[0].edited,
                 0,
                 "every edit gone"
             );
-            assert!(
-                !std::env::temp_dir()
-                    .join(format!("groovist-ffi-writes-{}", std::process::id()))
-                    .join("no_backup/write.spare")
-                    .exists()
-            );
+            assert!(!root.join("../../../write.spare").exists());
         }
 
         #[test]
         fn edits_that_cant_be_written_say_why_and_stay() {
-            let (app, _events, id) = album("unwritable", &[("01 One", 48_000, 100)]);
-            let root = std::env::temp_dir()
-                .join(format!("groovist-ffi-unwritable-{}", std::process::id()))
-                .join("no_backup/music/Band/2020 - Record");
-            let one = app.album_page(id).unwrap().unwrap().tracks[0].id;
+            let (app, _events, id) = album(
+                "unwritable",
+                &[
+                    ("01 One", 48_000, 100),
+                    ("02 Two", 48_000, 100),
+                    ("03 Three", 48_000, 100),
+                ],
+            );
+            let root = album_root("unwritable");
+            tag(&app, &root, "01 One.wav");
+            tag(&app, &root, "02 Two.wav");
+            let page = app.album_page(id).unwrap().unwrap();
+            let by_title = |title: &str| page.tracks.iter().find(|t| t.title == title).unwrap().id;
+            let (one, three) = (by_title("01 One.wav"), by_title("Three"));
             app.set_write_files(true).unwrap();
+            let failed = |why| edit::FileWrites {
+                failed: 1,
+                reason: Some(why),
+            };
 
             // A field WAV's ID3 tag has no frame for: kept in the library, and said why.
             let w = app
                 .edit_track(one, "MOOD_OF_THE_DAY", vec!["calm".into()])
                 .unwrap();
-            assert_eq!(
-                w,
-                edit::FileWrites {
-                    failed: 1,
-                    reason: Some(edit::WriteFailure::Unsupported)
-                }
-            );
-            // A written edit whose file has gone stays: there's nothing to put back into.
+            assert_eq!(w, failed(edit::WriteFailure::Unsupported));
+            // Its values come from its path: written alone, the field would hide the rest.
+            let w = app.edit_track(three, "GENRE", vec!["Jazz".into()]).unwrap();
+            assert_eq!(w, failed(edit::WriteFailure::Untagged));
+
+            // Changed elsewhere after the write: the revert leaves it, and the edit goes.
+            let path = root.join("01 One.wav");
             app.edit_track(one, "GENRE", vec!["Jazz".into()]).unwrap();
-            let moved = root.join("01 One.moved");
-            std::fs::rename(root.join("01 One.wav"), &moved).unwrap();
+            let mut f = File::options().read(true).write(true).open(&path).unwrap();
+            let fusion = [("GENRE".to_owned(), vec!["Fusion".to_owned()])];
+            groovist_core::write::write(&mut f, &fusion, None, &root.join("x.spare")).unwrap();
             let w = app.revert_track(one, Some("GENRE".into())).unwrap();
-            assert_eq!(
-                w,
-                edit::FileWrites {
-                    failed: 1,
-                    reason: Some(edit::WriteFailure::Access)
-                }
-            );
-            std::fs::rename(&moved, root.join("01 One.wav")).unwrap();
-            let w = app.revert_track(one, None).unwrap();
             assert_eq!(
                 w,
                 edit::FileWrites {
@@ -2508,6 +2556,28 @@ mod tests {
                     reason: None
                 }
             );
+            assert_eq!(file_tag(&path, "GENRE"), ["Fusion"]);
+
+            // A written edit whose file has gone stays: there's nothing to put back into.
+            app.edit_track(one, "DATE", vec!["2021".into()]).unwrap();
+            let moved = root.join("01 One.moved");
+            std::fs::rename(&path, &moved).unwrap();
+            let w = app.revert_track(one, Some("DATE".into())).unwrap();
+            assert_eq!(w, failed(edit::WriteFailure::Access));
+            std::fs::rename(&moved, &path).unwrap();
+            app.revert_track(one, None).unwrap();
+
+            // The player has the playing track and the next one open.
+            let cmd = app.play_album(id, Some(one));
+            wait(&app, "playing", |s| {
+                s.last_command >= cmd && s.index.is_some()
+            });
+            let w = app.edit_album(id, "DATE", vec!["2022".into()]).unwrap();
+            assert_eq!(w.failed, 3, "playing, next, and the untagged one");
+            assert!(matches!(
+                w.reason,
+                Some(edit::WriteFailure::Playing | edit::WriteFailure::Untagged)
+            ));
         }
 
         #[test]
