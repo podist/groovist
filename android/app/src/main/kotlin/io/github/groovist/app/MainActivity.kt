@@ -58,7 +58,9 @@ class MainActivity : ComponentActivity() {
         val error = app.startupError
         val scanner = app.scanner
         setContent {
-            GroovistTheme {
+            // The user's accent (BRW-12): read before the first frame, so it never flashes magenta.
+            var accent by remember { mutableStateOf(accentOf(app.core?.let { runCatching { it.setting(ACCENT_KEY) }.getOrNull() })) }
+            GroovistTheme(accent, { accent = it }) {
                 val core = app.core
                 if (error != null || scanner == null || core == null) {
                     StartupError(error.orEmpty())

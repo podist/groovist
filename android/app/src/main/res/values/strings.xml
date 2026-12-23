@@ -232,6 +232,9 @@
     </plurals>
     <string name="crash_failed">couldn’t do that: %1$s</string>
 
+    <!-- Settings → look (BRW-12). -->
+    <string name="settings_look">look</string>
+    <string name="accent">accent</string>
     <!-- The accent colors (look › accent). -->
     <string name="accent_magenta">magenta</string>
     <string name="accent_orange">orange</string>

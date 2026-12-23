@@ -109,17 +109,32 @@ object Space {
 
 private val LocalAccent = staticCompositionLocalOf { Accent.MAGENTA }
 
+/** Changes the accent everywhere (settings → look). */
+internal val LocalSetAccent = staticCompositionLocalOf<(Accent) -> Unit> { {} }
+
+/** The accent the user picked (BRW-12), magenta if none or one this build doesn't know. */
+internal fun accentOf(stored: String?): Accent = Accent.entries.firstOrNull { it.name == stored } ?: Accent.MAGENTA
+
+internal const val ACCENT_KEY = "accent"
+
 /** The accent color in use. */
 val accent: Color
     @Composable
     @ReadOnlyComposable
     get() = LocalAccent.current.color
 
-/** Provides [accent] to everything inside. */
+/** Provides [accent] to everything inside, and [setAccent] to change it. */
 @Composable
 fun GroovistTheme(
     accent: Accent = Accent.MAGENTA,
+    setAccent: (Accent) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalAccent provides accent, content = content)
+    CompositionLocalProvider(LocalAccent provides accent, LocalSetAccent provides setAccent, content = content)
 }
+
+/** The accent in use, itself (not its color). */
+internal val currentAccent: Accent
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalAccent.current
