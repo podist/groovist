@@ -51,7 +51,7 @@ The bevel and reflection values are starting points. Judge them on a real phone 
 
 ## Components
 
-The app reuses podist’s components as they are: pivot screen and header, tilt pressable, action, mini player, progress line, line field, list picker, setting row, ghost title and running dots. One change to the list picker (the user's call, 2026-12-23): a list shorter than the screen sits at its foot, in the thumb's reach, with its title above it; a long one fills the screen and scrolls as before. The new ones below are the same kind of thing: text, artwork and spacing on black.
+The app reuses podist’s components as they are: pivot screen and header, tilt pressable, action, mini player, progress line, line field, list picker, setting row, ghost title and running dots. One change to the list picker (the user's call, 2026-12-23): a list shorter than the screen sits at its foot, in the thumb's reach, with its title above it (19 sp in grey, so it doesn't read as a choice); a long one fills the screen and scrolls as before. The new ones below are the same kind of thing: text, artwork and spacing on black.
 
 Every tappable thing shows the press, as Windows Phone's tilt effect did: it goes in (to 97%; text and other small targets to 92%), dims to 60% and tilts toward the finger, within 50 ms. A quick tap holds that for 90 ms before it acts, so it's seen before the screen changes (the user's ask, 2026-12-22: tapped text gave no sign). Off with system animations.
 

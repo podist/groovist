@@ -164,7 +164,10 @@ fun ListPicker(
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         contentPadding = PaddingValues(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
     ) {
-        item(key = "title") { BasicText(title, style = Type.title, modifier = Modifier.padding(bottom = Space.rowGap)) }
+        // A grey header, smaller than the choices: it names them, it isn't one.
+        item(key = "title") {
+            BasicText(title, style = Type.item.copy(color = Palette.secondary), modifier = Modifier.padding(bottom = Space.rowGap))
+        }
         itemsIndexed(options) { i, option ->
             Box(
                 Modifier
