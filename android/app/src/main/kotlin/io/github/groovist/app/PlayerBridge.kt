@@ -8,7 +8,6 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -133,18 +132,8 @@ class Playback(
             it.play()
         }
 
-    /** “Play X” from the Assistant: the session picks what X is (AUT-7). */
-    fun playSearch(query: String) =
-        control {
-            val request =
-                MediaItem.RequestMetadata
-                    .Builder()
-                    .setSearchQuery(query)
-                    .build()
-            it.setMediaItem(MediaItem.Builder().setRequestMetadata(request).build())
-            it.prepare()
-            it.play()
-        }
+    /** “Play X” from the Assistant: the session picks what X is and plays it if anything matches (AUT-7). */
+    fun playSearch(query: String) = control { it.sendCustomCommand(PLAY_SEARCH, Bundle().apply { putString(ARG_QUERY, query) }) }
 
     /**
      * Now playing's controls, through the session as the notification's are: play takes

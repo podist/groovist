@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -29,7 +30,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Background playback (PLY-8): a Media3 library service around [RustPlayer]. Media3 runs the
@@ -57,16 +63,43 @@ class PlaybackService : MediaLibraryService() {
             MediaLibrarySession
                 .Builder(this, RustPlayer(this, core, flows), Callback(this, core))
                 // `next album` beside next, in the notification and on the lock screen (SYS-1,
-                // QUE-9); the library's shuffles in the overflow, which the car shows (AUT-6).
-                .setMediaButtonPreferences(
-                    ImmutableList.of(
-                        nextAlbumButton(),
-                        shuffleButton(SHUFFLE_ALBUMS, R.string.shuffle_albums),
-                        shuffleButton(SHUFFLE_SONGS, R.string.shuffle_songs),
-                    ),
-                ).also { builder -> openApp()?.let(builder::setSessionActivity) }
+                // QUE-9); the car adds the shuffles (Callback.onConnect, AUT-6).
+                .setMediaButtonPreferences(ImmutableList.of(nextAlbumButton()))
+                .also { builder -> openApp()?.let(builder::setSessionActivity) }
                 .build()
+        pushChanges(flows, app.scanner)
     }
+
+    /**
+     * Tells the car when its lists change: the queue as it moves, the library after a scan.
+     * Android Auto keeps the lists it has shown until told.
+     */
+    private fun pushChanges(
+        flows: PlayerFlows,
+        scanner: Scanner?,
+    ) {
+        scope.launch(Dispatchers.Main) {
+            flows.playerState.map { it?.queueVersion }.distinctUntilChanged().drop(1).collect {
+                session?.notifyChildrenChanged(QUEUE_ID, Int.MAX_VALUE, null)
+            }
+        }
+        scanner ?: return
+        scope.launch(Dispatchers.Main) {
+            scanner.state.filterIsInstance<ScanState.Done>().map { it.generation }.distinctUntilChanged().drop(1).collect {
+                session?.run {
+                    for (id in listOf(ALBUMS_ID, ARTISTS_ID, PLAYLISTS_ID, QUEUE_ID)) notifyChildrenChanged(id, Int.MAX_VALUE, null)
+                }
+            }
+        }
+    }
+
+    /** The car's playback screen: `next album` and the library's shuffles (AUT-6). */
+    fun carButtons(): ImmutableList<CommandButton> =
+        ImmutableList.of(
+            nextAlbumButton(),
+            shuffleButton(SHUFFLE_ALBUMS, R.string.shuffle_albums),
+            shuffleButton(SHUFFLE_SONGS, R.string.shuffle_songs),
+        )
 
     private fun nextAlbumButton(): CommandButton =
         CommandButton
@@ -139,21 +172,46 @@ class PlaybackService : MediaLibraryService() {
             )
 
         /**
-         * Every controller may send `next album` and the shuffles as well as the standard
-         * commands; the queue's (skip to a track, remove blocks) only the app itself.
+         * Who may do what. The app itself (and its notification): everything, the queue's own
+         * commands included. The car and trusted system controllers (lock screen, Bluetooth):
+         * browsing, playing, `next album` and the shuffles. Any other app: play, pause and
+         * skip, but not reading the library or changing the queue.
          */
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
+            val own = controller.packageName == service.packageName || session.isMediaNotificationController(controller)
+            val car = session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
+            val player = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            if (!own && !car && !controller.isTrusted) {
+                val limited =
+                    player
+                        .buildUpon()
+                        .removeAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                        .build()
+                return MediaSession.ConnectionResult.accept(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(NEXT_ALBUM)
+                        .build(),
+                    limited,
+                )
+            }
             val commands =
                 MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                     .buildUpon()
                     .add(NEXT_ALBUM)
                     .add(SHUFFLE_ALBUMS)
                     .add(SHUFFLE_SONGS)
-            if (controller.packageName == service.packageName) commands.add(SKIP_TO).add(REMOVE_BLOCKS)
-            return MediaSession.ConnectionResult.accept(commands.build(), MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+            if (own) commands.add(SKIP_TO).add(REMOVE_BLOCKS).add(PLAY_SEARCH)
+            val result =
+                MediaSession.ConnectionResult
+                    .AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands.build())
+                    .setAvailablePlayerCommands(player)
+            if (car) result.setMediaButtonPreferences(service.carButtons())
+            return result.build()
         }
 
         override fun onCustomCommand(
@@ -169,6 +227,7 @@ class PlaybackService : MediaLibraryService() {
                 SHUFFLE_ALBUMS.customAction -> player?.shuffle(songs = false)
                 SHUFFLE_SONGS.customAction -> player?.shuffle(songs = true)
                 SKIP_TO.customAction -> player?.skipTo(args.getLong(ARG_BLOCK).toULong(), args.getInt(ARG_INDEX).toUInt())
+                PLAY_SEARCH.customAction -> return playSearch(session, args.getString(ARG_QUERY).orEmpty())
                 REMOVE_BLOCKS.customAction ->
                     player?.removeBlocks(args.getLongArray(ARG_BLOCKS)?.map { it.toULong() }.orEmpty())
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
@@ -211,7 +270,8 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<Void>> =
             answer {
                 val count = runCatching { tree.search(query).size }.getOrDefault(0)
-                session.notifySearchResultChanged(browser, query, count, params)
+                // Session calls on the main thread, as Media3 asks.
+                withContext(Dispatchers.Main) { session.notifySearchResultChanged(browser, query, count, params) }
                 LibraryResult.ofVoid()
             }
 
@@ -257,7 +317,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         /** Answers a browse request from the library, off the main thread. */
-        private fun <T : Any> answer(block: () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
+        private fun <T : Any> answer(block: suspend () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
             val result = SettableFuture.create<LibraryResult<T>>()
             val job =
                 service.scope.launch {
@@ -307,6 +367,35 @@ class PlaybackService : MediaLibraryService() {
             return result
         }
 
+        /**
+         * The Assistant's “play X” through the app (AUT-7): plays only if something matches,
+         * so a failed search never resumes what was queued.
+         */
+        private fun playSearch(
+            session: MediaSession,
+            query: String,
+        ): ListenableFuture<SessionResult> {
+            val result = SettableFuture.create<SessionResult>()
+            val job =
+                service.scope.launch {
+                    val request = runCatching { voice(query) }.getOrNull()
+                    withContext(Dispatchers.Main) {
+                        if (request == null) {
+                            result.set(SessionResult(SessionError.ERROR_BAD_VALUE))
+                        } else {
+                            session.player.run {
+                                setMediaItem(playItem(request))
+                                prepare()
+                                play()
+                            }
+                            result.set(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                    }
+                }
+            job.invokeOnCompletion { if (!result.isDone) result.set(SessionResult(SessionError.ERROR_UNKNOWN)) }
+            return result
+        }
+
         /** What “play X” plays, as Rust picks it (AUT-7); null if nothing matches. */
         private fun voice(query: String): PlayRequest? =
             when (val pick = core.voice(query)) {
@@ -325,6 +414,10 @@ internal val NEXT_ALBUM = SessionCommand("io.github.groovist.NEXT_ALBUM", Bundle
 /** `shuffle albums` and `shuffle songs` of the library: the car's playback screen (AUT-6). */
 internal val SHUFFLE_ALBUMS = SessionCommand("io.github.groovist.SHUFFLE_ALBUMS", Bundle.EMPTY)
 internal val SHUFFLE_SONGS = SessionCommand("io.github.groovist.SHUFFLE_SONGS", Bundle.EMPTY)
+
+/** The Assistant's “play X” ([ARG_QUERY]), sent by the app (AUT-7). */
+internal val PLAY_SEARCH = SessionCommand("io.github.groovist.PLAY_SEARCH", Bundle.EMPTY)
+internal const val ARG_QUERY = "query"
 
 /** The queue's tap on a track: [ARG_BLOCK]'s track [ARG_INDEX] (QUE-8). */
 internal val SKIP_TO = SessionCommand("io.github.groovist.SKIP_TO", Bundle.EMPTY)

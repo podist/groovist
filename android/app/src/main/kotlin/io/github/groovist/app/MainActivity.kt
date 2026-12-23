@@ -66,6 +66,10 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         super.onCreate(savedInstanceState)
+        // Recreated after the process died: the Assistant's request was handled the first time.
+        if (savedInstanceState != null && intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            intent.action = Intent.ACTION_MAIN
+        }
         val app = application as GroovistApplication
         val error = app.startupError
         val scanner = app.scanner

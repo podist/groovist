@@ -700,9 +700,9 @@ impl Db {
         })
     }
 
-    /// What “play X” plays (AUT-7): an album whose title starts with X, else the best artist,
-    /// else the best album (found by its artist and title together), else the best song.
-    /// None if nothing matches.
+    /// What “play X” plays (AUT-7): an album titled X, else an artist named X, else an album
+    /// whose title starts with X's words, else the best artist, else the best album (found by
+    /// its artist and title together), else the best song. None if nothing matches.
     ///
     /// # Errors
     /// If SQLite fails building the index.
@@ -712,12 +712,22 @@ impl Db {
             return Ok(Some(Voice::Library));
         }
         let found = self.search(query)?;
-        let named = found
-            .albums
-            .iter()
-            .find(|a| fold(&a.title).starts_with(&folded));
-        Ok(named
+        let titled = |whole: bool| {
+            found.albums.iter().find(|a| {
+                let title = fold(&a.title);
+                match title.strip_prefix(folded.as_str()) {
+                    Some(rest) if whole => rest.is_empty(),
+                    // X ends at a word's end: "red" is not "Redemption".
+                    Some(rest) => !rest.starts_with(char::is_alphanumeric),
+                    None => false,
+                }
+            })
+        };
+        let named = found.artists.iter().find(|a| fold(&a.name) == folded);
+        Ok(titled(true)
             .map(|a| Voice::Album(a.id))
+            .or_else(|| named.map(|a| Voice::Artist(a.id)))
+            .or_else(|| titled(false).map(|a| Voice::Album(a.id)))
             .or_else(|| found.artists.first().map(|a| Voice::Artist(a.id)))
             .or_else(|| found.albums.first().map(|a| Voice::Album(a.id)))
             .or_else(|| {
@@ -1204,6 +1214,7 @@ mod tests {
         let blue_hour = db.search("blue hour").unwrap().albums[0].id;
         let red = db.search("red").unwrap().albums[0].id;
         let friends = db.search("real friends").unwrap().artists[0].id;
+        let blue_band = db.search("blue band").unwrap().artists[0].id;
         assert_eq!(
             db.voice("Blue Hour").unwrap(),
             Some(Voice::Album(blue_hour))
@@ -1224,7 +1235,38 @@ mod tests {
             })
         );
         assert_eq!(db.voice(" ").unwrap(), Some(Voice::Library));
+        // The start of a title's words: the album, before an artist only partly named.
+        assert_eq!(db.voice("blue").unwrap(), Some(Voice::Album(blue_hour)));
+        assert_eq!(
+            db.voice("blue band").unwrap(),
+            Some(Voice::Artist(blue_band))
+        );
         assert_eq!(db.voice("zzz").unwrap(), None);
+    }
+
+    #[test]
+    fn voice_prefers_an_exact_name_to_a_longer_title() {
+        let mut db = Db::open_in_memory().unwrap();
+        album(
+            &mut db,
+            "1.flac",
+            &[("ALBUM", "Queen II"), ("ALBUMARTIST", "Queen")],
+        );
+        album(
+            &mut db,
+            "2.flac",
+            &[("ALBUM", "Redemption"), ("ALBUMARTIST", "Other")],
+        );
+        album(
+            &mut db,
+            "3.flac",
+            &[("ALBUM", "Red"), ("ALBUMARTIST", "Taylor")],
+        );
+        db.regroup().unwrap();
+        let queen = db.search("queen").unwrap().artists[0].id;
+        let red = db.search("red taylor").unwrap().albums[0].id;
+        assert_eq!(db.voice("queen").unwrap(), Some(Voice::Artist(queen)));
+        assert_eq!(db.voice("Red").unwrap(), Some(Voice::Album(red)));
     }
 
     #[test]
