@@ -145,9 +145,9 @@ Closes: AUT-1 to AUT-9, SYS-2.
 
 M6 lets the user fix their library on the phone, and brings in the network layer under the privacy rules for the first time.
 
-- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert.
+- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert. Done 2026-12-23 (`core/src/edit.rs`, `Tags.kt`): `library.tag` holds the values in effect and `library.file_tag` the file's own for edited fields; every regroup lays the edits over the scan, so rescans, restores and imports keep them. Writing to files is the next task.
 - The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure.
-- The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries.
+- The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries. Done 2026-12-23 for tracks and albums (an album's fields across its tracks).
 - Library health with its issue groups and fixes.
 - Settings → about with the licence of every dependency, generated from the build.
 - The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting.

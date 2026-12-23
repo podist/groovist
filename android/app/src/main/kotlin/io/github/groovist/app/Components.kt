@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumTile
 import kotlin.math.cos
@@ -73,11 +74,15 @@ fun Action(
     ) { BasicText(label, style = Type.action) }
 }
 
-/** A setting: its name, its value under it in grey. A tap changes it; null, it isn't pressable. */
+/**
+ * A setting: its name, its value under it in grey, cut at [maxLines]. A tap changes it;
+ * null, it isn't pressable.
+ */
 @Composable
 fun SettingRow(
     name: String,
     value: String,
+    maxLines: Int = Int.MAX_VALUE,
     onClick: (() -> Unit)? = null,
 ) {
     Column(
@@ -88,19 +93,20 @@ fun SettingRow(
             .padding(vertical = 8.dp),
     ) {
         BasicText(name, style = Type.listTitle)
-        BasicText(value, style = Type.body.copy(color = Palette.secondary))
+        BasicText(value, style = Type.body.copy(color = Palette.secondary), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /**
  * A text field as a line: no box, a 2 dp line under the text, grey while idle and
- * the accent color while typing.
+ * the accent color while typing. One line, or up to [maxLines], scrolling past them.
  */
 @Composable
 fun LineField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    maxLines: Int = 1,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -109,7 +115,8 @@ fun LineField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
+        singleLine = maxLines == 1,
+        maxLines = maxLines,
         textStyle = Type.listTitle,
         cursorBrush = SolidColor(accent),
         keyboardOptions = keyboardOptions,

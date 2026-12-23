@@ -369,6 +369,7 @@ impl Db {
         self.search = None;
         let tx = self.conn.transaction()?;
         forget_unpicked(&tx)?;
+        crate::edit::sync(&tx)?;
         let tracks = load(&tx)?;
         // A hidden unknown album's tracks are in no album: no page, list or search has them.
         let show_unknown = shows_unknown(&tx)?;
@@ -378,8 +379,8 @@ impl Db {
             .collect();
 
         // Albums and artists keep their ids across a regroup, so a page or a saved reference
-        // still names the same one: an album keeps its first track's old album, an artist its
-        // name's. New ones get ids above every old one.
+        // still names the same one: an album keeps the old id most of its tracks had, an
+        // artist its name's. New ones get ids above every old one.
         let (old_album, old_artist) = old_ids(&tx)?;
         let mut next_album: i64 = tx.query_row(
             "SELECT coalesce(max(id), 0) + 1 FROM library.album",
@@ -414,8 +415,9 @@ impl Db {
             let mut place = tx.prepare(
                 "UPDATE library.track SET album_id = ?1, disc = ?2, number = ?3 WHERE id = ?4",
             )?;
-            for a in &albums {
-                let album_id = match a.tracks.first().and_then(|t| old_album.get(&t.0)) {
+            let kept = keep_ids(&albums, &old_album);
+            for (i, a) in albums.iter().enumerate() {
+                let album_id = match kept.get(&i) {
                     Some(&id) if taken.insert(id) => id,
                     _ => {
                         next_album += 1;
@@ -488,6 +490,31 @@ fn shows_unknown(tx: &rusqlite::Transaction) -> Result<bool, DbError> {
 
 /// The ids before a regroup: each track's album, and each artist's by lower-case name.
 type OldIds = (HashMap<i64, i64>, HashMap<String, i64>);
+
+/// Which old album id each new album (by index) keeps: an old album's id goes to the new
+/// album holding most of its tracks, so a track edited into another album, even its first,
+/// doesn't take the album's id with it. Biggest overlaps first; on a tie, the earlier album.
+fn keep_ids(albums: &[Album], old: &HashMap<i64, i64>) -> HashMap<usize, i64> {
+    let mut shared: HashMap<(usize, i64), usize> = HashMap::new();
+    for (i, a) in albums.iter().enumerate() {
+        for (track, _, _) in &a.tracks {
+            if let Some(&id) = old.get(track) {
+                *shared.entry((i, id)).or_default() += 1;
+            }
+        }
+    }
+    let mut pairs: Vec<((usize, i64), usize)> = shared.into_iter().collect();
+    pairs
+        .sort_by(|((ai, aid), an), ((bi, bid), bn)| bn.cmp(an).then(ai.cmp(bi)).then(aid.cmp(bid)));
+    let mut kept: HashMap<usize, i64> = HashMap::new();
+    let mut used = std::collections::HashSet::new();
+    for ((i, id), _) in pairs {
+        if !kept.contains_key(&i) && used.insert(id) {
+            kept.insert(i, id);
+        }
+    }
+    kept
+}
 
 fn old_ids(tx: &rusqlite::Transaction) -> Result<OldIds, DbError> {
     let album = tx

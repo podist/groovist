@@ -146,6 +146,12 @@ class Playlists(
 /** The app's [Playlists], for every screen that adds to them. */
 internal val LocalPlaylists = staticCompositionLocalOf<Playlists?> { null }
 
+/**
+ * The last finished scan or regroup's generation: pages showing library data (an album, an
+ * artist, details) load again when it changes, as after a tag edit.
+ */
+internal val LocalLibrary = compositionLocalOf { 0L }
+
 /** How many imports have run (BAK-6): a setting read once is read again when it changes. */
 internal val LocalImports = compositionLocalOf { 0 }
 

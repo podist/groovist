@@ -329,6 +329,24 @@ class Scanner(
     }
 
     /**
+     * Runs [change], which regroups the library (a tag edit), after any running scan; then
+     * the lists reload. False if it failed.
+     */
+    suspend fun regroup(change: () -> Unit): Boolean =
+        running.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    change()
+                    val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
+                    mutableState.value = ScanState.Done(core.trackCount(), unreachable, generation.incrementAndGet())
+                    true
+                } catch (_: AppException) {
+                    false
+                }
+            }
+        }
+
+    /**
      * Shows the unknown album if hidden, hides it if shown; after any running scan, then the
      * lists reload. Flipped from what's stored, under the lock, so quick taps alternate, and
      * the row shows what's stored, even after a failure.

@@ -153,6 +153,7 @@
     <string name="action_move_up">move up</string>
     <string name="action_move_down">move down</string>
     <string name="action_save">save</string>
+    <string name="action_revert">revert</string>
     <string name="playlist_new">new playlist</string>
     <string name="playlist_rename">rename</string>
     <string name="playlist_delete">delete</string>
@@ -230,6 +231,39 @@
     </plurals>
     <string name="details_differ">differs</string>
     <string name="details_tracks">tracks</string>
+    <string name="details_tags">tags</string>
+    <string name="details_musicbrainz">musicbrainz</string>
+    <string name="details_replaygain">replaygain</string>
+    <string name="tag_title">title</string>
+    <string name="tag_artist">artist</string>
+    <string name="tag_album">album</string>
+    <string name="tag_album_artist">album artist</string>
+    <string name="tag_track">track number</string>
+    <string name="tag_disc">disc number</string>
+    <string name="tag_date">date</string>
+    <string name="tag_genre">genre</string>
+    <string name="tag_lyrics">lyrics</string>
+    <string name="tag_none">none</string>
+    <!-- Between a field's values; also what the editor splits them at. -->
+    <string name="tag_separator">"; "</string>
+    <string name="tag_edited">%1$s · edited</string>
+    <string name="tag_from_path">%1$s · from the file\'s path</string>
+    <string name="tag_in_file">in the file: %1$s</string>
+    <string name="tag_not_in_file">not in the file</string>
+    <string name="tag_path_note">worked out from the file\'s path: the file has no tags saying what it is</string>
+    <string name="tag_failed">couldn\'t save the change</string>
+    <plurals name="tag_values">
+        <item quantity="one">%1$d value</item>
+        <item quantity="other">%1$d different values</item>
+    </plurals>
+    <plurals name="tag_replaces">
+        <item quantity="one">replaces %1$d value on every track</item>
+        <item quantity="other">replaces %1$d different values: every track gets this one</item>
+    </plurals>
+    <plurals name="tag_edited_tracks">
+        <item quantity="one">edited on %1$d track</item>
+        <item quantity="other">edited on %1$d tracks</item>
+    </plurals>
     <string name="channels_mono">mono</string>
     <string name="channels_stereo">stereo</string>
     <plurals name="channels_count">

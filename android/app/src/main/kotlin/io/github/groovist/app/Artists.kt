@@ -215,7 +215,7 @@ fun ArtistScreen(
             }
     }
     val asc = ascending ?: return
-    val loaded by produceState<LoadedArtist>(LoadedArtist.Loading, id, asc) {
+    val loaded by produceState<LoadedArtist>(LoadedArtist.Loading, id, asc, LocalLibrary.current) {
         value =
             withContext(Dispatchers.IO) {
                 try {
