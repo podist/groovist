@@ -11,8 +11,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -351,7 +354,12 @@ private fun Library(
         )
     Column(Modifier.fillMaxSize()) {
         // Pinned top left, over every page.
-        SearchButton(stringResource(R.string.search), Modifier.padding(start = Space.margin - 12.dp), onClick = openSearch)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            SearchButton(stringResource(R.string.search), Modifier.padding(start = Space.margin - 12.dp), onClick = openSearch)
+            Spacer(Modifier.weight(1f))
+            // The library's shuffles, on every page.
+            ShuffleMenu(null, queueing, Modifier.padding(end = Space.margin / 2))
+        }
         PivotScreen(labels, state, Modifier.weight(1f)) { page ->
             when (page.mod(PAGES)) {
                 0 -> AlbumsPage(core, scanner, queueing, shown && state.pivotPage(PAGES) == 0, openAlbum)
@@ -360,8 +368,15 @@ private fun Library(
             }
         }
         // Bottom left, out of the content's way; `search` goes top left when it lands.
-        CogButton(stringResource(R.string.settings), Modifier.padding(start = Space.margin - 12.dp), onClick = openSettings)
+        CogButton(
+            stringResource(R.string.settings),
+            Modifier.padding(start = Space.margin - 12.dp, top = COG_GAP, bottom = COG_GAP),
+            onClick = openSettings,
+        )
     }
 }
 
 private const val PAGES = 3
+
+/** Room above and below the cog, so it sits clear of the list and the mini player. */
+private val COG_GAP = 12.dp

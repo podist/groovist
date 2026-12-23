@@ -269,14 +269,18 @@ private fun Artist(
 ) {
     val pivot = rememberPivotState(ARTIST_PAGES, 0)
     Column(Modifier.fillMaxSize()) {
-        // The ghost title: the name, large and faint, running off the edge.
-        BasicText(
-            page.name,
-            style = Type.display.copy(color = Palette.ghost),
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(start = Space.margin).semantics { heading() },
-        )
+        Box(Modifier.fillMaxWidth()) {
+            // The ghost title: the name, large and faint, running off the edge (and under `⋮`).
+            BasicText(
+                page.name,
+                style = Type.display.copy(color = Palette.ghost),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(start = Space.margin).semantics { heading() },
+            )
+            // The artist's shuffles, top right as the library's.
+            ShuffleMenu(page.id, queueing, Modifier.align(Alignment.TopEnd).padding(end = Space.margin / 2))
+        }
         PivotScreen(
             listOf(stringResource(R.string.artist_albums_page), stringResource(R.string.artist_about_page)),
             pivot,
@@ -293,7 +297,7 @@ private fun Artist(
 
 private const val ARTIST_PAGES = 2
 
-/** The list head (the artist's shuffles, the order toggle), then releases by type. */
+/** The list head (the order toggle), then releases by type. */
 @Composable
 private fun ArtistAlbums(
     page: ArtistPage,
@@ -311,12 +315,12 @@ private fun ArtistAlbums(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
             item(key = "order") {
-                // The artist's shuffles on the left; the order on the right, as the albums view's sort.
+                // The order on the right, as the albums view's sort.
                 Row(
                     Modifier.fillMaxWidth().padding(start = Space.margin - 4.dp, end = Space.margin),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Shuffles(page.id, queueing, Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
                     BasicText(
                         "$order ${if (ascending) "↑" else "↓"}",
                         style = Type.item,

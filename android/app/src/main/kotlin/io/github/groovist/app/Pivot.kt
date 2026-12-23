@@ -254,7 +254,7 @@ private fun HeaderReflection(
                     drawRect(
                         Brush.verticalGradient(
                             listOf(Color.Black.copy(alpha = HEADER_REFLECTION), Color.Transparent),
-                            endY = size.height * HEADER_FADE,
+                            endY = HEADER_FADE.toPx(),
                         ),
                         blendMode = BlendMode.DstIn,
                     )
@@ -270,12 +270,12 @@ private fun HeaderReflection(
     }
 }
 
-/** The space under the header, and how strong its reflection starts. */
-private val HEADER_SPACE = 96.dp
+/** The space under the header (the reflection and a little room), and how strong its reflection starts. */
+private val HEADER_SPACE = 48.dp
 private const val HEADER_REFLECTION = 0.14f
 
-/** How far down the space the reflection fades out: short, so it isn't legible. */
-private const val HEADER_FADE = 0.4f
+/** How far down the reflection fades out: short, so it isn't legible. */
+private val HEADER_FADE = 38.dp
 
 /**
  * Tilt on press, as Windows Phone's: the item goes in (to 0.97; a small one, text, to 0.92),
