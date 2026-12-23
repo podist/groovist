@@ -422,12 +422,15 @@ class Scanner(
         }
     }
 
-    /** Gives back a removed folder's read permission. */
+    /** Gives back a removed folder's permissions: read, and write if it was given. */
     private fun release(folder: MusicFolder) {
         try {
+            val uri = folder.treeUri.toUri()
+            val write =
+                context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
             context.contentResolver.releasePersistableUriPermission(
-                folder.treeUri.toUri(),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                uri,
+                if (write) READ_WRITE else Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         } catch (_: RuntimeException) {
             // Already gone.

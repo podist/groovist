@@ -450,6 +450,8 @@ pub struct App {
     opener: Mutex<Option<Arc<dyn FileOpener>>>,
     /// Where a file is copied while it's written (MET-4), held while writing: one at a time.
     spare: Mutex<PathBuf>,
+    /// What the player and the file writes are using, shared with the player's store.
+    file_use: Arc<edit::FileUse>,
     /// The last waveforms made: track, bins, peaks; newest last.
     waves: Mutex<Vec<(i64, u32, Vec<f32>)>>,
     /// Counts [`App::waveform`] calls, so a newer one abandons an older one.
@@ -478,6 +480,7 @@ impl App {
             level: Arc::new(Level::new(replaygain)),
             opener: Mutex::new(None),
             spare: Mutex::new(library.join("write.spare")),
+            file_use: Arc::default(),
             waves: Mutex::new(Vec::new()),
             wave_calls: AtomicU64::new(0),
         })
@@ -1379,7 +1382,13 @@ impl App {
             return Ok(());
         }
         *self.opener.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&opener));
+        // A write the app died during: its file goes back as it was before anything plays it.
+        edit::recover(
+            &self.spare.lock().unwrap_or_else(PoisonError::into_inner),
+            &*opener,
+        );
         let store = LibraryStore {
+            file_use: Arc::clone(&self.file_use),
             db: Arc::clone(&self.db),
             art: Arc::clone(&self.art),
             level: Arc::clone(&self.level),
@@ -1570,6 +1579,7 @@ fn queue_track(t: QueuedTrack, art: &Art) -> QueueTrack {
 }
 
 struct LibraryStore {
+    file_use: Arc<edit::FileUse>,
     db: Arc<Mutex<Db>>,
     art: Arc<Art>,
     level: Arc<Level>,
@@ -1636,6 +1646,7 @@ impl Store for LibraryStore {
     }
 
     fn open(&self, id: i64, in_album: bool) -> Result<Box<dyn Decoder>, String> {
+        self.file_use.opening(id);
         open_track(&self.db, self.opener.as_ref(), &self.level, id, in_album)
     }
 
@@ -2404,7 +2415,8 @@ mod tests {
                 ("ALBUM", "Record"),
             ]
             .map(|(k, v)| (k.to_owned(), vec![v.to_owned()]));
-            groovist_core::write::write(&mut f, &fields, None, &root.join("tagger.spare")).unwrap();
+            groovist_core::write::write(&mut f, &fields, None, &root.join("tagger.spare"), "t")
+                .unwrap();
             let rel = format!("Band/2020 - Record/{name}");
             let entry = ScanEntry {
                 doc_id: rel.clone(),
@@ -2547,7 +2559,7 @@ mod tests {
             app.edit_track(one, "GENRE", vec!["Jazz".into()]).unwrap();
             let mut f = File::options().read(true).write(true).open(&path).unwrap();
             let fusion = [("GENRE".to_owned(), vec!["Fusion".to_owned()])];
-            groovist_core::write::write(&mut f, &fusion, None, &root.join("x.spare")).unwrap();
+            groovist_core::write::write(&mut f, &fusion, None, &root.join("x.spare"), "t").unwrap();
             let w = app.revert_track(one, Some("GENRE".into())).unwrap();
             assert_eq!(
                 w,
@@ -2578,6 +2590,51 @@ mod tests {
                 w.reason,
                 Some(edit::WriteFailure::Playing | edit::WriteFailure::Untagged)
             ));
+        }
+
+        #[test]
+        fn a_file_a_write_left_broken_is_put_back() {
+            let (app, _events, _) = album("recovery", &[("01 One", 48_000, 100)]);
+            let root = album_root("recovery");
+            let path = root.join("01 One.wav");
+            let before = std::fs::read(&path).unwrap();
+            let spare = app.spare.lock().unwrap().clone();
+            std::fs::write(&spare, &before).unwrap();
+            let mut record = spare.as_os_str().to_owned();
+            record.push(".of");
+            std::fs::write(&record, "f\nBand/2020 - Record/01 One.wav").unwrap();
+            std::fs::write(&path, b"broken").unwrap();
+            let opener = app.opener.lock().unwrap().clone().unwrap();
+            edit::recover(&spare, &*opener);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!spare.exists());
+        }
+
+        #[test]
+        fn the_player_waits_out_a_write_to_the_file_it_opens() {
+            let uses = Arc::new(edit::FileUse::default());
+            uses.opening(1);
+            uses.opening(2);
+            assert!(uses.start_for_test(1, true).is_none(), "playing");
+            assert!(uses.start_for_test(2, true).is_none(), "next");
+            assert!(uses.start_for_test(1, false).is_some(), "stopped");
+            let writing = uses.start_for_test(3, true).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let player = {
+                let uses = Arc::clone(&uses);
+                std::thread::spawn(move || {
+                    uses.opening(3);
+                    tx.send(()).unwrap();
+                })
+            };
+            assert!(
+                rx.recv_timeout(std::time::Duration::from_millis(100))
+                    .is_err(),
+                "waits"
+            );
+            drop(writing);
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            player.join().unwrap();
         }
 
         #[test]

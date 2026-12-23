@@ -5,16 +5,98 @@
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use groovist_core::edit::{self, Edited};
 use groovist_core::write::{self, WriteError};
 
-use crate::player::Player;
+use crate::player::{PlaybackState, Player};
 use crate::{App, AppError, FileOpener, ScanEntry, now_secs};
 
 /// The setting that writes edits to the files too (MET-3): on if `1`.
 const WRITE_FILES_KEY: &str = "write_files";
+
+/// Puts back a file a write left broken, the app having died during it (MET-4). Done before
+/// the next write, which would replace the copy; `spare` is held.
+pub(crate) fn recover(spare: &std::path::Path, opener: &dyn FileOpener) {
+    let reopen = |of: &str| {
+        let (folder, doc_id) = of.split_once('\n')?;
+        let fd = opener.open_for_writing(folder.to_owned(), doc_id.to_owned());
+        // SAFETY: a descriptor `open_for_writing` gave up, handed back below.
+        (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
+    };
+    let mut handed = None;
+    // The copy goes to `recover` to close; the descriptor itself goes back to Kotlin.
+    let _ = write::recover(spare, |of| {
+        let file = reopen(of)?;
+        let copy = file.try_clone().ok();
+        handed = Some(file);
+        copy
+    });
+    if let Some(f) = handed {
+        opener.finish_writing(f.into_raw_fd());
+    }
+}
+
+/// Which tracks the player opened last and which one is being written, so neither uses a
+/// file while the other changes it. The player's published state lags; this doesn't.
+#[derive(Default)]
+pub(crate) struct FileUse {
+    state: Mutex<UseState>,
+    written: Condvar,
+}
+
+#[derive(Default)]
+struct UseState {
+    /// The last two the player opened: the playing track and the next.
+    opened: [Option<i64>; 2],
+    writing: Option<i64>,
+}
+
+impl FileUse {
+    fn lock(&self) -> std::sync::MutexGuard<'_, UseState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Before the player opens track `id`: waits out a write to it, and notes it as open.
+    pub(crate) fn opening(&self, id: i64) {
+        let mut s = self.lock();
+        while s.writing == Some(id) {
+            s = self.written.wait(s).unwrap_or_else(PoisonError::into_inner);
+        }
+        if s.opened[1] != Some(id) {
+            s.opened = [s.opened[1], Some(id)];
+        }
+    }
+
+    /// Starts writing track `id`, unless the player has it open: `open` by its state, or by
+    /// what it last opened while `playing`. Done when the guard goes.
+    fn start(&self, id: i64, playing: bool, open: &[i64]) -> Option<WritingUse<'_>> {
+        let mut s = self.lock();
+        if open.contains(&id) || (playing && s.opened.contains(&Some(id))) {
+            return None;
+        }
+        s.writing = Some(id);
+        Some(WritingUse(self))
+    }
+}
+
+#[cfg(test)]
+impl FileUse {
+    pub(crate) fn start_for_test(&self, id: i64, playing: bool) -> Option<impl Drop + '_> {
+        self.start(id, playing, &[])
+    }
+}
+
+/// A write under way, in [`FileUse`].
+struct WritingUse<'a>(&'a FileUse);
+
+impl Drop for WritingUse<'_> {
+    fn drop(&mut self) {
+        self.0.lock().writing = None;
+        self.0.written.notify_all();
+    }
+}
 
 /// Why a file wasn't written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -320,6 +402,7 @@ impl App {
     /// change. Writing could move the audio under their decoders.
     fn open_tracks(&self) -> Vec<i64> {
         self.player_state()
+            .filter(|s| !matches!(s.state, PlaybackState::Idle | PlaybackState::Ended))
             .and_then(|s| {
                 let at = usize::try_from(s.index?).ok()?;
                 Some(
@@ -367,9 +450,12 @@ impl App {
                 .map_err(|_| failed(WriteFailure::Other))?;
             document.zip(rel_path).ok_or(failed(WriteFailure::Access))?
         };
-        if self.open_tracks().contains(&track) {
+        let spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        recover(&spare, &*opener);
+        let open = self.open_tracks();
+        let Some(_use) = self.file_use.start(track, !open.is_empty(), &open) else {
             return Err(failed(WriteFailure::Playing));
-        }
+        };
         let fd = opener.open_for_writing(folder.clone(), doc_id.clone());
         if fd < 0 {
             return Err(failed(WriteFailure::Access));
@@ -382,8 +468,8 @@ impl App {
         };
         let file = writing.file.as_mut().ok_or(failed(WriteFailure::Other))?;
         {
-            let spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
-            write::write(file, fields, expect, &spare).map_err(|e| match e {
+            let of = format!("{folder}\n{doc_id}");
+            write::write(file, fields, expect, &spare, &of).map_err(|e| match e {
                 WriteError::Changed => Unwritten::Changed,
                 WriteError::Unsupported | WriteError::Field(_) => failed(WriteFailure::Unsupported),
                 WriteError::Check => failed(WriteFailure::Check),

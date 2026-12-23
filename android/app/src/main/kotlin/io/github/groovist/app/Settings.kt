@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -284,12 +285,14 @@ private fun WriteFilesRow(
     tapped: () -> Unit,
 ) {
     val on by scanner.writeFiles.collectAsState()
-    var asking by remember { mutableStateOf<MusicFolder?>(null) }
+    // The folder's key: saved, as the activity may be remade while the picker is open.
+    var asking by rememberSaveable { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf<MusicFolder?>(null) }
     var next by remember { mutableStateOf(false) }
     val grant =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-            val folder = asking ?: return@rememberLauncherForActivityResult
+            val folder =
+                scanner.folders.value.firstOrNull { it.docId == asking } ?: return@rememberLauncherForActivityResult
             asking = null
             if (tree != null && scanner.keepWrite(folder, tree)) next = true else refused = folder
         }
@@ -298,7 +301,7 @@ private fun WriteFilesRow(
         if (folder == null) {
             scanner.setWriteFiles(true)
         } else {
-            asking = folder
+            asking = folder.docId
             // The picker opens on a document, not a tree: the folder itself.
             val tree = folder.treeUri.toUri()
             grant.launch(DocumentsContract.buildDocumentUri(tree.authority, DocumentsContract.getTreeDocumentId(tree)))

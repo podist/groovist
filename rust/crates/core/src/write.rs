@@ -17,7 +17,7 @@ use std::path::Path;
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::flac::FlacFile;
-use lofty::id3::v2::Id3v2Tag;
+use lofty::id3::v2::{Id3v2Tag, Id3v2Version};
 use lofty::iff::aiff::AiffFile;
 use lofty::iff::wav::WavFile;
 use lofty::mp4::{Ilst, Mp4File};
@@ -56,7 +56,8 @@ pub enum WriteError {
 /// Writes `fields` to `file` (open for reading and writing), then checks they read back
 /// and every other field reads as before. With `expect`, writes only if the file holds
 /// those values now. `spare` is where the file is copied first, to put it back if anything
-/// fails (MET-4).
+/// fails (MET-4); `of` says which file it is, kept beside the copy (see [`recover`]) until
+/// the write is done.
 ///
 /// # Errors
 /// If the format or a field can't be written, the file can't be read or written, it
@@ -67,6 +68,7 @@ pub fn write(
     fields: &Fields,
     expect: Option<&Fields>,
     spare: &Path,
+    of: &str,
 ) -> Result<(), WriteError> {
     if !matches!(
         file_type(file)?,
@@ -98,6 +100,11 @@ pub fn write(
         .open(spare)?;
     rewind(file)?;
     std::io::copy(file, &mut copy)?;
+    copy.sync_all()?;
+    // Only once the copy is whole: a recovery puts it back.
+    let record = record_of(spare);
+    std::fs::write(&record, of)?;
+    File::open(&record)?.sync_all()?;
     let result = apply(file, fields).and_then(|()| {
         if reads_back(file, fields, &before)? {
             Ok(())
@@ -106,15 +113,62 @@ pub fn write(
         }
     });
     let result = match result {
-        Err(e) => {
-            put_back(file, &mut copy).map_or_else(|r| Err(WriteError::Restore(r)), |()| Err(e))
-        }
+        Err(e) => match put_back(file, &mut copy) {
+            // Kept, for a recovery to try again.
+            Err(r) => return Err(WriteError::Restore(r)),
+            Ok(()) => Err(e),
+        },
         ok => ok,
     };
     drop(copy);
-    // The copy has done its job: a stale one is overwritten by the next write.
+    // The copy has done its job: the record goes first, then the copy.
+    std::fs::remove_file(&record).ok();
     std::fs::remove_file(spare).ok();
     result
+}
+
+/// Where the name of the file a spare copy belongs to is kept.
+fn record_of(spare: &Path) -> std::path::PathBuf {
+    let mut name = spare.as_os_str().to_owned();
+    name.push(".of");
+    name.into()
+}
+
+/// Puts back a spare copy left by a write that didn't finish, the app having died during
+/// it: `reopen` opens, for writing, the file named by the `of` given to [`write`]. A copy
+/// whose file can't be opened (gone, or no access) is dropped: there's nothing to put it
+/// into. Returns the name of the file put back, if any.
+///
+/// # Errors
+/// If the copy can't be put back: it stays, for the next try.
+pub fn recover(
+    spare: &Path,
+    reopen: impl FnOnce(&str) -> Option<File>,
+) -> Result<Option<String>, std::io::Error> {
+    let record = record_of(spare);
+    if !spare.exists() {
+        std::fs::remove_file(&record).ok();
+        return Ok(None);
+    }
+    let of = match std::fs::read_to_string(&record) {
+        Ok(of) => of,
+        // No record: the write hadn't started, or had finished. The file is whole.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::remove_file(spare).ok();
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let restored = match reopen(&of) {
+        Some(mut file) => {
+            put_back(&mut file, &mut File::open(spare)?)?;
+            Some(of)
+        }
+        None => None,
+    };
+    std::fs::remove_file(&record)?;
+    std::fs::remove_file(spare).ok();
+    Ok(restored)
 }
 
 /// Puts the copy back over `file`.
@@ -187,6 +241,7 @@ fn apply(file: &mut File, fields: &Fields) -> Result<(), WriteError> {
         }
         Some(FileType::Mpeg) => {
             let mut f = MpegFile::read_from(file, options)?;
+            let write = id3_options(f.id3v2());
             match f.id3v2().cloned() {
                 Some(tag) => f.set_id3v2(id3v2(tag, fields)?),
                 None if save_scanned(file, fields)? => return Ok(()),
@@ -197,6 +252,7 @@ fn apply(file: &mut File, fields: &Fields) -> Result<(), WriteError> {
         }
         Some(FileType::Wav) => {
             let mut f = WavFile::read_from(file, options)?;
+            let write = id3_options(f.id3v2());
             match f.id3v2().cloned() {
                 Some(tag) => f.set_id3v2(id3v2(tag, fields)?),
                 None if save_scanned(file, fields)? => return Ok(()),
@@ -207,6 +263,7 @@ fn apply(file: &mut File, fields: &Fields) -> Result<(), WriteError> {
         }
         Some(FileType::Aiff) => {
             let mut f = AiffFile::read_from(file, options)?;
+            let write = id3_options(f.id3v2());
             match f.id3v2().cloned() {
                 Some(tag) => f.set_id3v2(id3v2(tag, fields)?),
                 None if save_scanned(file, fields)? => return Ok(()),
@@ -228,6 +285,12 @@ fn apply(file: &mut File, fields: &Fields) -> Result<(), WriteError> {
         _ => return Err(WriteError::Unsupported),
     }
     Ok(())
+}
+
+/// Keeps an `ID3v2` tag's version: v2.4 has frames some players and car stereos can't read.
+fn id3_options(tag: Option<&Id3v2Tag>) -> WriteOptions {
+    WriteOptions::default()
+        .use_id3v23(tag.is_some_and(|t| t.original_version() == Id3v2Version::V3))
 }
 
 /// What kind of file this is, by its content.
@@ -359,6 +422,7 @@ mod tests {
                 &[field("ALBUM", &["Blue (Live)"]), field("DATE", &["1973"])],
                 None,
                 &spare("every_format_writes_reads_back_and_reverts"),
+                "test",
             )
             .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(read_back(&path, "ALBUM"), ["Blue (Live)"], "{name}");
@@ -373,6 +437,7 @@ mod tests {
                 &[field("ALBUM", &old)],
                 None,
                 &spare("every_format_writes_reads_back_and_reverts"),
+                "test",
             )
             .unwrap();
             assert_eq!(read_back(&path, "ALBUM"), old_album, "{name}");
@@ -395,6 +460,7 @@ mod tests {
             ],
             None,
             &spare("vorbis_comments_keep_any_field_and_several_values"),
+            "test",
         )
         .unwrap();
         assert_eq!(read_back(&path, "ARTIST"), ["Band", "Guest"]);
@@ -404,6 +470,7 @@ mod tests {
             &[field("MOOD", &[])],
             None,
             &spare("vorbis_comments_keep_any_field_and_several_values"),
+            "test",
         )
         .unwrap();
         assert_eq!(read_back(&path, "MOOD"), Vec::<String>::new());
@@ -419,6 +486,7 @@ mod tests {
             &[field("MOOD_OF_THE_DAY", &["calm"])],
             None,
             &spare("a_field_lofty_has_no_key_for_isnt_written_to_id3"),
+            "test",
         )
         .unwrap_err();
         assert!(matches!(err, WriteError::Field(f) if f == "MOOD_OF_THE_DAY"));
@@ -437,6 +505,7 @@ mod tests {
                 &[field("TRACKNUMBER", &["x"])],
                 None,
                 &spare("a_value_that_doesnt_read_back_puts_the_file_back"),
+                "test",
             )
             .unwrap_err();
             assert!(matches!(err, WriteError::Check), "{name}: {err}");
@@ -473,10 +542,16 @@ mod tests {
             let album = values_of(&before.tags, "ALBUM");
             let old: Vec<&str> = album.iter().map(String::as_str).collect();
             let name = path.display();
-            write(&mut file, &[field("ALBUM", &["Written"])], None, &spare)
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            write(
+                &mut file,
+                &[field("ALBUM", &["Written"])],
+                None,
+                &spare,
+                "test",
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(read_back(&path, "ALBUM"), ["Written"], "{name}");
-            write(&mut file, &[field("ALBUM", &old)], None, &spare)
+            write(&mut file, &[field("ALBUM", &old)], None, &spare, "test")
                 .unwrap_or_else(|e| panic!("{name}: revert: {e}"));
             let after = crate::scan::read(File::open(&path).unwrap()).unwrap();
             let (mut a, mut b) = (before.tags.clone(), after.tags.clone());
@@ -499,6 +574,7 @@ mod tests {
             &[field("ALBUM", &["Old"])],
             Some(&[field("ALBUM", &["Changed elsewhere"])]),
             &spare,
+            "test",
         )
         .unwrap_err();
         assert!(matches!(err, WriteError::Changed), "{err}");
@@ -508,9 +584,68 @@ mod tests {
             &[field("ALBUM", &["Old"])],
             Some(&[field("ALBUM", &["Record"])]),
             &spare,
+            "test",
         )
         .unwrap();
         assert_eq!(read_back(&path, "ALBUM"), ["Old"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_id3v23_tag_stays_v23() {
+        use lofty::tag::Accessor;
+        let (path, mut file) = copy("mp3.mp3");
+        let spare = spare("an_id3v23_tag_stays_v23");
+        // Made v2.3, as most taggers write it.
+        {
+            let mut f = MpegFile::read_from(&mut file, ParseOptions::new()).unwrap();
+            let mut tag = f.id3v2().cloned().unwrap_or_default();
+            tag.set_title("Song".into());
+            f.set_id3v2(tag);
+            file.seek(SeekFrom::Start(0)).unwrap();
+            f.save_to(&mut file, WriteOptions::default().use_id3v23(true))
+                .unwrap();
+        }
+        write(&mut file, &[field("GENRE", &["Jazz"])], None, &spare, "t").unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let f = MpegFile::read_from(&mut file, ParseOptions::new()).unwrap();
+        assert_eq!(f.id3v2().unwrap().original_version(), Id3v2Version::V3);
+        assert_eq!(read_back(&path, "GENRE"), ["Jazz"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_write_cut_short_is_put_back_by_a_recovery() {
+        let (path, file) = copy("flac16.flac");
+        let before = std::fs::read(&path).unwrap();
+        let spare = spare("a_write_cut_short_is_put_back_by_a_recovery");
+        // As a write leaves things when the app dies during it: the copy, its record, and
+        // a broken file.
+        std::fs::write(&spare, &before).unwrap();
+        std::fs::write(record_of(&spare), "the file").unwrap();
+        file.set_len(100).unwrap();
+        let named = recover(&spare, |of| {
+            assert_eq!(of, "the file");
+            File::options().write(true).open(&path).ok()
+        })
+        .unwrap();
+        assert_eq!(named.as_deref(), Some("the file"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!spare.exists() && !record_of(&spare).exists());
+
+        // A copy without its record: the write never started, or finished.
+        std::fs::write(&spare, b"x").unwrap();
+        assert_eq!(recover(&spare, |_| panic!("not opened")).unwrap(), None);
+        assert!(!spare.exists());
+        // A record without its copy, or a file that can't be opened: dropped.
+        std::fs::write(record_of(&spare), "gone").unwrap();
+        assert_eq!(recover(&spare, |_| panic!("not opened")).unwrap(), None);
+        std::fs::write(&spare, b"x").unwrap();
+        std::fs::write(record_of(&spare), "gone").unwrap();
+        assert_eq!(recover(&spare, |_| None).unwrap(), None);
+        assert!(!spare.exists() && !record_of(&spare).exists());
+        // Nothing left over: nothing to do.
+        assert_eq!(recover(&spare, |_| panic!("not opened")).unwrap(), None);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -522,7 +657,8 @@ mod tests {
                 &mut file,
                 &[field("ALBUM", &["x"])],
                 None,
-                &spare("not_audio_is_unsupported")
+                &spare("not_audio_is_unsupported"),
+                "test"
             ),
             Err(WriteError::Unsupported)
         ));

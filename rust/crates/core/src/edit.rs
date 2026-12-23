@@ -409,31 +409,24 @@ impl Db {
         Ok(())
     }
 
-    /// Ends the revert window of the edits written before `before` (Unix seconds). One
-    /// whose value the file still holds is dropped: the file's values are the truth again.
-    /// One whose file has changed since stays, as a library edit. Run after a regroup, which
-    /// keeps every edited field's file values; takes effect at the next. Returns how many
-    /// edits it changed.
+    /// Drops the written edits whose revert window is over: written before `before` (Unix
+    /// seconds), or whose file has changed elsewhere since (it no longer holds the edit's
+    /// values). Either way the file's values are the truth again; a revert would only undo
+    /// what someone else has done since. Run after a regroup, which keeps every edited
+    /// field's file values; takes effect at the next. Returns how many it dropped.
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn expire_written(&mut self, before: i64) -> Result<usize, DbError> {
-        let tx = self.conn.transaction()?;
-        let dropped = tx.execute(
-            "DELETE FROM edit WHERE written != 0 AND written < ?1 AND EXISTS (
+        Ok(self.conn.execute(
+            "DELETE FROM edit WHERE written != 0 AND (written < ?1 OR EXISTS (
                SELECT 1 FROM track_ref r
                JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
                JOIN library.file_tag f ON f.track_id = t.id AND f.field = edit.field
-               WHERE r.id = edit.track_ref_id AND NOT f.inferred
-                 AND json(coalesce(f.value, 'null')) = json(coalesce(edit.value, 'null')))",
+               WHERE r.id = edit.track_ref_id
+                 AND json(coalesce(f.value, 'null')) != json(coalesce(edit.value, 'null'))))",
             [before],
-        )?;
-        let kept = tx.execute(
-            "UPDATE edit SET written = 0 WHERE written != 0 AND written < ?1",
-            [before],
-        )?;
-        tx.commit()?;
-        Ok(dropped + kept)
+        )?)
     }
 
     /// Drops the library edits of `field` (every field if `None`) on each of `tracks`, so
@@ -1226,6 +1219,22 @@ mod tests {
                 written: false
             }
         );
+        db.revert(&[a], None).unwrap();
+
+        // Retagged elsewhere within the window: the edit goes, and the new value shows.
+        let edited = db.edit(&[a], "ALBUM", &strings(&["Red"]), 900).unwrap();
+        tags[0].1 = "Red";
+        store(&mut db, "a.flac", &tags);
+        db.written(a, &edited, 1000).unwrap();
+        db.regroup().unwrap();
+        assert_eq!(db.expire_written(0).unwrap(), 0, "the file holds Red");
+        tags[0].1 = "Pink";
+        store(&mut db, "a.flac", &tags);
+        db.regroup().unwrap();
+        assert_eq!(db.expire_written(0).unwrap(), 1);
+        db.regroup().unwrap();
+        assert_eq!(album_titles(&db), ["Pink"]);
+        assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
     }
 
     #[test]
