@@ -16,6 +16,7 @@ pub mod playlist;
 pub mod queue;
 pub mod queue_store;
 pub mod replaygain;
+pub mod restore;
 pub mod scan;
 pub mod waveform;
 

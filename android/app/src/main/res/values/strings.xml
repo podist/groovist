@@ -113,6 +113,24 @@
     <!-- Read out on a selected album. -->
     <string name="state_selected">selected</string>
     <string name="action_select">select</string>
+    <!-- First run and restore (BAK-4, BAK-5). -->
+    <string name="setup_title">music folders</string>
+    <string name="setup_first_run">pick the folders your music is in. groovist finds albums by their tags, however the files are laid out.</string>
+    <string name="setup_restored">your library was restored; pick your music folders again to reconnect it</string>
+    <string name="setup_connected">connected</string>
+    <string name="setup_pick">pick a folder</string>
+    <string name="setup_done">done</string>
+    <string name="report_title">library reconnected</string>
+    <plurals name="report_entries">
+        <item quantity="one">%1$d of %2$d playlist entry found</item>
+        <item quantity="other">%1$d of %2$d playlist entries found</item>
+    </plurals>
+    <plurals name="report_edits">
+        <item quantity="one">%1$d of %2$d tag edit found</item>
+        <item quantity="other">%1$d of %2$d tag edits found</item>
+    </plurals>
+    <string name="report_missing">not found</string>
+    <string name="report_ok">close</string>
     <!-- Playlists (PLS-1 to PLS-4). -->
     <string name="action_add_to_playlist">add to playlist</string>
     <string name="action_move_up">move up</string>

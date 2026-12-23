@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -210,6 +211,12 @@ private fun Home(
     // Playlist edits, for every screen that makes them.
     val scope = rememberCoroutineScope()
     val playlists = remember(core) { Playlists(core, scope) }
+    // First run and restore: the folders first, once, before the library.
+    val setup by scanner.setup.collectAsState()
+    var asking by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(setup) { if (asking == null && setup != null) asking = setup != Setup.READY }
+    val report by scanner.report.collectAsState()
+    BackHandler(enabled = report != null) { scanner.dismissReport() }
     // A scan can find or lose playlist entries.
     val scan by scanner.state.collectAsState()
     LaunchedEffect((scan as? ScanState.Done)?.generation) { playlists.refresh() }
@@ -274,6 +281,12 @@ private fun Home(
                 )
             }
         }
+        // Over everything, taking every touch.
+        val blocking = Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        if (asking == true) {
+            Box(blocking) { FoldersScreen(scanner, setup == Setup.RESTORED) { asking = false } }
+        }
+        report?.let { r -> Box(blocking) { MatchReportScreen(r) { scanner.dismissReport() } } }
     }
 }
 

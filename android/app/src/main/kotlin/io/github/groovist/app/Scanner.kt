@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.net.toUri
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.MatchReport
 import io.github.groovist.app.core.MusicFolder
 import io.github.groovist.app.core.ScanEntry
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +56,18 @@ sealed interface ScanState {
     data class Failed(
         val message: String,
     ) : ScanState
+}
+
+/** What the app asks of the user at launch, before the library (design notes, "First run and restore"). */
+enum class Setup {
+    /** Folders picked and readable: the library. */
+    READY,
+
+    /** No folders yet: pick some. */
+    FIRST_RUN,
+
+    /** Folders, none readable: a restored backup (folder grants aren't backed up) to reconnect. */
+    RESTORED,
 }
 
 /** What happened to the last folder picked, when it wasn't simply added (settings shows it). */
@@ -107,8 +120,61 @@ class Scanner(
     /** Whether files with no album and no artist show, as one unknown album. */
     val showUnknown: StateFlow<Boolean> = mutableShowUnknown
 
+    private val mutableSetup = MutableStateFlow<Setup?>(null)
+
+    /** What launch asks for; null until known. */
+    val setup: StateFlow<Setup?> = mutableSetup
+
+    private val mutableReport = MutableStateFlow<MatchReport?>(null)
+
+    /** What matching the library to a restored backup found (BAK-5), until dismissed. */
+    val report: StateFlow<MatchReport?> = mutableReport
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val io = Dispatchers.IO.limitedParallelism(PARALLEL)
+
+    /**
+     * Works out [setup]. A restore is noted in the database, so the rematch runs once the
+     * folders are picked again and scanned, even across restarts (BAK-4).
+     */
+    fun checkSetup() {
+        scope.launch {
+            mutableSetup.value =
+                try {
+                    val folders = core.folders()
+                    when {
+                        folders.isEmpty() -> Setup.FIRST_RUN
+                        folders.none { permitted(it) } -> {
+                            core.setSetting(REMATCH, REMATCH_PENDING)
+                            Setup.RESTORED
+                        }
+                        else -> Setup.READY
+                    }
+                } catch (_: AppException) {
+                    Setup.READY
+                }
+        }
+    }
+
+    /** Whether the app still holds [folder]'s read grant. */
+    fun permitted(folder: MusicFolder): Boolean =
+        context.contentResolver.persistedUriPermissions.any { it.uri.toString() == folder.treeUri && it.isReadPermission }
+
+    fun dismissReport() {
+        mutableReport.value = null
+    }
+
+    /** After a restore, once something is scanned: the saved references matched to it. */
+    private fun rematchIfPending(state: ScanState) {
+        if (state !is ScanState.Done || state.tracks == 0uL) return
+        try {
+            if (core.setting(REMATCH) != REMATCH_PENDING) return
+            mutableReport.value = core.rematch()
+            core.setSetting(REMATCH, REMATCH_DONE)
+        } catch (_: AppException) {
+            // Tried again after the next scan.
+        }
+    }
 
     /** Reads the folder list again; kept as it was if the database fails. */
     fun refreshFolders() {
@@ -132,8 +198,10 @@ class Scanner(
             try {
                 while (again) {
                     again = false
-                    mutableState.value = scanAll()
+                    val done = scanAll()
+                    mutableState.value = done
                     core.setSetting(LAST_SCAN, System.currentTimeMillis().toString())
+                    rematchIfPending(done)
                 }
             } catch (e: AppException) {
                 mutableState.value = ScanState.Failed(e.message.orEmpty())
@@ -483,6 +551,11 @@ class Scanner(
         const val PARALLEL = 8
         const val DUE_MS = 5 * 60 * 1000L
         const val LAST_SCAN = "last_scan_ms"
+
+        /** A restore to rematch once scanned; done after. */
+        const val REMATCH = "rematch"
+        const val REMATCH_PENDING = "pending"
+        const val REMATCH_DONE = "done"
         val COLUMNS =
             arrayOf(
                 Document.COLUMN_DOCUMENT_ID,
