@@ -177,6 +177,13 @@ pub enum Shuffle {
     Albums,
 }
 
+/// What `play next` and `add to queue` put in: albums, one block each, or a playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Albums(Vec<i64>),
+    Playlist(i64),
+}
+
 /// What the player needs from the library and the saved queue. Called on the control
 /// thread; an error is reported to Kotlin as a playback error.
 pub trait Store: Send {
@@ -188,6 +195,9 @@ pub trait Store: Send {
     /// it now; `None` if it's gone.
     fn album_now(&self, block: u64, album: i64, tracks: &[i64])
     -> Result<Option<NewBlock>, String>;
+    /// Playlist `id` as one block, its entries in order or shuffled from `seed`; `None` if
+    /// there's no such playlist.
+    fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String>;
     /// Tracks `ids`' details; ones gone are left out.
     fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String>;
     /// Opens track `id` for decoding, its ReplayGain as part of an album or not (PLY-6).
@@ -213,8 +223,10 @@ enum Command {
         albums: Vec<i64>,
         track: Option<i64>,
     },
-    PlayNext(Vec<i64>),
-    Add(Vec<i64>),
+    /// Playlist `id`, replacing the current block (QUE-4).
+    PlayPlaylist(i64),
+    PlayNext(Source),
+    Add(Source),
     Shuffle(Shuffle, View),
     Play,
     Pause,
@@ -233,6 +245,8 @@ enum Command {
     MoveNext(Vec<u64>),
     /// The library changed (a scan or regroup finished).
     LibraryChanged,
+    /// A playlist was edited: queued ones follow it.
+    PlaylistsChanged,
     /// `Player` was dropped.
     Shutdown,
 }
@@ -300,14 +314,19 @@ impl Player {
         self.send(Command::PlayAlbums { albums, track })
     }
 
-    /// `play next` (QUE-2): albums `albums` right after the current block.
-    pub fn play_next(&self, albums: Vec<i64>) -> u64 {
-        self.send(Command::PlayNext(albums))
+    /// `play` on a playlist (QUE-4): it replaces the current block, from its start.
+    pub fn play_playlist(&self, id: i64) -> u64 {
+        self.send(Command::PlayPlaylist(id))
     }
 
-    /// `add to queue` (QUE-3): albums `albums` at the end.
-    pub fn add(&self, albums: Vec<i64>) -> u64 {
-        self.send(Command::Add(albums))
+    /// `play next` (QUE-2): `source` right after the current block.
+    pub fn play_next(&self, source: Source) -> u64 {
+        self.send(Command::PlayNext(source))
+    }
+
+    /// `add to queue` (QUE-3): `source` at the end.
+    pub fn add(&self, source: Source) -> u64 {
+        self.send(Command::Add(source))
     }
 
     /// A shuffle of `view` replaces the whole queue (QUE-5, QUE-6).
@@ -372,6 +391,12 @@ impl Player {
     /// The library changed: queued albums follow it, and a queue not yet restored is.
     pub fn library_changed(&self) -> u64 {
         self.send(Command::LibraryChanged)
+    }
+
+    /// A playlist was edited: queued playlists follow it. A queue not yet restored waits
+    /// for the library.
+    pub fn playlists_changed(&self) -> u64 {
+        self.send(Command::PlaylistsChanged)
     }
 
     /// The last published state.
@@ -500,8 +525,9 @@ impl Control {
     fn handle(&mut self, command: Command) {
         match command {
             Command::PlayAlbums { albums, track } => self.play_albums(&albums, track),
-            Command::PlayNext(albums) => self.insert(&albums, Queue::play_next),
-            Command::Add(albums) => self.insert(&albums, Queue::add),
+            Command::PlayPlaylist(id) => self.play_playlist(id),
+            Command::PlayNext(source) => self.insert(&source, Queue::play_next),
+            Command::Add(source) => self.insert(&source, Queue::add),
             Command::Shuffle(which, view) => self.shuffle(which, view),
             Command::Play => {
                 if let Some(ms) = self.resume
@@ -559,6 +585,11 @@ impl Control {
                     self.renew();
                 }
             }
+            Command::PlaylistsChanged => {
+                if !self.restore_pending {
+                    self.renew();
+                }
+            }
             Command::Shutdown => {}
         }
     }
@@ -582,27 +613,39 @@ impl Control {
         }
     }
 
-    /// Queued albums as the library has them now (a rescan while the app runs).
+    /// Queued albums and playlists as the library has them now (a rescan while the app
+    /// runs, or a playlist edited).
     fn renew(&mut self) {
         // Up to date first: the engine may have moved on since the last tick.
         let ended = self.ended();
         self.info.clear();
-        let albums: Vec<(u64, i64, Vec<i64>)> = self
+        let renewable: Vec<Block> = self
             .queue
             .blocks()
             .iter()
-            .filter_map(|b| match b.kind {
-                BlockKind::Album(album) => Some((b.id, album, b.tracks.clone())),
-                BlockKind::Shuffle(_) => None,
-            })
+            .filter(|b| !matches!(b.kind, BlockKind::Shuffle(_)))
+            .cloned()
             .collect();
-        if albums.is_empty() {
+        if renewable.is_empty() {
             return;
         }
         let before = self.queue.current().map(|(_, track)| track);
-        for (id, album, tracks) in albums {
-            match self.store.album_now(id, album, &tracks) {
-                Ok(block) => self.queue.renew(id, block),
+        for b in renewable {
+            let now = match b.kind {
+                BlockKind::Album(album) => self.store.album_now(b.id, album, &b.tracks),
+                // A deleted playlist plays on as it was.
+                BlockKind::Playlist { id, seed, .. } => {
+                    self.store.playlist_block(id, seed).map(|p| {
+                        p.or(Some(NewBlock {
+                            kind: b.kind,
+                            tracks: b.tracks,
+                        }))
+                    })
+                }
+                BlockKind::Shuffle(_) => continue,
+            };
+            match now {
+                Ok(block) => self.queue.renew(b.id, block),
                 Err(e) => self.error(e),
             }
         }
@@ -652,6 +695,20 @@ impl Control {
             Ok(_) => return self.error(format!("albums {albums:?} are gone")),
             Err(e) => return self.error(e),
         };
+        self.play_blocks(blocks, track);
+    }
+
+    /// `play` on playlist `id`.
+    fn play_playlist(&mut self, id: i64) {
+        match self.store.playlist_block(id, None) {
+            Ok(Some(block)) if !block.tracks.is_empty() => self.play_blocks(vec![block], None),
+            Ok(_) => self.error(format!("playlist {id} has nothing to play")),
+            Err(e) => self.error(e),
+        }
+    }
+
+    /// `blocks` (not empty) replace the current block, from track `track` of the first.
+    fn play_blocks(&mut self, blocks: Vec<NewBlock>, track: Option<i64>) {
         let start = track
             .and_then(|t| blocks[0].tracks.iter().position(|&x| x == t))
             .unwrap_or(0);
@@ -660,9 +717,16 @@ impl Control {
         self.changed_or(before);
     }
 
-    /// `play next` or `add to queue`: albums `albums` put in by `put`.
-    fn insert(&mut self, albums: &[i64], put: fn(&mut Queue, Vec<NewBlock>)) {
-        let blocks = match self.store.album_blocks(albums) {
+    /// `play next` or `add to queue`: `source` put in by `put`.
+    fn insert(&mut self, source: &Source, put: fn(&mut Queue, Vec<NewBlock>)) {
+        let blocks = match source {
+            Source::Albums(albums) => self.store.album_blocks(albums),
+            Source::Playlist(id) => self
+                .store
+                .playlist_block(*id, None)
+                .map(|b| b.into_iter().collect()),
+        };
+        let blocks = match blocks {
             Ok(blocks) => blocks,
             Err(e) => return self.error(e),
         };
@@ -862,7 +926,7 @@ impl Control {
     /// Opens track `id`, at `pos`, as an entry starting `start_ms` in; a failure is
     /// reported and `None` returned.
     fn open(&mut self, pos: Pos, id: i64, start_ms: u64) -> Option<(Key, Item)> {
-        let in_album = self.queue.block(pos).is_some_and(Block::is_album);
+        let in_album = self.queue.block(pos).is_some_and(|b| b.in_album(pos.track));
         // A panic in the opener (a Kotlin exception through UniFFI) fails this track, not
         // the player.
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1253,6 +1317,9 @@ mod tests {
         regrouped: AtomicBool,
         /// Every album gone from the library (its folder removed).
         emptied: AtomicBool,
+        /// Playlist 1 edited: its first entry (track 41) removed; or deleted.
+        edited: AtomicBool,
+        deleted: AtomicBool,
     }
 
     /// Album 1: tracks 11, 12 (fails decoding), 13 (2 s). Album 2: tracks 21 and 22, which
@@ -1293,6 +1360,23 @@ mod tests {
                 return Ok(None);
             }
             Ok(self.album_blocks(&[album])?.pop())
+        }
+        /// Playlist 1: track 41, then album 3. Playlist 2 has nothing to play; 9 fails.
+        fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
+            if self.0.deleted.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            let (tracks, albums) = match id {
+                1 if self.0.edited.load(Ordering::SeqCst) => (vec![31, 32], vec![true, true]),
+                1 => (vec![41, 31, 32], vec![false, true, true]),
+                2 => (Vec::new(), Vec::new()),
+                9 => return Err("gone".into()),
+                _ => return Ok(None),
+            };
+            Ok(Some(NewBlock {
+                kind: BlockKind::Playlist { id, seed, albums },
+                tracks,
+            }))
         }
         fn tracks(&self, ids: &[i64]) -> Result<Vec<QueueTrack>, String> {
             Ok(ids
@@ -1416,6 +1500,51 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_plays_its_tracks_each_with_its_gain() {
+        let (p, events, shared) = player();
+        p.play_albums(vec![1], None);
+        p.add(Source::Albums(vec![4]));
+        // Replaces album 1; album 4 stays after it.
+        p.play_playlist(1);
+        p.play();
+        wait(&p, "the end", |s| s.state == PlaybackState::Ended);
+        // Album 1 was loaded, not played.
+        assert_eq!(heard(&events), [11, 41, 31, 32, 41]);
+        let mut opened = shared.opened.lock().unwrap().clone();
+        opened.retain(|&(id, _)| id / 10 != 1);
+        assert_eq!(opened, [(41, false), (31, true), (32, true), (41, true)]);
+        assert!(events.errors.lock().unwrap().is_empty());
+        // Nothing to play, or gone: an error, and the queue as it was.
+        p.play_playlist(2);
+        p.play_playlist(9);
+        let cmd = p.play_playlist(3);
+        wait(&p, "the commands", |s| s.last_command >= cmd);
+        assert_eq!(events.errors.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_queued_playlist_follows_its_edits() {
+        let (p, _events, shared) = player();
+        p.play_albums(vec![4], None);
+        p.play_next(Source::Playlist(1));
+        let cmd = p.add(Source::Playlist(3));
+        let s = wait(&p, "queued", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [41, 41, 31, 32]);
+        shared.edited.store(true, Ordering::SeqCst);
+        let cmd = p.playlists_changed();
+        let s = wait(&p, "renewed", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [41, 31, 32]);
+        // Deleted, it stays as it was.
+        shared.deleted.store(true, Ordering::SeqCst);
+        let cmd = p.library_changed();
+        let s = wait(&p, "kept", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [41, 31, 32]);
+        // A failure to add is reported.
+        let cmd = p.add(Source::Playlist(9));
+        wait(&p, "the add", |s| s.last_command >= cmd);
+    }
+
+    #[test]
     fn a_track_that_fails_decoding_is_skipped_once() {
         let (p, events, shared) = player();
         p.play_albums(vec![1], None);
@@ -1489,8 +1618,8 @@ mod tests {
         let cmd = p.play_albums(vec![3, 4], Some(32));
         let s = wait(&p, "loaded", |s| s.last_command >= cmd);
         assert_eq!((ids(&s), now(&s)), (vec![31, 32, 41], Some(32)));
-        p.add(vec![1]);
-        let cmd = p.play_next(vec![4]);
+        p.add(Source::Albums(vec![1]));
+        let cmd = p.play_next(Source::Albums(vec![4]));
         let s = wait(&p, "queued", |s| s.last_command >= cmd);
         assert_eq!(ids(&s), [31, 32, 41, 41, 11, 12, 13]);
         p.play();
@@ -1518,10 +1647,10 @@ mod tests {
         let (p, events, _) = player();
         // 31 playing, 32 queued in the engine; album 4 put after this block, album 1 after.
         p.play_albums(vec![3], None);
-        p.add(vec![1]);
+        p.add(Source::Albums(vec![1]));
         p.play();
         wait(&p, "playing", |s| s.state == PlaybackState::Playing);
-        p.play_next(vec![4]);
+        p.play_next(Source::Albums(vec![4]));
         wait(&p, "album 1", |s| now(s) == Some(11));
         assert_eq!(heard(&events)[..4], [31, 32, 41, 11]);
     }
@@ -1620,7 +1749,7 @@ mod tests {
         // Started (and found the library not ready) before anything is queued.
         let cmd = p.seek_to(0);
         wait(&p, "started", |s| s.last_command >= cmd);
-        p.add(vec![4]);
+        p.add(Source::Albums(vec![4]));
         shared.ready.store(true, Ordering::SeqCst);
         let cmd = p.library_changed();
         assert_eq!(ids(&wait(&p, "kept", |s| s.last_command >= cmd)), [41]);
@@ -1663,7 +1792,7 @@ mod tests {
         p.play_albums(vec![4], None);
         p.play();
         wait(&p, "the end", |s| s.state == PlaybackState::Ended);
-        let cmd = p.add(vec![3]);
+        let cmd = p.add(Source::Albums(vec![3]));
         // Not played by itself (it would sound with no audio focus).
         thread::sleep(Duration::from_millis(300));
         let s = wait(&p, "added", |s| s.last_command >= cmd);
@@ -1683,7 +1812,7 @@ mod tests {
             .iter()
             .map(|b| match b.kind {
                 BlockKind::Album(a) => a,
-                BlockKind::Shuffle(_) => 0,
+                BlockKind::Shuffle(_) | BlockKind::Playlist { .. } => 0,
             })
             .collect()
     }
@@ -1692,8 +1821,8 @@ mod tests {
     fn blocks_move_next_and_leave() {
         let (p, _, _) = player();
         p.play_albums(vec![1], None);
-        p.add(vec![3]);
-        let cmd = p.add(vec![4]);
+        p.add(Source::Albums(vec![3]));
+        let cmd = p.add(Source::Albums(vec![4]));
         let s = wait(&p, "queued", |s| s.last_command >= cmd);
         assert_eq!(albums(&p), [1, 3, 4]);
         let version = s.queue_version;
@@ -1769,7 +1898,7 @@ mod tests {
     fn removing_the_current_block_before_one_that_wont_open_goes_silent() {
         let (p, events, _) = player();
         p.play_albums(vec![5], None);
-        p.add(vec![2]);
+        p.add(Source::Albums(vec![2]));
         p.play();
         let s = wait(&p, "playing", |s| {
             s.state == PlaybackState::Playing && now(s) == Some(51)

@@ -10,6 +10,7 @@
 pub enum View {
     Library,
     Artist(i64),
+    Playlist(i64),
 }
 
 /// What a block is.
@@ -17,8 +18,16 @@ pub enum View {
 pub enum BlockKind {
     /// A library album, in track order (also each block of `shuffle albums`).
     Album(i64),
-    /// `shuffle songs`, of an artist (its name) or the whole library (`None`).
+    /// `shuffle songs`, of an artist or playlist (its name) or the whole library (`None`).
     Shuffle(Option<String>),
+    /// A playlist (QUE-4): its entries in order, or shuffled from `seed` (`shuffle albums`
+    /// on it, QUE-6), each album entry whole. `albums[i]` is whether track `i` is from an
+    /// album entry, which plays with album gain (PLY-6).
+    Playlist {
+        id: i64,
+        seed: Option<u64>,
+        albums: Vec<bool>,
+    },
 }
 
 /// One block: what it is and its tracks in play order.
@@ -31,11 +40,16 @@ pub struct Block {
 }
 
 impl Block {
-    /// Whether ReplayGain's smart mode uses album gain for it: album blocks (and those of
-    /// `shuffle albums`) play as albums; a song shuffle as single tracks.
+    /// Whether ReplayGain's smart mode uses album gain for its track `track`: album blocks
+    /// (and those of `shuffle albums`) and a playlist's album entries play as albums; a song
+    /// shuffle and a playlist's single tracks as single tracks.
     #[must_use]
-    pub fn is_album(&self) -> bool {
-        matches!(self.kind, BlockKind::Album(_))
+    pub fn in_album(&self, track: usize) -> bool {
+        match &self.kind {
+            BlockKind::Album(_) => true,
+            BlockKind::Shuffle(_) => false,
+            BlockKind::Playlist { albums, .. } => albums.get(track).copied().unwrap_or(false),
+        }
     }
 }
 
@@ -277,11 +291,15 @@ impl Queue {
         };
         if i == 0 {
             let now = self.blocks[0].tracks[self.track];
-            self.track = block
-                .tracks
-                .iter()
-                .position(|&t| t == now)
-                .unwrap_or(self.track.min(block.tracks.len() - 1));
+            // Its place if the track is still there (a playlist can hold it twice), else
+            // wherever it is now.
+            if block.tracks.get(self.track) != Some(&now) {
+                self.track = block
+                    .tracks
+                    .iter()
+                    .position(|&t| t == now)
+                    .unwrap_or(self.track.min(block.tracks.len() - 1));
+            }
         }
         self.blocks[i].kind = block.kind;
         self.blocks[i].tracks = block.tracks;
@@ -355,7 +373,7 @@ mod tests {
             .iter()
             .map(|b| match b.kind {
                 BlockKind::Album(a) => a,
-                BlockKind::Shuffle(_) => 0,
+                BlockKind::Shuffle(_) | BlockKind::Playlist { .. } => 0,
             })
             .collect();
         (ids, q.current().map(|(_, t)| t))
@@ -411,16 +429,53 @@ mod tests {
     }
 
     #[test]
+    fn a_renewal_keeps_the_place_of_a_track_queued_twice() {
+        let mut q = Queue::default();
+        let playlist = |tracks: Vec<i64>| NewBlock {
+            kind: BlockKind::Playlist {
+                id: 1,
+                seed: None,
+                albums: vec![false; tracks.len()],
+            },
+            tracks,
+        };
+        q.play(vec![playlist(vec![11, 12, 11])], 2);
+        let id = q.blocks()[0].id;
+        q.renew(id, Some(playlist(vec![11, 12, 11, 13])));
+        assert_eq!(q.current().unwrap().0.track, 2);
+        // Gone from its place: where it is now.
+        q.renew(id, Some(playlist(vec![12, 11])));
+        assert_eq!(q.current().unwrap().0.track, 1);
+    }
+
+    #[test]
+    fn a_playlists_album_entries_play_with_album_gain() {
+        let block = Block {
+            id: 1,
+            kind: BlockKind::Playlist {
+                id: 7,
+                seed: None,
+                albums: vec![true, true, false],
+            },
+            tracks: vec![11, 12, 41],
+        };
+        assert_eq!(
+            (0..4).map(|i| block.in_album(i)).collect::<Vec<_>>(),
+            [true, true, false, false]
+        );
+    }
+
+    #[test]
     fn a_shuffle_replaces_the_whole_queue() {
         let mut q = three();
         q.skip_next();
         q.replace(vec![songs(&[33, 11, 22])]);
         assert_eq!(shape(&q), (vec![0], Some(33)));
-        assert!(!q.blocks()[0].is_album());
+        assert!(!q.blocks()[0].in_album(0));
         // shuffle albums: one album block per album.
         q.replace(vec![album(3, 2), album(1, 3)]);
         assert_eq!(shape(&q), (vec![3, 1], Some(31)));
-        assert!(q.blocks()[0].is_album());
+        assert!(q.blocks()[0].in_album(0));
         // An empty view: nothing changes.
         q.replace(vec![songs(&[])]);
         assert_eq!(shape(&q), (vec![3, 1], Some(31)));

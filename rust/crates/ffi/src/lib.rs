@@ -15,6 +15,7 @@ use groovist_core::db::{Db, DbError};
 use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
+use groovist_core::playlist;
 use groovist_core::queue::{BlockKind, NewBlock, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
 use groovist_core::scan;
@@ -31,7 +32,7 @@ pub use details::{
 use gain::{Gained, Level};
 pub use gain::{ReplayGain, ReplayGainMode};
 pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueItem, QueueTrack, StreamInfo};
-use player::{Player, Shuffle, Store};
+use player::{Player, Shuffle, Source, Store};
 use tonearm::decode::{DecodeOptions, Decoder, SymphoniaDecoder};
 use tonearm::sink::Sink;
 
@@ -264,6 +265,54 @@ pub struct SearchResults {
     pub tracks: Vec<TrackHit>,
 }
 
+/// Something to add to a playlist (PLS-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PlaylistItem {
+    Album { id: i64 },
+    Track { id: i64 },
+}
+
+/// A playlist in the `playlists` list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlaylistRow {
+    pub id: i64,
+    pub name: String,
+    /// Its entries, missing ones included.
+    pub items: u32,
+    pub duration_ms: u64,
+    /// Up to four different covers, for the mosaic.
+    pub cover_paths: Vec<String>,
+}
+
+/// One entry of a playlist page: a whole album or a single track (PLS-2).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlaylistEntry {
+    pub id: i64,
+    pub is_album: bool,
+    /// The album to open (a track entry's album); null if missing.
+    pub album_id: Option<i64>,
+    pub track_id: Option<i64>,
+    /// Not in the library (PLS-4): shown greyed with “file not found”.
+    pub missing: bool,
+    pub title: String,
+    pub artist: String,
+    /// A track entry's album.
+    pub album: Option<String>,
+    /// An album entry's year.
+    pub year: Option<u32>,
+    pub track_count: u32,
+    pub duration_ms: u64,
+    pub cover_path: Option<String>,
+}
+
+/// A playlist's page.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlaylistPage {
+    pub id: i64,
+    pub name: String,
+    pub entries: Vec<PlaylistEntry>,
+}
+
 impl From<ScanEntry> for scan::Entry {
     fn from(e: ScanEntry) -> Self {
         Self {
@@ -470,14 +519,138 @@ impl App {
         Ok(rgb.map(|[r, g, b]| u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)))
     }
 
+    /// Every playlist, by name.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn playlists(&self) -> Result<Vec<PlaylistRow>, AppError> {
+        let rows = self.db().playlists()?;
+        Ok(rows
+            .into_iter()
+            .map(|p| PlaylistRow {
+                id: p.id,
+                name: p.name,
+                items: p.items,
+                duration_ms: p.duration_ms,
+                cover_paths: p.covers.iter().map(|h| self.art_file(h)).collect(),
+            })
+            .collect())
+    }
+
+    /// Playlist `id`'s page; null if there's no such playlist.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn playlist_page(&self, id: i64) -> Result<Option<PlaylistPage>, AppError> {
+        let Some(p) = self.db().playlist_page(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(PlaylistPage {
+            id: p.id,
+            name: p.name,
+            entries: p
+                .entries
+                .into_iter()
+                .map(|e| PlaylistEntry {
+                    id: e.id,
+                    is_album: e.is_album,
+                    album_id: e.album_id,
+                    track_id: e.track_id,
+                    missing: e.missing,
+                    title: e.title,
+                    artist: e.artist,
+                    album: e.album,
+                    year: e.year,
+                    track_count: e.track_count,
+                    duration_ms: e.duration_ms,
+                    cover_path: e.cover.map(|h| self.art_file(&h)),
+                })
+                .collect(),
+        }))
+    }
+
+    /// A new, empty playlist (PLS-1); its id.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn create_playlist(&self, name: &str) -> Result<i64, AppError> {
+        Ok(self.db().create_playlist(name, now_secs())?)
+    }
+
+    /// Renames playlist `id` (PLS-1).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<(), AppError> {
+        self.db().rename_playlist(id, name)?;
+        self.with_player(0, Player::playlists_changed);
+        Ok(())
+    }
+
+    /// Deletes playlist `id` (PLS-1); queued, it plays on as it was.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn delete_playlist(&self, id: i64) -> Result<(), AppError> {
+        Ok(self.db().delete_playlist(id)?)
+    }
+
+    /// Adds `items` at the end of playlist `id` (PLS-3); how many were added.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn add_to_playlist(&self, id: i64, items: Vec<PlaylistItem>) -> Result<u32, AppError> {
+        let items: Vec<playlist::Item> = items
+            .into_iter()
+            .map(|i| match i {
+                PlaylistItem::Album { id } => playlist::Item::Album(id),
+                PlaylistItem::Track { id } => playlist::Item::Track(id),
+            })
+            .collect();
+        let added = self.db().add_to_playlist(id, &items)?;
+        self.with_player(0, Player::playlists_changed);
+        Ok(added)
+    }
+
+    /// Removes entries `entries` from playlist `id` (PLS-3).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI hands lists over owned"
+    )]
+    pub fn remove_playlist_entries(&self, id: i64, entries: Vec<i64>) -> Result<(), AppError> {
+        self.db().remove_entries(id, &entries)?;
+        self.with_player(0, Player::playlists_changed);
+        Ok(())
+    }
+
+    /// Moves entries `entries` of playlist `id` one place up or down (PLS-3).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI hands lists over owned"
+    )]
+    pub fn move_playlist_entries(
+        &self,
+        id: i64,
+        entries: Vec<i64>,
+        up: bool,
+    ) -> Result<(), AppError> {
+        self.db().move_entries(id, &entries, up)?;
+        self.with_player(0, Player::playlists_changed);
+        Ok(())
+    }
+
     /// Adds a picked folder, or updates its URI if it was picked before.
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn add_folder(&self, folder: MusicFolder) -> Result<(), AppError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let now = now_secs();
         let folder = Folder {
             doc_id: folder.doc_id,
             tree_uri: folder.tree_uri,
@@ -711,12 +884,37 @@ impl App {
 
     /// `play next` (QUE-2): albums `albums` right after the current block.
     pub fn play_next(&self, albums: Vec<i64>) -> u64 {
-        self.with_player(0, |p| p.play_next(albums))
+        self.with_player(0, |p| p.play_next(Source::Albums(albums)))
     }
 
     /// `add to queue` (QUE-3): albums `albums` at the end.
     pub fn add_to_queue(&self, albums: Vec<i64>) -> u64 {
-        self.with_player(0, |p| p.add(albums))
+        self.with_player(0, |p| p.add(Source::Albums(albums)))
+    }
+
+    /// `play` on playlist `id` (QUE-4): it replaces the current block.
+    pub fn play_playlist(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.play_playlist(id))
+    }
+
+    /// `play next` on playlist `id` (QUE-2).
+    pub fn play_playlist_next(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.play_next(Source::Playlist(id)))
+    }
+
+    /// `add to queue` on playlist `id` (QUE-3).
+    pub fn add_playlist_to_queue(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.add(Source::Playlist(id)))
+    }
+
+    /// `shuffle songs` (QUE-5) of playlist `id`.
+    pub fn shuffle_playlist_songs(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.shuffle(Shuffle::Songs, View::Playlist(id)))
+    }
+
+    /// `shuffle albums` (QUE-6) of playlist `id`: its entries shuffled.
+    pub fn shuffle_playlist_albums(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.shuffle(Shuffle::Albums, View::Playlist(id)))
     }
 
     /// `shuffle songs` (QUE-5) of artist `artist`'s, or the whole library (null).
@@ -796,11 +994,12 @@ impl App {
         let from = pos.track.saturating_sub(EXPANDED_BEFORE);
         let upto = (pos.track + EXPANDED_AFTER).min(first.tracks.len());
         let shown = &first.tracks[from..upto];
-        // Each album block as its first track has it (title, artist, cover).
+        // Each album block as its first track has it (title, artist, cover); a playlist with
+        // its first track's cover.
         let firsts: Vec<i64> = queue
             .blocks()
             .iter()
-            .filter(|b| b.is_album())
+            .filter(|b| !matches!(b.kind, BlockKind::Shuffle(_)))
             .filter_map(|b| b.tracks.first().copied())
             .collect();
         let db = self.db();
@@ -809,6 +1008,14 @@ impl App {
             .into_iter()
             .map(|t| (t.id, queue_track(t, &self.art)))
             .collect();
+        let mut names: HashMap<i64, String> = HashMap::new();
+        for b in queue.blocks() {
+            if let BlockKind::Playlist { id, .. } = b.kind
+                && let Some(name) = db.playlist_name(id)?
+            {
+                names.insert(id, name);
+            }
+        }
         drop(db);
         let blocks = queue
             .blocks()
@@ -820,6 +1027,7 @@ impl App {
                         let t = b.tracks.first().and_then(|id| known.get(id));
                         QueueBlock {
                             id: b.id,
+                            kind: QueueBlockKind::Album,
                             album_id: Some(*album),
                             title: t.map_or_default(|t| t.album.clone()),
                             artist: t.map_or_default(|t| t.album_artist.clone()),
@@ -829,10 +1037,25 @@ impl App {
                     }
                     BlockKind::Shuffle(artist) => QueueBlock {
                         id: b.id,
+                        kind: QueueBlockKind::Shuffle,
                         album_id: None,
                         title: artist.clone().unwrap_or_default(),
                         artist: String::new(),
                         cover_path: None,
+                        track_count: count,
+                    },
+                    // A deleted one keeps no name.
+                    BlockKind::Playlist { id, .. } => QueueBlock {
+                        id: b.id,
+                        kind: QueueBlockKind::Playlist,
+                        album_id: None,
+                        title: names.get(id).cloned().unwrap_or_default(),
+                        artist: String::new(),
+                        cover_path: b
+                            .tracks
+                            .first()
+                            .and_then(|id| known.get(id))
+                            .and_then(|t| t.cover_path.clone()),
                         track_count: count,
                     },
                 }
@@ -1059,6 +1282,13 @@ impl App {
 }
 
 /// The view a shuffle draws from: an artist's, or the whole library.
+/// The time now, in Unix seconds.
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 fn view(artist: Option<i64>) -> View {
     artist.map_or(View::Library, View::Artist)
 }
@@ -1078,13 +1308,23 @@ pub struct QueueView {
     pub current: Option<u32>,
 }
 
-/// A block in the queue screen: an album, or a song shuffle.
+/// What a queue block is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QueueBlockKind {
+    Album,
+    Shuffle,
+    Playlist,
+}
+
+/// A block in the queue screen: an album, a song shuffle or a playlist.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueueBlock {
     pub id: u64,
-    /// `None` for a song shuffle.
+    pub kind: QueueBlockKind,
+    /// An album block's album.
     pub album_id: Option<i64>,
-    /// The album's title; a song shuffle's artist (empty: the whole library).
+    /// The album's title; a song shuffle's artist or playlist (empty: the whole library);
+    /// the playlist's name.
     pub title: String,
     /// The album's artist.
     pub artist: String,
@@ -1146,6 +1386,12 @@ impl Store for LibraryStore {
     ) -> Result<Option<NewBlock>, String> {
         self.db()
             .album_now(block, album, tracks)
+            .map_err(|e| e.to_string())
+    }
+
+    fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
+        self.db()
+            .playlist_block(id, seed)
             .map_err(|e| e.to_string())
     }
 
@@ -1871,6 +2117,86 @@ mod tests {
                 ),
                 (None, "", 2)
             );
+        }
+
+        #[test]
+        fn playlists_through_the_app() {
+            let (app, _events, album) = album(
+                "playlists",
+                &[("01 - One", 44_100, 300), ("02 - Two", 44_100, 300)],
+            );
+            let track = app.album_page(album).unwrap().unwrap().tracks[1].id;
+            let p = app.create_playlist("road").unwrap();
+            let added = app
+                .add_to_playlist(
+                    p,
+                    vec![
+                        PlaylistItem::Track { id: track },
+                        PlaylistItem::Album { id: album },
+                    ],
+                )
+                .unwrap();
+            assert_eq!(added, 2);
+            app.rename_playlist(p, "trip").unwrap();
+            let rows = app.playlists().unwrap();
+            assert_eq!(
+                (
+                    rows[0].name.as_str(),
+                    rows[0].items,
+                    rows[0].duration_ms,
+                    rows[0].cover_paths.len()
+                ),
+                ("trip", 2, 900, 0)
+            );
+            let page = app.playlist_page(p).unwrap().unwrap();
+            let e: Vec<(bool, &str)> = page
+                .entries
+                .iter()
+                .map(|e| (e.is_album, e.title.as_str()))
+                .collect();
+            assert_eq!(e, [(false, "Two"), (true, "Record")]);
+            assert!(app.playlist_page(-1).unwrap().is_none());
+            let ids: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
+            app.move_playlist_entries(p, vec![ids[1]], true).unwrap();
+            assert_eq!(app.playlist_page(p).unwrap().unwrap().entries[0].id, ids[1]);
+            // Played: one block, labelled with its name; then put next, added, shuffled.
+            app.play_playlist(p);
+            let cmd = app.play_playlist_next(p);
+            let cmd = cmd.max(app.add_playlist_to_queue(p));
+            wait(&app, "queued", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            let b = &v.blocks[0];
+            assert_eq!(
+                (b.kind, b.album_id, b.title.as_str(), b.track_count),
+                (QueueBlockKind::Playlist, None, "trip", 3)
+            );
+            assert_eq!(v.blocks.len(), 3);
+            let cmd = app.shuffle_playlist_albums(p);
+            wait(&app, "shuffled", |s| s.last_command >= cmd);
+            assert_eq!(
+                app.queue_view().unwrap().blocks[0].kind,
+                QueueBlockKind::Playlist
+            );
+            let cmd = app.shuffle_playlist_songs(p);
+            wait(&app, "shuffled songs", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            assert_eq!(
+                (
+                    v.blocks[0].kind,
+                    v.blocks[0].title.as_str(),
+                    v.blocks[0].track_count
+                ),
+                (QueueBlockKind::Shuffle, "trip", 2)
+            );
+            // Removed and deleted; a queued playlist that's deleted keeps no name.
+            let cmd = app.play_playlist(p);
+            wait(&app, "played", |s| s.last_command >= cmd);
+            app.remove_playlist_entries(p, vec![ids[0]]).unwrap();
+            app.delete_playlist(p).unwrap();
+            let cmd = app.next_album();
+            wait(&app, "settled", |s| s.last_command >= cmd);
+            assert_eq!(app.queue_view().unwrap().blocks[0].title, "");
+            assert_eq!(app.playlists().unwrap(), []);
         }
 
         #[test]

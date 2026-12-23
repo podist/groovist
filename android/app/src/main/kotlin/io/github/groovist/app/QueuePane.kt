@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.PlayerState
 import io.github.groovist.app.core.QueueBlock
+import io.github.groovist.app.core.QueueBlockKind
 import io.github.groovist.app.core.QueueItem
 import io.github.groovist.app.core.QueueView
 import kotlinx.coroutines.Dispatchers
@@ -136,12 +137,19 @@ private fun BlockRow(
     toggle: () -> Unit,
     open: () -> Unit,
 ) {
-    val title = if (block.albumId == null) stringResource(R.string.queue_shuffle) else albumTitle(block.title)
+    val playlist = stringResource(R.string.queue_playlist)
+    val title =
+        when (block.kind) {
+            QueueBlockKind.ALBUM -> albumTitle(block.title)
+            QueueBlockKind.SHUFFLE -> stringResource(R.string.queue_shuffle)
+            // A deleted one has no name left.
+            QueueBlockKind.PLAYLIST -> block.title.ifEmpty { playlist }
+        }
     val who =
-        when {
-            block.albumId != null -> block.artist
-            block.title.isEmpty() -> stringResource(R.string.queue_all_songs)
-            else -> block.title
+        when (block.kind) {
+            QueueBlockKind.ALBUM -> block.artist
+            QueueBlockKind.SHUFFLE -> block.title.ifEmpty { stringResource(R.string.queue_all_songs) }
+            QueueBlockKind.PLAYLIST -> playlist
         }
     val count = pluralStringResource(R.plurals.album_tracks, block.trackCount.toInt(), block.trackCount.toInt())
     val caption = listOf(who, count).filter { it.isNotEmpty() }.joinToString(" · ")

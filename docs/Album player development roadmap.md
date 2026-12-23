@@ -110,8 +110,8 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 M4 adds playlists and makes sure everything the user creates survives a reinstall or a new phone.
 
-- Playlists with album and track entries: create, rename, delete, add, reorder, remove, missing-file handling.
-- `play`, `shuffle songs` and `shuffle albums` on playlists.
+- Playlists with album and track entries: create, rename, delete, add, reorder, remove, missing-file handling. Model done 2026-12-22 (`core/src/playlist.rs`): entries stored as the queue stores albums (identity and an anchor track) or as a `track_ref`, so they follow rescans and moved files; missing ones stay, marked, until removed; `move up`/`move down` of a selection; the list's mosaic covers and lengths.
+- `play`, `shuffle songs` and `shuffle albums` on playlists. Player done 2026-12-22: `play`, `play next`, `add to queue` and both shuffles on a playlist, saved with the queue; the queue screen labels its block `playlist`.
 - Backup and device-to-device transfer of user data; the restore screen that asks for folders again; rematching by path, then content hash; the match report.
 - Export and import of library data to a file.
 
@@ -199,7 +199,8 @@ The post-1.0 work centres on audiophile output, then broader format and metadata
 5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
 6. **AcoustID fallback (LTR-5)** for albums `fix this album` can’t match, per album and opt-in.
 7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
-8. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
+8. **A sleep timer (the user's idea, 2026-12-22).** Set on a built-up queue, it slowly lowers the volume to silence, then pauses. Not yet scheduled: when, and whether it ends after a time or at the end of a track or block, are open.
+9. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
 
 ## Risks and open items
 
