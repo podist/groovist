@@ -130,7 +130,7 @@ impl App {
 
 impl FileWrites {
     /// Counts `other`'s failures in too.
-    fn add(&mut self, other: &FileWrites) {
+    pub(crate) fn add(&mut self, other: &FileWrites) {
         self.failed += other.failed;
         if let Some(why) = other.reason {
             self.reason.get_or_insert(why);

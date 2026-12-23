@@ -24,8 +24,10 @@ use groovist_core::waveform::Levels;
 
 mod details;
 mod edit;
+mod fix;
 mod gain;
 mod health;
+mod net;
 mod player;
 
 pub use details::{
@@ -457,6 +459,8 @@ pub struct App {
     waves: Mutex<Vec<(i64, u32, Vec<f32>)>>,
     /// Counts [`App::waveform`] calls, so a newer one abandons an older one.
     wave_calls: AtomicU64,
+    /// Online requests' fetcher and rate.
+    net: net::Net,
 }
 
 #[uniffi::export]
@@ -484,6 +488,7 @@ impl App {
             files: std::sync::RwLock::new(()),
             waves: Mutex::new(Vec::new()),
             wave_calls: AtomicU64::new(0),
+            net: net::Net::default(),
         })
     }
 
@@ -1738,7 +1743,12 @@ mod tests {
     /// No paths.
     const NONE: [&str; 0] = [];
 
-    fn dirs(name: &str) -> AppConfig {
+    /// A fresh app in its own folders (named `name`, one per test).
+    pub(crate) fn app_named(name: &str) -> App {
+        App::new(dirs(name)).unwrap()
+    }
+
+    pub(crate) fn dirs(name: &str) -> AppConfig {
         let root = std::env::temp_dir().join(format!("groovist-ffi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (user, lib) = (root.join("files"), root.join("no_backup"));

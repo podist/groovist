@@ -51,6 +51,7 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v8.sql"),
     include_str!("db/library_v9.sql"),
     include_str!("db/library_v10.sql"),
+    include_str!("db/library_v11.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -264,13 +265,15 @@ mod tests {
                 "document",
                 "file_tag",
                 "image",
+                "net_cache",
+                "request_log",
                 "tag",
                 "track",
                 "unreadable"
             ]
         );
         assert_eq!(version(&db, "main"), 4);
-        assert_eq!(version(&db, "library"), 10);
+        assert_eq!(version(&db, "library"), 11);
     }
 
     #[test]
@@ -399,7 +402,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 10);
+        assert_eq!(version(&db, "library"), 11);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
@@ -415,6 +418,8 @@ mod tests {
                 "document",
                 "file_tag",
                 "image",
+                "net_cache",
+                "request_log",
                 "tag",
                 "track",
                 "unreadable"

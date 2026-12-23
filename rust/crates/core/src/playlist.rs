@@ -796,7 +796,10 @@ mod tests {
         assert!(e.iter().all(|e| e.missing && e.album_id.is_none()));
         assert_eq!((e[0].title.as_str(), e[0].artist.as_str()), ("Two", "Band"));
         assert_eq!((e[1].title.as_str(), e[1].is_album), ("t1", false));
-        assert_eq!(db.playlist_block(p, None).unwrap().unwrap().tracks, []);
+        assert_eq!(
+            db.playlist_block(p, None).unwrap().unwrap().tracks,
+            Vec::<i64>::new()
+        );
         let row = &db.playlists().unwrap()[0];
         assert_eq!((row.items, row.duration_ms), (2, 0));
         // They come back with the files.
