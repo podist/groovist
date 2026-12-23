@@ -7,7 +7,8 @@
 //!
 //! Export and import (BAK-6) carry the same data in a file the user keeps: an export is a
 //! copy of `userdata.db`; an import replaces the playlists, edits and settings with the
-//! file's, then rematches as after a restore. The queue and the folders stay as they are.
+//! file's, then rematches as after a restore. The folders stay as they are, and so does the
+//! queue, except that a queued playlist plays on unsaved, as a deleted one does.
 
 use std::path::Path;
 
@@ -196,6 +197,8 @@ impl Db {
             params![LAST_ID, base],
         )?;
         drop_unreferenced(&tx)?;
+        // The old playlists' saved queue blocks went with them: a queued one plays on
+        // unsaved, as a deleted one does.
         tx.commit()?;
         Ok(())
     }

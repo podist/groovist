@@ -734,9 +734,10 @@ impl App {
         let replaygain = {
             let mut db = self.db();
             db.import_userdata(Path::new(path))?;
+            // Done: a failed read now mustn't say the import failed (defaults instead).
             ReplayGain::from_settings(
-                db.setting(gain::MODE_KEY)?.as_deref(),
-                db.setting(gain::PREAMP_KEY)?.as_deref(),
+                db.setting(gain::MODE_KEY).ok().flatten().as_deref(),
+                db.setting(gain::PREAMP_KEY).ok().flatten().as_deref(),
             )
         };
         self.level.set(replaygain);

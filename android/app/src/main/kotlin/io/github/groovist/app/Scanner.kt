@@ -125,6 +125,11 @@ class Scanner(
     /** What launch asks for; null until known. */
     val setup: StateFlow<Setup?> = mutableSetup
 
+    private val mutableImports = MutableStateFlow(0)
+
+    /** How many imports have run (BAK-6): what reads a setting once reads it again. */
+    val imports: StateFlow<Int> = mutableImports
+
     private val mutableReport = MutableStateFlow<MatchReport?>(null)
 
     /** What matching the library to a restored backup found (BAK-5), until dismissed. */
@@ -168,6 +173,7 @@ class Scanner(
      * restore, once a scan has run; its settings are read again.
      */
     fun imported() {
+        mutableImports.value++
         scope.launch {
             try {
                 core.setSetting(REMATCH, REMATCH_PENDING)

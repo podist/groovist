@@ -193,7 +193,7 @@ fun NowPlayingScreen(
     var scrub by remember { mutableStateOf<Scrub?>(null) }
     // The waveform in place of the seek line (PLY-13), shown or hidden from `⋮` and kept.
     var waveform by remember { mutableStateOf(false) }
-    LaunchedEffect(core) {
+    LaunchedEffect(core, LocalImports.current) {
         waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == WAVEFORM_SHOWN }
     }
     // Decoded in Rust once a track (a while for a long one): the line until then.

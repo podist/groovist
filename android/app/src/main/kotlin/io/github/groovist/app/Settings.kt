@@ -54,7 +54,6 @@ fun SettingsScreen(
     crashDir: String,
     core: App,
     scanner: Scanner,
-    imported: () -> Unit,
 ) {
     // A list picker covers the settings while open.
     var picker by remember { mutableStateOf<Picker?>(null) }
@@ -70,10 +69,7 @@ fun SettingsScreen(
             BasicText(stringResource(R.string.settings), style = Type.title)
             Spacer(Modifier.height(Space.rowGap))
             LibrarySection(scanner)
-            DataRows(core, scanner) {
-                imports++
-                imported()
-            }
+            DataRows(core, scanner) { imports++ }
             Spacer(Modifier.height(Space.sectionGap))
             key(imports) {
                 PlaybackSection(core) { picker = it }
@@ -321,6 +317,7 @@ private fun DataRows(
                 val failure = importData(context, core, uri)
                 importedValue = failure ?: context.getString(R.string.data_imported)
                 if (failure == null) {
+                    // Here, not after: this finishes even if the user leaves settings meanwhile.
                     (context as? GroovistApplication)?.look?.value =
                         Look(
                             accentOf(runCatching { core.setting(ACCENT_KEY) }.getOrNull()),
@@ -391,9 +388,11 @@ private fun importData(
     core: App,
     uri: Uri,
 ): String? {
-    // A copy: the import migrates it in place, and SQLite needs a real file.
-    val temp = File(context.cacheDir, "import.db")
+    // A copy: the import migrates it in place, and SQLite needs a real file. A name of its
+    // own, so no journal an earlier import left behind (killed mid-way) applies to it.
+    var temp: File? = null
     return try {
+        temp = File.createTempFile("import", ".db", context.cacheDir)
         val input = context.contentResolver.openInputStream(uri) ?: throw IOException(uri.toString())
         input.use { i -> temp.outputStream().use { i.copyTo(it) } }
         core.importUserdata(temp.path)
@@ -408,8 +407,12 @@ private fun importData(
         context.getString(R.string.crash_failed, e.message.orEmpty())
     } catch (e: SecurityException) {
         context.getString(R.string.crash_failed, e.message.orEmpty())
+    } catch (e: RuntimeException) {
+        // A provider failing in its own way (IllegalArgumentException and the like).
+        context.getString(R.string.crash_failed, e.message ?: e.javaClass.simpleName)
     } finally {
-        temp.delete()
+        temp?.delete()
+        temp?.let { File(it.path + "-journal").delete() }
     }
 }
 
