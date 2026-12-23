@@ -408,17 +408,35 @@ impl Db {
         Ok(())
     }
 
-    /// Drops the edits written before `before` (Unix seconds): their revert window is over,
-    /// and the file's values are the truth again. Takes effect at the next regroup. Returns
-    /// how many it dropped.
+    /// Ends the revert window of the edits written before `before` (Unix seconds): one the
+    /// file holds is dropped, and the file's values are the truth again; one edited since
+    /// without being written stays, as a library edit. Takes effect at the next regroup.
+    /// Returns how many it changed.
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn expire_written(&mut self, before: i64) -> Result<usize, DbError> {
-        Ok(self.conn.execute(
+        let tx = self.conn.transaction()?;
+        let kept = tx.execute(
+            "UPDATE edit SET written = 0,
+               original = (SELECT f.value FROM track_ref r
+                 JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
+                 JOIN library.file_tag f ON f.track_id = t.id AND f.field = edit.field
+                 WHERE r.id = edit.track_ref_id)
+             WHERE written != 0 AND written < ?1 AND EXISTS (
+               SELECT 1 FROM track_ref r
+               JOIN library.track t ON t.folder = r.folder AND t.rel_path = r.rel_path
+               JOIN library.file_tag f ON f.track_id = t.id AND f.field = edit.field
+               WHERE r.id = edit.track_ref_id
+                 AND json(coalesce(f.value, 'null')) != json(coalesce(edit.value, 'null')))",
+            [before],
+        )?;
+        let dropped = tx.execute(
             "DELETE FROM edit WHERE written != 0 AND written < ?1",
             [before],
-        )?)
+        )?;
+        tx.commit()?;
+        Ok(kept + dropped)
     }
 
     /// Drops the library edits of `field` (every field if `None`) on each of `tracks`, so
@@ -1205,11 +1223,18 @@ mod tests {
         );
         let back = db.written_edits(&[a], None).unwrap();
         assert_eq!(back[0].original.values, strings(&["Green"]));
-        // Its window still ends with the write's.
+        // Past the write's window, it stays as a library edit over what the file holds.
         assert_eq!(db.expire_written(701).unwrap(), 1);
         db.regroup().unwrap();
-        assert_eq!(album_titles(&db), ["Grey"]);
-        assert_eq!(tag(&db, a, "ALBUM").source, TagSource::File);
+        assert_eq!(album_titles(&db), ["Black"]);
+        assert_eq!(
+            tag(&db, a, "ALBUM").source,
+            TagSource::Library {
+                file: strings(&["Grey"]),
+                written: false
+            }
+        );
+        assert_eq!(db.written_edits(&[a], None).unwrap(), []);
     }
 
     #[test]

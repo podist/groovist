@@ -114,7 +114,7 @@ class DocumentOpener(
             tree != null &&
                 context.contentResolver
                     .query(
-                        DocumentsContract.buildDocumentUriUsingTree(tree, folder),
+                        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
                         arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
                         null,
                         null,
@@ -164,7 +164,8 @@ class DocumentOpener(
         } catch (_: SecurityException) {
             null // the folder's grant is gone
         } catch (_: IllegalArgumentException) {
-            null // the provider doesn't know the ID
+            missing()
+            null // the provider doesn't know the ID: gone, to some providers
         } catch (_: RuntimeException) {
             null // the provider failed (an unmounted card): an exception here would reach Rust
         }

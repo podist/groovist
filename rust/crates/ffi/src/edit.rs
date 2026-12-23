@@ -48,6 +48,14 @@ impl FileWrites {
         reason: None,
     };
 
+    /// None of `n` files written: the player didn't let go of its files.
+    fn none_of(n: usize) -> Self {
+        Self {
+            failed: u32::try_from(n).unwrap_or(u32::MAX),
+            reason: Some(WriteFailure::Other),
+        }
+    }
+
     fn fail(&mut self, why: WriteFailure) {
         self.failed += 1;
         self.reason.get_or_insert(why);
@@ -286,10 +294,16 @@ impl App {
             return Ok(writes);
         }
         let fields = [(edited.field.clone(), edited.values.clone())];
-        let _updating = self.updating();
+        let Some(_updating) = self.updating() else {
+            edited
+                .tracks
+                .iter()
+                .for_each(|_| writes.fail(WriteFailure::Other));
+            return Ok(writes);
+        };
         for &track in &edited.tracks {
             let done = || self.db().written(track, edited, now_secs());
-            if let Err(why) = self.write_track(track, &fields, done) {
+            if let Err(why) = self.write_track(track, &fields, false, done) {
                 writes.fail(why);
             }
         }
@@ -304,11 +318,13 @@ impl App {
         if edits.is_empty() {
             return Ok(writes);
         }
-        let _updating = self.updating();
+        let Some(_updating) = self.updating() else {
+            return Ok(FileWrites::none_of(edits.len()));
+        };
         for e in edits {
             let fields = [(e.original.field.clone(), e.original.values.clone())];
             let done = || self.db().unwritten(e.track, &e.original);
-            if let Err(why) = self.write_track(e.track, &fields, done) {
+            if let Err(why) = self.write_track(e.track, &fields, true, done) {
                 writes.fail(why);
             }
         }
@@ -316,24 +332,26 @@ impl App {
     }
 
     /// Files are written only with nothing reading them: the player holds (paused, every
-    /// file closed) and waveforms wait, until the guard goes.
-    fn updating(&self) -> Updating<'_> {
-        self.with_player((), |p| {
-            p.hold();
-        });
-        Updating {
+    /// file closed) and waveforms wait, until the guard goes. `None` if the player didn't
+    /// answer: nothing is written.
+    fn updating(&self) -> Option<Updating<'_>> {
+        let held = self.with_player(true, Player::hold);
+        let updating = Updating {
             app: self,
             files: Some(self.files.write().unwrap_or_else(PoisonError::into_inner)),
-        }
+        };
+        held.then_some(updating)
     }
 
-    /// Writes `fields` into track `track`'s file through Kotlin's opener, then calls `done`
-    /// (the file has changed) and stores the file as it now reads, as a scan would. Run
-    /// under [`App::updating`].
+    /// Writes `fields` into track `track`'s file through Kotlin's opener, stores the file as
+    /// it now reads, as a scan would, and once the provider has it, calls `done`. A
+    /// `revert` puts back what the file had, whatever its values say now. Run under
+    /// [`App::updating`].
     fn write_track(
         &self,
         track: i64,
         fields: &write::Fields,
+        revert: bool,
         done: impl FnOnce() -> Result<(), groovist_core::db::DbError>,
     ) -> Result<(), WriteFailure> {
         let opener: Arc<dyn FileOpener> = self
@@ -346,7 +364,7 @@ impl App {
             let db = self.db();
             // Its values came from its path: written alone, a field would leave the file
             // with tags that say what it is, and the path's other values would go.
-            if db.from_path(track).map_err(|_| WriteFailure::Other)? {
+            if !revert && db.from_path(track).map_err(|_| WriteFailure::Other)? {
                 return Err(WriteFailure::Untagged);
             }
             let document = db.track_document(track).map_err(|_| WriteFailure::Other)?;
@@ -375,7 +393,6 @@ impl App {
             _ => WriteFailure::Other,
         })?;
         drop(spare);
-        done().map_err(|_| WriteFailure::Other)?;
         // Written: if storing it fails, the next scan reads it again (it changed).
         if let (Ok(meta), Ok(_)) = (file.metadata(), file.seek(SeekFrom::Start(0))) {
             let mtime_ms = meta
@@ -392,11 +409,10 @@ impl App {
             self.scan_file(&folder, entry, file.as_raw_fd()).ok();
         }
         // The provider may only save the file once it's closed.
-        if writing.finish() {
-            Ok(())
-        } else {
-            Err(WriteFailure::Other)
+        if !writing.finish() {
+            return Err(WriteFailure::Other);
         }
+        done().map_err(|_| WriteFailure::Other)
     }
 }
 
