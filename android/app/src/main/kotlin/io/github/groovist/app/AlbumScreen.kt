@@ -78,7 +78,7 @@ fun AlbumScreen(
                 style = Type.body.copy(color = Palette.secondary),
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
-        is Loaded.Page -> Album(l.page, playing, queueing, openArtist, openFormats)
+        is Loaded.Page -> ArtworkAccent(core, l.page.coverPath) { Album(l.page, playing, queueing, openArtist, openFormats) }
     }
 }
 

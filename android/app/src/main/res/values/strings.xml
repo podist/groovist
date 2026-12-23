@@ -235,6 +235,9 @@
     <!-- Settings → look (BRW-12). -->
     <string name="settings_look">look</string>
     <string name="accent">accent</string>
+    <string name="artwork_accent">accent from artwork</string>
+    <string name="artwork_accent_on">album and artist pages take theirs from the cover</string>
+    <string name="artwork_accent_off">off: your accent everywhere</string>
     <!-- The accent colors (look › accent). -->
     <string name="accent_magenta">magenta</string>
     <string name="accent_orange">orange</string>

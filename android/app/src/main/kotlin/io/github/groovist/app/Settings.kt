@@ -144,7 +144,8 @@ private fun PlaybackSection(
     }
 }
 
-/** The accent (BRW-12), from Metro's six: everywhere at once, and kept. */
+/** The accent (BRW-12), from Metro's six, everywhere at once; and album and artist pages
+ * taking theirs from the artwork (BRW-13). Both kept. */
 @Composable
 private fun LookSection(
     core: App,
@@ -152,6 +153,8 @@ private fun LookSection(
 ) {
     val accent = currentAccent
     val setAccent = LocalSetAccent.current
+    val artwork = LocalArtworkAccent.current
+    val setArtwork = LocalSetArtworkAccent.current
     val scope = rememberCoroutineScope()
     SectionTitle(stringResource(R.string.settings_look))
     val title = stringResource(R.string.accent)
@@ -167,6 +170,17 @@ private fun LookSection(
                 }
             },
         )
+    }
+    // BRW-13: a tap flips it.
+    SettingRow(
+        stringResource(R.string.artwork_accent),
+        stringResource(if (artwork) R.string.artwork_accent_on else R.string.artwork_accent_off),
+    ) {
+        val now = !artwork
+        setArtwork(now)
+        scope.launch(Dispatchers.IO) {
+            settingWrites.withLock { runCatching { core.setSetting(ARTWORK_ACCENT_KEY, if (now) ON else OFF) } }
+        }
     }
 }
 

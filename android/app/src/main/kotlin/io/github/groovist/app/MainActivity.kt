@@ -60,7 +60,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             // The user's accent (BRW-12): read before the first frame, so it never flashes magenta.
             var accent by remember { mutableStateOf(accentOf(app.core?.let { runCatching { it.setting(ACCENT_KEY) }.getOrNull() })) }
-            GroovistTheme(accent, { accent = it }) {
+            var artworkAccent by remember {
+                mutableStateOf(app.core?.let { runCatching { it.setting(ARTWORK_ACCENT_KEY) }.getOrNull() } == ON)
+            }
+            GroovistTheme(accent, { accent = it }, artworkAccent, { artworkAccent = it }) {
                 val core = app.core
                 if (error != null || scanner == null || core == null) {
                     StartupError(error.orEmpty())

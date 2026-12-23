@@ -235,18 +235,28 @@ fun ArtistScreen(
                 modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.sectionGap),
             )
         is LoadedArtist.Page ->
-            Artist(l.page, asc, queueing, shown, openAlbum) {
-                ascending = !asc
-                // As the albums sort: the last write saves what's current.
-                scope.launch(Dispatchers.IO) {
-                    settingWrites.withLock {
-                        val now = ascending ?: return@withLock
-                        runCatching { core.setSetting(ARTIST_ORDER_KEY, if (now) "asc" else "desc") }
+            ArtworkAccent(core, newestCover(l.page)) {
+                Artist(l.page, asc, queueing, shown, openAlbum) {
+                    ascending = !asc
+                    // As the albums sort: the last write saves what's current.
+                    scope.launch(Dispatchers.IO) {
+                        settingWrites.withLock {
+                            val now = ascending ?: return@withLock
+                            runCatching { core.setSetting(ARTIST_ORDER_KEY, if (now) "asc" else "desc") }
+                        }
                     }
                 }
             }
     }
 }
+
+/** The cover an artist page takes its accent from (BRW-13): its newest album's, whatever the sort. */
+internal fun newestCover(page: ArtistPage): String? =
+    page.sections
+        .flatMap { it.albums }
+        .filter { it.coverPath != null }
+        .maxByOrNull { it.year ?: 0u }
+        ?.coverPath
 
 @Composable
 private fun Artist(

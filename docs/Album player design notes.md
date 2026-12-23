@@ -146,7 +146,7 @@ A list of issue groups with counts: albums with no year, albums split by inconsi
 
 ### Settings
 
-Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent), **android auto** (setup help), **about** (licenses and the request log), **crash reports** (export to a file, clear; at the top level of settings, not under about).
+Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent; accent from artwork), **android auto** (setup help), **about** (licenses and the request log), **crash reports** (export to a file, clear; at the top level of settings, not under about).
 
 ### First run and restore
 
@@ -371,7 +371,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Rust decoders for every format: symphonia, ruopus for Opus, rusty_aac for AAC; no FFmpeg | The user's choice (2026-12-21), after a bake-off against libopus and ffmpeg: both within float rounding of the references and hundreds of times faster than real time, where building FFmpeg for two codecs would weigh far more |
 | Output in 32-bit float only, not 32-bit integer | Float carries every 24-bit file exactly, and AAudio mixes in float anyway; 32-bit integer files (rare) keep 24 bits |
 | The player opens files by the document ID the scanner saw | A provider's IDs needn't follow paths; Kotlin opens the file and hands Rust the descriptor |
-| Album and artist pages may take their accent from the artwork (BRW-13), an exception to "one accent" | The user's choice (2026-12-21): the art is what those pages are about; elsewhere the user's accent stays. Stretch goal for M3; the color must still read on black |
+| Album and artist pages may take their accent from the artwork (BRW-13), an exception to "one accent" | The user's choice (2026-12-21): the art is what those pages are about; elsewhere the user's accent stays. Stretch goal for M3; the color must still read on black. Built 2026-12-22 as a setting, off by default: the cover's most prominent vivid hue (32 px, greys and near-black skipped, at least 5% of it), brightened to 4.5:1 on black; none, and the page keeps the user's accent. An artist page uses its newest album's cover, so the sort doesn't change it |
 | 32-bit FLAC unsupported for now (PLY-2) | The user's choice (2026-12-22): symphonia can't decode it, none are in the library; such a file is reported as damaged and skipped |
 | No Bluetooth codec in the signal path for 1.0; root/adb diagnostics (LTR-8) a stretch goal after it | The user's choice (2026-12-22): Android exposes the codec only to system apps, so the `BLUETOOTH_CONNECT` permission wouldn't help; `dumpsys` output is unstable across versions and makers |
 | A song shuffle isn't restored after a restart (PLY-11) | The user's choice (2026-12-22): a shuffle can be ephemeral. Saving its order cost a 50,000-track list in the backup and broke on re-tags and duplicate files |
