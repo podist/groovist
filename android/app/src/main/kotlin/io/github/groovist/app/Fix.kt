@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -71,13 +73,13 @@ internal fun FixScreen(
                 }
         }
     }
-    val apply = { release: String ->
+    val apply = { release: String, cover: Boolean ->
         step = FixStep.Working
         scope.launch {
             val fixed =
                 scanner.regroup {
                     try {
-                        Fixed(core.fixAlbum(album, release))
+                        Fixed(core.fixAlbum(album, release, cover))
                     } catch (e: NetException) {
                         null
                     }
@@ -125,7 +127,7 @@ internal fun FixScreen(
                 Spacer(Modifier.height(Space.rowGap))
                 Action(stringResource(R.string.fix_search_again)) { searches++ }
             }
-            is FixStep.Preview -> PreviewRows(s.preview, { apply(s.preview.releaseId) }) { step = FixStep.Candidates }
+            is FixStep.Preview -> PreviewRows(s.preview, { cover -> apply(s.preview.releaseId, cover) }) { step = FixStep.Candidates }
         }
     }
 }
@@ -134,10 +136,19 @@ internal fun FixScreen(
 @Composable
 private fun PreviewRows(
     p: FixPreview,
-    apply: () -> Unit,
+    apply: (cover: Boolean) -> Unit,
     back: () -> Unit,
 ) {
+    // The release's cover, used unless tapped off (ONL-4).
+    var cover by remember(p.releaseId) { mutableStateOf(p.coverPath != null) }
     p.mostOffMs?.let { Note(lengthsText(it)) }
+    p.coverPath?.let { path ->
+        thumbnail(path)?.let { Image(it, contentDescription = null, modifier = Modifier.size(COVER_PREVIEW)) }
+        SettingRow(
+            stringResource(R.string.fix_cover),
+            stringResource(if (cover) R.string.fix_cover_on else R.string.fix_cover_off),
+        ) { cover = !cover }
+    }
     for (f in p.album) {
         SettingRow(fieldName(f.field), change(f.now, f.new))
     }
@@ -150,9 +161,12 @@ private fun PreviewRows(
         )
     }
     Spacer(Modifier.height(Space.rowGap))
-    Action(stringResource(R.string.fix_apply), onClick = apply)
+    Action(stringResource(R.string.fix_apply)) { apply(cover) }
     Action(stringResource(R.string.action_back), onClick = back)
 }
+
+/** How big the release's cover shows in the preview. */
+private val COVER_PREVIEW = 160.dp
 
 /** “was → now”, or the value alone when it stays. */
 @Composable

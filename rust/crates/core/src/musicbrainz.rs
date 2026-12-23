@@ -50,6 +50,8 @@ pub struct Release {
     pub types: Vec<String>,
     /// Disc by disc, in order.
     pub discs: Vec<Vec<ReleaseTrack>>,
+    /// Whether the Cover Art Archive has its front cover.
+    pub front: bool,
 }
 
 /// A release's track.
@@ -95,6 +97,14 @@ struct ReleaseJson {
     release_group: Option<GroupJson>,
     #[serde(default)]
     media: Vec<MediumJson>,
+    #[serde(default, rename = "cover-art-archive")]
+    cover_art_archive: Option<ArchiveJson>,
+}
+
+#[derive(Deserialize)]
+struct ArchiveJson {
+    #[serde(default)]
+    front: bool,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +222,16 @@ pub fn release_url(id: &str) -> String {
     )
 }
 
+/// Release `id`'s front cover at the Cover Art Archive, 1200 px on its longest side
+/// (ONL-4). It sends only the release ID.
+#[must_use]
+pub fn front_cover_url(id: &str) -> String {
+    format!(
+        "https://coverartarchive.org/release/{}/front-1200",
+        encode(id)
+    )
+}
+
 /// A search's releases, best first: those with `track_count` tracks before the rest, then
 /// by the search's score.
 ///
@@ -268,6 +288,7 @@ pub fn release(body: &[u8]) -> Result<Release, ParseError> {
         types.extend(g.secondary_types.iter().map(|t| t.to_lowercase()));
     }
     Ok(Release {
+        front: r.cover_art_archive.is_some_and(|a| a.front),
         artist: credit(&r.artist_credit),
         id: r.id,
         title: r.title,
@@ -498,6 +519,7 @@ mod tests {
       "artist-credit":[{"name":"Band","joinphrase":" & ","artist":{"id":"a1","sort-name":"Band, The"}},
                        {"name":"Singer","joinphrase":"","artist":{"id":"a2","sort-name":"Singer"}}],
       "release-group":{"id":"g1","first-release-date":"1999","primary-type":"Album","secondary-types":["Live"]},
+      "cover-art-archive":{"front":true,"count":2},
       "media":[{"track-count":2,"tracks":[
         {"id":"t1","title":"One","length":180000,"artist-credit":[{"name":"Band","joinphrase":"","artist":{"id":"a1","sort-name":"Band, The"}}],"recording":{"id":"c1"}},
         {"id":"t2","title":"Two","artist-credit":[{"name":"Band","joinphrase":"","artist":{"id":"a1","sort-name":"Band, The"}}],"recording":{"id":"c2","length":200000}}]}]}"#;
@@ -544,6 +566,11 @@ mod tests {
         assert_eq!(r.artist.name, "Band & Singer");
         assert_eq!(r.artist.sort, "Band, The & Singer");
         assert_eq!(r.types, ["album", "live"]);
+        assert!(r.front);
+        assert_eq!(
+            front_cover_url("r1"),
+            "https://coverartarchive.org/release/r1/front-1200"
+        );
         let tracks = [local(7, 2, 203_000, "two"), local(5, 1, 181_000, "one")];
         let m = match_release(&tracks, &r).unwrap();
         assert_eq!(m.most_off_ms, Some(3000));

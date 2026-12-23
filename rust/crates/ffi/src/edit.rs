@@ -380,6 +380,27 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or(WriteFailure::Access)?;
+        // A cover edit names its image: the file gets the image itself (none: taken away).
+        let (covers, fields): (Vec<_>, Vec<_>) =
+            fields.iter().cloned().partition(|(f, _)| f == write::COVER);
+        let image = match covers.first().and_then(|(_, v)| v.first()) {
+            Some(name) => Some(
+                self.db()
+                    .cover_image(name)
+                    .map_err(|_| WriteFailure::Other)?,
+            ),
+            None => None,
+        };
+        // Reverting to a cover that isn't kept (none, or a picture that wasn't the front
+        // one, which shows again): the written one is taken away.
+        let cover = if covers.is_empty() {
+            None
+        } else {
+            Some(image.flatten())
+        };
+        if !revert && covers.first().is_some_and(|(_, v)| !v.is_empty()) && cover == Some(None) {
+            return Err(WriteFailure::Other);
+        }
         let ((folder, doc_id), rel_path) = {
             let db = self.db();
             // Its values came from its path: written alone, a field would leave the file
@@ -406,7 +427,23 @@ impl App {
         };
         let file = writing.file.as_mut().ok_or(WriteFailure::Other)?;
         let of = format!("{folder}\n{doc_id}");
-        write::write(file, fields, &spare, &of).map_err(|e| match e {
+        if cover.is_some() && !revert {
+            // What a revert puts back (MET-5).
+            let old = write::front_cover(file).map_err(|_| WriteFailure::Other)?;
+            if let Some(old) = old {
+                self.db()
+                    .keep_cover_image(&old)
+                    .map_err(|_| WriteFailure::Other)?;
+            }
+        }
+        write::write(
+            file,
+            &fields,
+            cover.as_ref().map(|c| c.as_deref()),
+            &spare,
+            &of,
+        )
+        .map_err(|e| match e {
             WriteError::Unsupported | WriteError::Field(_) => WriteFailure::Unsupported,
             WriteError::Check => WriteFailure::Check,
             WriteError::Restore(_) => WriteFailure::Damaged,

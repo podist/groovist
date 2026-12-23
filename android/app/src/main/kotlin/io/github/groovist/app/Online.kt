@@ -71,6 +71,10 @@ internal fun OnlineSection(
             stringResource(R.string.online_feature_value, onOff(s.albumLookups), stringResource(R.string.online_albums_sends)),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
         SettingRow(
+            stringResource(R.string.online_covers),
+            stringResource(R.string.online_feature_value, onOff(s.covers), stringResource(R.string.online_covers_sends)),
+        ) { store(s.copy(covers = !s.covers)) }
+        SettingRow(
             stringResource(R.string.online_proxy),
             s.proxy.ifEmpty { stringResource(R.string.online_proxy_none) },
         ) { proxying = true }

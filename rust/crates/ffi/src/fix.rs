@@ -4,6 +4,7 @@
 
 use groovist_core::musicbrainz::{self as mb, Candidate, Match};
 use groovist_core::net::Feature;
+use groovist_core::write;
 
 use crate::edit::FileWrites;
 use crate::net::NetError;
@@ -54,6 +55,9 @@ pub struct FixPreview {
     pub album: Vec<FixField>,
     pub tracks: Vec<FixTrack>,
     pub most_off_ms: Option<u32>,
+    /// The release's front cover from the Cover Art Archive, as a thumbnail to show, if
+    /// cover lookups are on and it has one (ONL-4).
+    pub cover_path: Option<String>,
 }
 
 impl From<mb::ParseError> for NetError {
@@ -127,7 +131,19 @@ impl App {
         reason = "UniFFI hands arguments over owned"
     )]
     pub fn fix_preview(&self, album: i64, release: String) -> Result<Option<FixPreview>, NetError> {
-        Ok(self.fix_match(album, &release)?.map(|m| FixPreview {
+        let Some((m, front)) = self.fix_match(album, &release)? else {
+            return Ok(None);
+        };
+        // A cover that can't be had is left out: the tags still fix the album.
+        let cover_path = if front {
+            self.front_cover(&release)
+                .ok()
+                .and_then(|image| self.art.store(&image).ok())
+                .map(|hash| self.art.path(&hash).to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        Ok(Some(FixPreview {
             release_id: release.clone(),
             album: m
                 .album
@@ -152,22 +168,36 @@ impl App {
                 })
                 .collect(),
             most_off_ms: m.most_off_ms,
+            cover_path,
         }))
     }
 
-    /// Applies release `release`'s tags to album `album` as edits, all or none, written to
-    /// the files if that's on (MET-3); `None` (nothing changed) if they no longer match.
+    /// Applies release `release`'s tags to album `album` as edits, all or none, and its
+    /// front cover too if `cover` (ONL-4), written to the files if that's on (MET-3);
+    /// `None` (nothing changed) if they no longer match.
     ///
     /// # Errors
-    /// If album lookups are off, MusicBrainz can't be asked, or SQLite fails.
+    /// If album lookups are off, MusicBrainz or the Cover Art Archive can't be asked, or
+    /// SQLite fails.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "UniFFI hands arguments over owned"
     )]
-    pub fn fix_album(&self, album: i64, release: String) -> Result<Option<FileWrites>, NetError> {
-        let Some(m) = self.fix_match(album, &release)? else {
+    pub fn fix_album(
+        &self,
+        album: i64,
+        release: String,
+        cover: bool,
+    ) -> Result<Option<FileWrites>, NetError> {
+        let Some((mut m, _)) = self.fix_match(album, &release)? else {
             return Ok(None);
         };
+        if cover {
+            let image = self.front_cover(&release)?;
+            let name = self.db().keep_cover_image(&image).map_err(AppError::from)?;
+            let tracks: Vec<i64> = m.tracks.iter().map(|t| t.track).collect();
+            m.edits.push((tracks, write::COVER.to_owned(), vec![name]));
+        }
         let writes = self.change_albums(&[album], |_| {
             let edits = self.db().edit_all(&m.edits, now_secs())?;
             let mut writes = FileWrites::NONE;
@@ -181,12 +211,18 @@ impl App {
 }
 
 impl App {
-    /// Album `album` matched against release `release` (its kept answer, if any).
-    fn fix_match(&self, album: i64, release: &str) -> Result<Option<Match>, NetError> {
+    /// Album `album` matched against release `release` (its kept answer, if any), and
+    /// whether the release has a front cover.
+    fn fix_match(&self, album: i64, release: &str) -> Result<Option<(Match, bool)>, NetError> {
         let body = self.get(Feature::AlbumLookups, &mb::release_url(release), false)?;
         let release = mb::release(&body)?;
         let tracks = self.db().local_tracks(album).map_err(AppError::from)?;
-        Ok(mb::match_release(&tracks, &release))
+        Ok(mb::match_release(&tracks, &release).map(|m| (m, release.front)))
+    }
+
+    /// Release `release`'s front cover (ONL-4), the kept one if any, if cover lookups are on.
+    fn front_cover(&self, release: &str) -> Result<Vec<u8>, NetError> {
+        self.get(Feature::Covers, &mb::front_cover_url(release), false)
     }
 }
 
@@ -207,6 +243,7 @@ mod tests {
             r#"{{"id":"{id}","title":"Hits!","date":"2001",
               "artist-credit":[{{"name":"Band","joinphrase":"","artist":{{"id":"a1","sort-name":"Band, The"}}}}],
               "release-group":{{"id":"g1","first-release-date":"1999","primary-type":"Album"}},
+              "cover-art-archive":{{"front":true}},
               "media":[{{"tracks":[
                 {{"id":"t1","title":"One","length":{},"artist-credit":[],"recording":{{"id":"c1"}}}},
                 {{"id":"t2","title":"Two","length":{},"artist-credit":[],"recording":{{"id":"c2"}}}}]}}]}}"#,
@@ -262,10 +299,19 @@ mod tests {
                 .unwrap()
         };
         let id = album(&app).id;
+        let png = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
+        )
+        .unwrap();
         let f = fake(vec![
             ok(SEARCH),
             ok(&release("far", [190_000, 100_000])),
             ok(&release("r1", [101_000, 99_000])),
+            crate::net::Fetched {
+                status: 200,
+                location: None,
+                body: png,
+            },
         ]);
         app.set_fetcher(f.clone());
         all_on(&app, "");
@@ -277,7 +323,13 @@ mod tests {
         assert_eq!(f.asked.lock().unwrap().len(), 3);
 
         let p = app.fix_preview(id, "r1".into()).unwrap().unwrap();
-        assert_eq!(f.asked.lock().unwrap().len(), 3, "the kept answer");
+        let asked = f.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 4, "the release's kept answer, then its cover");
+        assert_eq!(
+            asked[3].0,
+            "https://coverartarchive.org/release/r1/front-1200"
+        );
+        let cover = p.cover_path.clone().unwrap();
         assert_eq!(p.album[0].now.as_deref(), Some("hits"));
         assert_eq!(p.album[0].new, "Hits!");
         assert_eq!(
@@ -288,7 +340,8 @@ mod tests {
             ("two", "Two")
         );
 
-        let w = app.fix_album(id, "r1".into()).unwrap().unwrap();
+        let w = app.fix_album(id, "r1".into(), true).unwrap().unwrap();
+        assert_eq!(f.asked.lock().unwrap().len(), 4, "the cover kept too");
         assert_eq!(w.failed, 0);
         let fixed = album(&app);
         assert_eq!(
@@ -299,5 +352,10 @@ mod tests {
         assert_eq!(tracks[0].tags["MUSICBRAINZ_ALBUMID"], ["r1"]);
         assert_eq!(tracks[0].tags["ORIGINALDATE"], ["1999"]);
         assert_eq!(tracks[1].tags["TITLE"], ["Two"]);
+        assert_eq!(
+            fixed.cover_path.as_deref(),
+            Some(cover.as_str()),
+            "the cover shows"
+        );
     }
 }

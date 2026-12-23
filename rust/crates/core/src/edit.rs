@@ -637,6 +637,64 @@ impl Db {
         Ok(())
     }
 
+    /// Keeps `image` for a cover edit (MET-6) and returns its name, the hex of its hash,
+    /// which the `COVER` field holds.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn keep_cover_image(&self, image: &[u8]) -> Result<String, DbError> {
+        let hash = crate::art::hex(&crate::art::image_hash(image));
+        self.conn.execute(
+            "INSERT OR IGNORE INTO cover_image (hash, image) VALUES (?1, ?2)",
+            params![hash, image],
+        )?;
+        Ok(hash)
+    }
+
+    /// The kept cover image named `hash`, if any.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn cover_image(&self, hash: &str) -> Result<Option<Vec<u8>>, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT image FROM cover_image WHERE hash = ?1",
+                [hash],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The images cover edits show.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn edited_covers(&self) -> Result<Vec<Vec<u8>>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT c.image FROM cover_image c
+             JOIN edit e ON e.field = 'COVER' JOIN json_each(e.value) v ON v.value = c.hash",
+        )?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Deletes the kept cover images no edit names, as its cover or what a revert puts back.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn prune_cover_images(&self) -> Result<usize, DbError> {
+        Ok(self.conn.execute(
+            "DELETE FROM cover_image WHERE hash NOT IN (
+               SELECT v.value FROM edit e, json_each(coalesce(e.value, '[]')) v
+               WHERE e.field = 'COVER'
+               UNION SELECT v.value FROM edit e, json_each(coalesce(e.original, '[]')) v
+               WHERE e.field = 'COVER')",
+            [],
+        )?)
+    }
+
     /// The tracks of album `id`, for an album-wide edit.
     ///
     /// # Errors

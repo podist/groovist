@@ -405,6 +405,11 @@
     <string name="online_feature_value">%1$s · %2$s</string>
     <string name="online_albums">album lookups</string>
     <string name="online_albums_sends">for fix this album: sends the album artist and title, then a release ID, to MusicBrainz</string>
+    <string name="online_covers">cover art</string>
+    <string name="online_covers_sends">for fix this album: sends a release ID to the Cover Art Archive, whose images the Internet Archive serves</string>
+    <string name="fix_cover">front cover from the Cover Art Archive</string>
+    <string name="fix_cover_on">used: it replaces the album\'s cover</string>
+    <string name="fix_cover_off">not used: the album keeps its cover</string>
     <string name="online_proxy">proxy</string>
     <string name="online_proxy_none">none: requests go straight to the sites</string>
     <string name="online_proxy_hint">socks://host:port or http://host:port, such as socks://127.0.0.1:9050 for Orbot; blank for none</string>
@@ -421,6 +426,8 @@
     <string name="tag_original_date">original date</string>
     <string name="tag_release_type">release type</string>
     <string name="tag_compilation">compilation</string>
+    <string name="tag_cover">cover</string>
+    <string name="tag_cover_value">a picture</string>
     <string name="tag_mb_release">MusicBrainz release</string>
     <string name="tag_mb_release_group">MusicBrainz release group</string>
     <string name="tag_mb_album_artist">MusicBrainz album artist</string>

@@ -2425,7 +2425,8 @@ mod tests {
                 ("ALBUM", "Record"),
             ]
             .map(|(k, v)| (k.to_owned(), vec![v.to_owned()]));
-            groovist_core::write::write(&mut f, &fields, &root.join("tagger.spare"), "t").unwrap();
+            groovist_core::write::write(&mut f, &fields, None, &root.join("tagger.spare"), "t")
+                .unwrap();
             let rel = format!("Band/2020 - Record/{name}");
             let entry = ScanEntry {
                 doc_id: rel.clone(),
@@ -2463,6 +2464,45 @@ mod tests {
                 .find(|t| t.field == "ALBUM")
                 .unwrap()
                 .source
+        }
+
+        #[test]
+        fn a_cover_edit_is_written_and_reverted() {
+            let (app, _events, id) = album("cover-writes", &[("01 One", 48_000, 100)]);
+            let root = album_root("cover-writes");
+            tag(&app, &root, "01 One.wav");
+            let file = root.join("01 One.wav");
+            let front = |file: &Path| {
+                let mut f = File::open(file).unwrap();
+                groovist_core::write::front_cover(&mut f).unwrap()
+            };
+            assert_eq!(front(&file), None);
+            let image = std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
+            )
+            .unwrap();
+            let name = app.db().keep_cover_image(&image).unwrap();
+            app.set_write_files(true).unwrap();
+            let w = app.edit_album(id, "COVER", vec![name.clone()]).unwrap();
+            assert_eq!(w.failed, 0, "{w:?}");
+            assert_eq!(front(&file).as_deref(), Some(&image[..]));
+            let shown = app.album_page(id).unwrap().unwrap().cover_path;
+            assert!(
+                shown.is_some_and(|p| p.contains(&name)),
+                "the album shows it"
+            );
+            // Reverted: the file had no front cover, so it has none again.
+            assert_eq!(
+                app.revert_album(id, Some("COVER".into())).unwrap().failed,
+                0
+            );
+            assert_eq!(front(&file), None);
+            assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
+            assert_eq!(
+                app.db().cover_image(&name).unwrap(),
+                None,
+                "no edit names it"
+            );
         }
 
         #[test]

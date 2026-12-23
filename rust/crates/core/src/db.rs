@@ -37,6 +37,7 @@ pub(crate) const USERDATA: &[&str] = &[
     include_str!("db/userdata_v2.sql"),
     include_str!("db/userdata_v3.sql"),
     include_str!("db/userdata_v4.sql"),
+    include_str!("db/userdata_v5.sql"),
 ];
 
 /// `library.db` migrations (table names qualified with `library.`).
@@ -52,6 +53,7 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v9.sql"),
     include_str!("db/library_v10.sql"),
     include_str!("db/library_v11.sql"),
+    include_str!("db/library_v12.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -246,6 +248,7 @@ mod tests {
         assert_eq!(
             tables(&db, "main"),
             [
+                "cover_image",
                 "edit",
                 "folder",
                 "playlist",
@@ -272,8 +275,8 @@ mod tests {
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 4);
-        assert_eq!(version(&db, "library"), 11);
+        assert_eq!(version(&db, "main"), 5);
+        assert_eq!(version(&db, "library"), 12);
     }
 
     #[test]
@@ -402,7 +405,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 11);
+        assert_eq!(version(&db, "library"), 12);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
