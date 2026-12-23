@@ -40,7 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.PlaylistItem
 import io.github.groovist.app.core.SearchResults
+import io.github.groovist.app.core.TrackHit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -53,11 +55,12 @@ private val RESULT_ART = 56.dp
 
 /**
  * `search` (BRW-11): a line field, then albums, artists and tracks as you type. A track
- * opens its album until there's playback.
+ * opens a menu: `go to album`, `play`, `play next`, `add to queue`, `add to playlist`.
  */
 @Composable
 fun SearchScreen(
     core: App,
+    queueing: Queueing,
     shown: Boolean,
     openAlbum: (Long) -> Unit,
     openArtist: (Long) -> Unit,
@@ -73,6 +76,11 @@ fun SearchScreen(
         focusManager.clearFocus()
         keyboard?.hide()
         open()
+    }
+    // The song whose menu is open.
+    var menu by remember { mutableStateOf<TrackHit?>(null) }
+    menu?.let { track ->
+        SongMenu(track, queueing, { leave { openAlbum(track.albumId) } }) { menu = null }
     }
     // Restarted, and so cancelled, by every keystroke: it runs once typing pauses.
     val results by produceState<SearchResults?>(null, query) {
@@ -140,12 +148,54 @@ fun SearchScreen(
                                 track.artist.ifEmpty { stringResource(R.string.header_unknown_artist) },
                                 albumTitle(track.albumTitle),
                             )
-                        ResultRow(track.title, caption, track.coverPath) { leave { openAlbum(track.albumId) } }
+                        ResultRow(track.title, caption, track.coverPath) {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            menu = track
+                        }
                     }
                 }
             }
             item(key = "end") { Spacer(Modifier.height(Space.sectionGap)) }
         }
+    }
+}
+
+/** A song's actions: its album, or the song alone into the queue (or a playlist). */
+@Composable
+private fun SongMenu(
+    track: TrackHit,
+    queueing: Queueing,
+    openAlbum: () -> Unit,
+    dismiss: () -> Unit,
+) {
+    var adding by remember { mutableStateOf(false) }
+    if (adding) {
+        AddToPlaylist(listOf(PlaylistItem.Track(track.id)), dismiss)
+        return
+    }
+    val actions =
+        listOf(
+            stringResource(R.string.action_go_to_album) to openAlbum,
+            stringResource(R.string.action_play) to { queueing.play(PlayRequest.Track(track.id)) },
+            stringResource(R.string.action_play_next) to { queueing.trackNext(track.id) },
+            stringResource(R.string.action_add_to_queue) to { queueing.trackAdd(track.id) },
+        )
+    FullScreen(dismiss) {
+        ListPicker(
+            track.title,
+            actions.map { it.first } + stringResource(R.string.action_add_to_playlist),
+            -1,
+            { i ->
+                if (i == actions.size) {
+                    adding = true
+                } else {
+                    dismiss()
+                    actions[i].second()
+                }
+            },
+            dismiss,
+        )
     }
 }
 

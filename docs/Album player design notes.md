@@ -67,7 +67,7 @@ Every tappable thing shows the press, as Windows Phone's tilt effect did: it goe
 | Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. Letters: `#`, A to Z, then any other letter the list has, four across. Decades: every decade from the oldest to the newest, then `no year` if there are undated albums, two across. A cell goes to the first header that files under it; an artist header files under its sort name’s letter, and `Various Artists` and `unknown artist` open no jump list. |
 | Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
 | Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
-| Queue block row | Album row with a block label: “album”, “playlist” or “shuffle”; a playlist shows a 2×2 mosaic of the covers of its first entries | The current block is expanded and its title is in the accent |
+| Queue block row | Album row with a block label: “album”, “playlist”, “shuffle” or “song”; a playlist shows a 2×2 mosaic of the covers of its first entries | The current block is expanded and its title is in the accent |
 | Link row | The link’s name at 19 sp with its domain under it in grey | Every outbound link shows its domain before the tap |
 | Health row | An issue (“12 albums with no year”) and a `review` action | Library health screen |
 
@@ -89,7 +89,7 @@ The library is home and everything else is one level deep, with predictive back.
 
 The page last open is kept while an album, artist or now playing is over it.
 
-A `search` icon, pinned at the foot of the library beside `⋮`, opens a search line field; results come as you type, grouped as albums, artists, then tracks. Each word typed must start a word of the result (case and accents ignored), so “the” finds “Where the Heart Is” but not “Weather”; albums match on title and artist, tracks on title and artist, artists on name. Results starting with the whole query come first, then alphabetical, up to 50 a group. The search runs once typing pauses for 150 ms. A track opens its album until there's playback. Back from a result returns to the search as it was. The core folds every album, artist and track once into an in-memory index on the first search after a regroup, and drops it at the next regroup, so a keystroke scans memory, not the database. Settings is a thin outlined cog at the bottom left of the library pages, in a 48 dp target, rather than podist's `settings` action: a full-width action at the foot of every page looked plastered on.
+A `search` icon, pinned at the foot of the library beside `⋮`, opens a search line field; results come as you type, grouped as albums, artists, then tracks. Each word typed must start a word of the result (case and accents ignored), so “the” finds “Where the Heart Is” but not “Weather”; albums match on title and artist, tracks on title and artist, artists on name. Results starting with the whole query come first, then alphabetical, up to 50 a group. The search runs once typing pauses for 150 ms. A track opens a menu, full screen like the other pickers and titled with the song: `go to album`, `play`, `play next`, `add to queue` and `add to playlist`. `play`, `play next` and `add to queue` act on the song alone, as a one-song block. Back from a result returns to the search as it was. The core folds every album, artist and track once into an in-memory index on the first search after a regroup, and drops it at the next regroup, so a keystroke scans memory, not the database. Settings is a thin outlined cog at the bottom left of the library pages, in a 48 dp target, rather than podist's `settings` action: a full-width action at the foot of every page looked plastered on.
 
 ### Artist
 
@@ -230,7 +230,7 @@ The queue is a list of blocks, each played through in order, and playback decode
 
 ### The block queue
 
-A block is one of three things: an album, a playlist, or a shuffle mix. When a block finishes, it leaves the queue and the next one starts.
+A block is one of four things: an album, a playlist, a shuffle mix, or a single song put in from search. A song alone plays with track gain, shows in the queue screen as its title, artist and “song”, and is saved by its `track_ref` (found again by path, then content hash). When a block finishes, it leaves the queue and the next one starts.
 
 | Action | What happens to the queue |
 | --- | --- |
@@ -238,6 +238,7 @@ A block is one of three things: an album, a playlist, or a shuffle mix. When a b
 | `play next` | The album or playlist is inserted right after the current block. |
 | `add to queue` | It is added at the end. |
 | `play` on a playlist | Same as tapping an album: it replaces the current block. |
+| `play` on a song in search | The song alone replaces the current block; `play next` and `add to queue` put it in alone too. |
 | `shuffle songs` | The whole queue is replaced by one block: every track in the current view, shuffled. |
 | `shuffle albums` | The whole queue is replaced by one block per album in the current view, in random order, each in track order. |
 
@@ -388,6 +389,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | The waveform's toggle is in now playing's `⋮` menu, and the choice is kept (PLY-13) | The user's choice (2026-12-22), over a long press on the seek bar or a button by the times |
 | The queue is a pivot page inside the now playing sheet (`now playing · queue`), not a screen of its own (QUE-8) | The user's choice (2026-12-22): it should feel part of the player; headers over a headerless swipe or a list sliding up over the art. Later views don't share it: lyrics (after 1.0) would replace the art, and artist info stays on the artist page |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
+| A song from search can be queued alone: a fourth block kind, played with track gain (2026-12-23) | The user's choice, over acting on its album; search's song menu offers `play`, `play next` and `add to queue` on the song itself |
 
 ## Sources
 

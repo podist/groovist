@@ -301,6 +301,7 @@ class RustPlayer(
                 is PlayRequest.Playlist -> core.playPlaylist(request.playlist, request.entry)
                 is PlayRequest.PlaylistShuffle ->
                     if (request.songs) core.shufflePlaylistSongs(request.playlist) else core.shufflePlaylistAlbums(request.playlist)
+                is PlayRequest.Track -> core.playTrack(request.track)
             }
         val loading = handled(number)
         // Playing on: the new album sounds too (with focus).

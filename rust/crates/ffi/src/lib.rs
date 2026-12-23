@@ -1008,6 +1008,21 @@ impl App {
         self.with_player(0, |p| p.add(Source::Playlist(id)))
     }
 
+    /// `play` on song `id` alone (from search): it replaces the current block.
+    pub fn play_track(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.play_track(id))
+    }
+
+    /// `play next` on song `id` alone (QUE-2).
+    pub fn play_track_next(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.play_next(Source::Track(id)))
+    }
+
+    /// `add to queue` on song `id` alone (QUE-3).
+    pub fn add_track_to_queue(&self, id: i64) -> u64 {
+        self.with_player(0, |p| p.add(Source::Track(id)))
+    }
+
     /// `shuffle songs` (QUE-5) of playlist `id`.
     pub fn shuffle_playlist_songs(&self, id: i64) -> u64 {
         self.with_player(0, |p| p.shuffle(Shuffle::Songs, View::Playlist(id)))
@@ -1116,46 +1131,7 @@ impl App {
         let blocks = queue
             .blocks()
             .iter()
-            .map(|b| {
-                let count = u32::try_from(b.tracks.len()).unwrap_or(u32::MAX);
-                match &b.kind {
-                    BlockKind::Album(album) => {
-                        let t = b.tracks.first().and_then(|id| known.get(id));
-                        QueueBlock {
-                            id: b.id,
-                            kind: QueueBlockKind::Album,
-                            album_id: Some(*album),
-                            title: t.map_or_default(|t| t.album.clone()),
-                            artist: t.map_or_default(|t| t.album_artist.clone()),
-                            cover_paths: t.and_then(|t| t.cover_path.clone()).into_iter().collect(),
-                            track_count: count,
-                        }
-                    }
-                    BlockKind::Shuffle(artist) => QueueBlock {
-                        id: b.id,
-                        kind: QueueBlockKind::Shuffle,
-                        album_id: None,
-                        title: artist.clone().unwrap_or_default(),
-                        artist: String::new(),
-                        cover_paths: Vec::new(),
-                        track_count: count,
-                    },
-                    // A deleted one keeps no name.
-                    BlockKind::Playlist { id, .. } => QueueBlock {
-                        id: b.id,
-                        kind: QueueBlockKind::Playlist,
-                        album_id: None,
-                        title: names.get(id).cloned().unwrap_or_default(),
-                        artist: String::new(),
-                        cover_paths: mosaic(
-                            cover_tracks(b)
-                                .iter()
-                                .filter_map(|id| known.get(id)?.cover_path.clone()),
-                        ),
-                        track_count: count,
-                    },
-                }
-            })
+            .map(|b| queue_block(b, &known, &names))
             .collect();
         // Tracks gone from the library since they were queued are left out.
         let tracks: Vec<QueueItem> = shown
@@ -1410,9 +1386,11 @@ pub enum QueueBlockKind {
     Album,
     Shuffle,
     Playlist,
+    /// One song alone.
+    Track,
 }
 
-/// A block in the queue screen: an album, a song shuffle or a playlist.
+/// A block in the queue screen: an album, a song shuffle, a playlist or a song alone.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueueBlock {
     pub id: u64,
@@ -1420,9 +1398,9 @@ pub struct QueueBlock {
     /// An album block's album.
     pub album_id: Option<i64>,
     /// The album's title; a song shuffle's artist or playlist (empty: the whole library);
-    /// the playlist's name.
+    /// the playlist's name; the song's title.
     pub title: String,
-    /// The album's artist.
+    /// The album's artist; the song's.
     pub artist: String,
     /// An album's cover; up to four different ones of a playlist's entries, for a mosaic.
     pub cover_paths: Vec<String>,
@@ -1432,11 +1410,67 @@ pub struct QueueBlock {
 /// How many of a queued playlist's first entries its mosaic draws from.
 const MOSAIC_ENTRIES: usize = 16;
 
-/// The tracks whose covers block `b` shows in the queue screen: an album's first; a
+/// Block `b` as the queue screen shows it, from its tracks' details (`known`) and the queued
+/// playlists' names (a deleted one keeps none).
+fn queue_block(
+    b: &Block,
+    known: &HashMap<i64, QueueTrack>,
+    names: &HashMap<i64, String>,
+) -> QueueBlock {
+    let first = b.tracks.first().and_then(|id| known.get(id));
+    let (kind, album_id, title, artist) = match &b.kind {
+        BlockKind::Album(album) => (
+            QueueBlockKind::Album,
+            Some(*album),
+            first.map_or_default(|t| t.album.clone()),
+            first.map_or_default(|t| t.album_artist.clone()),
+        ),
+        BlockKind::Track => (
+            QueueBlockKind::Track,
+            None,
+            first.map_or_default(|t| t.title.clone()),
+            first.map_or_default(|t| {
+                if t.artist.is_empty() {
+                    &t.album_artist
+                } else {
+                    &t.artist
+                }
+                .clone()
+            }),
+        ),
+        BlockKind::Shuffle(artist) => (
+            QueueBlockKind::Shuffle,
+            None,
+            artist.clone().unwrap_or_default(),
+            String::new(),
+        ),
+        BlockKind::Playlist { id, .. } => (
+            QueueBlockKind::Playlist,
+            None,
+            names.get(id).cloned().unwrap_or_default(),
+            String::new(),
+        ),
+    };
+    QueueBlock {
+        id: b.id,
+        kind,
+        album_id,
+        title,
+        artist,
+        cover_paths: mosaic(
+            cover_tracks(b)
+                .iter()
+                .filter_map(|id| known.get(id)?.cover_path.clone()),
+        ),
+        track_count: u32::try_from(b.tracks.len()).unwrap_or(u32::MAX),
+    }
+}
+
+/// The tracks whose covers block `b` shows in the queue screen: an album's first; a song's; a
 /// playlist's first entries' first tracks; none for a song shuffle.
 fn cover_tracks(b: &Block) -> Vec<i64> {
     match &b.kind {
-        BlockKind::Album(_) => b.tracks.first().copied().into_iter().collect(),
+        BlockKind::Album(_) | BlockKind::Track => b.tracks.first().copied().into_iter().collect(),
         BlockKind::Playlist { starts, .. } => starts
             .iter()
             .take(MOSAIC_ENTRIES)
@@ -1515,6 +1549,14 @@ impl Store for LibraryStore {
         self.db()
             .album_now(block, album, tracks)
             .map_err(|e| e.to_string())
+    }
+
+    fn track_block(&self, id: i64) -> Result<Option<NewBlock>, String> {
+        self.db().track_block(id).map_err(|e| e.to_string())
+    }
+
+    fn track_now(&self, block: u64, track: i64) -> Result<Option<NewBlock>, String> {
+        self.db().track_now(block, track).map_err(|e| e.to_string())
     }
 
     fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
@@ -2257,6 +2299,32 @@ mod tests {
                 ),
                 (None, "", 2)
             );
+        }
+
+        #[test]
+        fn a_song_alone_through_the_app() {
+            let (app, _events, album) = album(
+                "song",
+                &[("01 - One", 44_100, 300), ("02 - Two", 44_100, 300)],
+            );
+            let track = app.album_page(album).unwrap().unwrap().tracks[1].id;
+            app.play_track(track);
+            app.add_track_to_queue(track);
+            let cmd = app.play_track_next(track);
+            wait(&app, "queued", |s| s.last_command >= cmd);
+            let v = app.queue_view().unwrap();
+            let b = &v.blocks[0];
+            assert_eq!(
+                (
+                    b.kind,
+                    b.album_id,
+                    b.title.as_str(),
+                    b.artist.as_str(),
+                    b.track_count
+                ),
+                (QueueBlockKind::Track, None, "Two", "Band", 1)
+            );
+            assert_eq!(v.blocks.len(), 3);
         }
 
         #[test]

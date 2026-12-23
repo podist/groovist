@@ -75,6 +75,7 @@
     <string name="action_play">play</string>
     <string name="action_play_next">play next</string>
     <string name="action_add_to_queue">add to queue</string>
+    <string name="action_go_to_album">go to album</string>
     <!-- Lowercase, as every label in the app (Metro). -->
     <string name="action_remove">remove</string>
     <!-- The queue, now playing's second page (QUE-8). -->
@@ -82,6 +83,8 @@
     <string name="queue_shuffle">shuffle songs</string>
     <string name="queue_all_songs">all songs</string>
     <string name="queue_playlist">playlist</string>
+    <!-- A song queued alone, from search. -->
+    <string name="queue_song">song</string>
     <!-- Now playing's pivot (the user's choice): the player, and the queue. -->
     <string name="now_playing_page">now playing</string>
     <string name="now_playing_queue">queue</string>

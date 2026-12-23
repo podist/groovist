@@ -144,14 +144,22 @@ private fun BlockRow(
             QueueBlockKind.SHUFFLE -> stringResource(R.string.queue_shuffle)
             // A deleted one has no name left.
             QueueBlockKind.PLAYLIST -> block.title.ifEmpty { playlist }
+            QueueBlockKind.TRACK -> block.title
         }
     val who =
         when (block.kind) {
             QueueBlockKind.ALBUM -> block.artist
             QueueBlockKind.SHUFFLE -> block.title.ifEmpty { stringResource(R.string.queue_all_songs) }
             QueueBlockKind.PLAYLIST -> playlist
+            QueueBlockKind.TRACK -> block.artist
         }
-    val count = pluralStringResource(R.plurals.album_tracks, block.trackCount.toInt(), block.trackCount.toInt())
+    // A song alone says so in place of its count.
+    val count =
+        if (block.kind == QueueBlockKind.TRACK) {
+            stringResource(R.string.queue_song)
+        } else {
+            pluralStringResource(R.plurals.album_tracks, block.trackCount.toInt(), block.trackCount.toInt())
+        }
     val caption = listOf(who, count).filter { it.isNotEmpty() }.joinToString(" · ")
     val selectedText = stringResource(R.string.state_selected)
     val selectLabel = stringResource(R.string.action_select)
