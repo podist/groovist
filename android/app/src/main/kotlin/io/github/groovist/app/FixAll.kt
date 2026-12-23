@@ -69,14 +69,21 @@ internal fun FixAllScreen(
     val start = {
         applied = null
         decided.clear()
-        try {
-            core.fixAllStart()
-        } catch (_: AppException) {
-            false
-        }
-        state = core.fixAllState()
-        started = true
         ran = true
+        scope.launch {
+            // It reads every album's tags: not on the main thread.
+            state =
+                withContext(Dispatchers.IO) {
+                    try {
+                        core.fixAllStart()
+                    } catch (_: AppException) {
+                        false
+                    }
+                    core.fixAllState()
+                }
+            started = true
+        }
+        Unit
     }
     val apply = {
         val tracks = state.items.filter(checked).map { it.track }

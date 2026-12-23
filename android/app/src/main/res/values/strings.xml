@@ -437,7 +437,7 @@
     <string name="fix_album">fix this album</string>
     <string name="fix_all">fix all albums</string>
     <string name="fix_all_value">look up every album missing tags or a cover, then review the matches</string>
-    <string name="fix_all_about">Looks up, on MusicBrainz, every album missing its MusicBrainz ID, album artist, date, track numbers or cover, one request a second, so it takes a few seconds an album. It goes on if you leave this screen. Nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
+    <string name="fix_all_about">Looks up, on MusicBrainz, every album missing its MusicBrainz ID, album artist, date, track numbers or cover: each one\'s artist and title go to MusicBrainz. One request a second, so it takes a few seconds an album. It goes on if you leave this screen. Nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
     <string name="fix_all_start">start</string>
     <string name="fix_all_again">look up again</string>
     <string name="fix_all_stop">stop</string>
