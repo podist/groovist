@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::fd::{BorrowedFd, FromRawFd, RawFd};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use groovist_core::art::{self, Art, ArtError};
@@ -17,6 +18,7 @@ use groovist_core::library;
 use groovist_core::queue::{BlockKind, NewBlock, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
 use groovist_core::scan;
+use groovist_core::waveform::Levels;
 
 mod details;
 mod gain;
@@ -327,6 +329,12 @@ pub struct App {
     player: Mutex<Option<Player>>,
     /// The ReplayGain settings as playback applies them.
     level: Arc<Level>,
+    /// Kotlin's file opener, given with the player.
+    opener: Mutex<Option<Arc<dyn FileOpener>>>,
+    /// The last waveforms made: track, bins, peaks; newest last.
+    waves: Mutex<Vec<(i64, u32, Vec<f32>)>>,
+    /// Counts [`App::waveform`] calls, so a newer one abandons an older one.
+    wave_calls: AtomicU64,
 }
 
 #[uniffi::export]
@@ -349,6 +357,9 @@ impl App {
             art: Arc::new(art),
             player: Mutex::new(None),
             level: Arc::new(Level::new(replaygain)),
+            opener: Mutex::new(None),
+            waves: Mutex::new(Vec::new()),
+            wave_calls: AtomicU64::new(0),
         })
     }
 
@@ -399,6 +410,53 @@ impl App {
         }
         self.level.set(settings);
         Ok(())
+    }
+
+    /// Track `track`'s waveform in `bins` loudness levels, from 0 (silence) to 1 (its loudest
+    /// stretch), for now playing (PLY-13); empty if it holds no audio. Decoded once a session (the last few
+    /// are kept), which takes a while: call it off the main thread. A later call abandons
+    /// one still decoding.
+    ///
+    /// # Errors
+    /// If the player isn't started, the track can't be opened or decoded, or a later call
+    /// abandoned this one.
+    pub fn waveform(&self, track: i64, bins: u32) -> Result<Vec<f32>, AppError> {
+        let lock = |m: &Mutex<Vec<(i64, u32, Vec<f32>)>>| {
+            let waves = m.lock().unwrap_or_else(PoisonError::into_inner);
+            waves
+                .iter()
+                .find(|(t, b, _)| *t == track && *b == bins)
+                .map(|w| w.2.clone())
+        };
+        if let Some(w) = lock(&self.waves) {
+            return Ok(w);
+        }
+        let call = self.wave_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let opener = self
+            .opener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| AppError::Read("the player isn't started".into()))?;
+        let mut decoder = open_decoder(&self.db, opener.as_ref(), track).map_err(AppError::Read)?;
+        let mut levels = Levels::new(decoder.format().sample_rate);
+        let mut chunk = Vec::new();
+        while decoder
+            .next_chunk(&mut chunk)
+            .map_err(|e| AppError::Read(e.to_string()))?
+        {
+            if self.wave_calls.load(Ordering::SeqCst) != call {
+                return Err(AppError::Read("a later waveform took over".into()));
+            }
+            levels.push(&chunk, usize::from(decoder.format().channels));
+        }
+        let w = levels.bins(usize::try_from(bins).unwrap_or(usize::MAX));
+        let mut waves = self.waves.lock().unwrap_or_else(PoisonError::into_inner);
+        waves.push((track, bins, w.clone()));
+        if waves.len() > KEPT_WAVES {
+            waves.remove(0);
+        }
+        Ok(w)
     }
 
     /// Adds a picked folder, or updates its URI if it was picked before.
@@ -977,6 +1035,7 @@ impl App {
         if player.is_some() {
             return Ok(());
         }
+        *self.opener.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&opener));
         let store = LibraryStore {
             db: Arc::clone(&self.db),
             art: Arc::clone(&self.art),
@@ -1114,8 +1173,10 @@ impl Store for LibraryStore {
     }
 }
 
-/// Opens track `id` through Kotlin and makes its decoder: in the app (PLY-3), trimming
-/// encoder delay and padding (PLY-5).
+/// How many waveforms [`App::waveform`] keeps.
+const KEPT_WAVES: usize = 8;
+
+/// Opens track `id` through Kotlin and makes its decoder, gained for playback.
 fn open_track(
     db: &Mutex<Db>,
     opener: &dyn FileOpener,
@@ -1123,11 +1184,31 @@ fn open_track(
     id: i64,
     in_album: bool,
 ) -> Result<Box<dyn Decoder>, String> {
-    let (document, gains) = {
-        let db = db.lock().unwrap_or_else(PoisonError::into_inner);
-        let document = db.track_document(id).map_err(|e| e.to_string())?;
-        (document, db.track_gains(id).map_err(|e| e.to_string())?)
-    };
+    let gains = db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .track_gains(id)
+        .map_err(|e| e.to_string())?;
+    Ok(Box::new(Gained::new(
+        Box::new(open_decoder(db, opener, id)?),
+        gains,
+        in_album,
+        Arc::clone(level),
+    )))
+}
+
+/// Opens track `id` through Kotlin and makes its decoder: in the app (PLY-3), trimming
+/// encoder delay and padding (PLY-5).
+fn open_decoder(
+    db: &Mutex<Db>,
+    opener: &dyn FileOpener,
+    id: i64,
+) -> Result<SymphoniaDecoder, String> {
+    let document = db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .track_document(id)
+        .map_err(|e| e.to_string())?;
     let (folder, doc_id) = document.ok_or("not found: rescan the library")?;
     let fd = opener.open(folder, doc_id);
     if fd < 0 {
@@ -1139,14 +1220,7 @@ fn open_track(
         platform_codecs: false,
         mp4_gapless: true,
     };
-    let decoder =
-        SymphoniaDecoder::open_with(Box::new(file), options).map_err(|e| e.to_string())?;
-    Ok(Box::new(Gained::new(
-        Box::new(decoder),
-        gains,
-        in_album,
-        Arc::clone(level),
-    )))
+    SymphoniaDecoder::open_with(Box::new(file), options).map_err(|e| e.to_string())
 }
 
 /// The audio output: AAudio on Android, a silent one elsewhere (tests).
@@ -1916,6 +1990,33 @@ mod tests {
             assert_eq!(s.index, Some(0));
             app.pause();
             wait(&app, "paused", |s| s.state == PlaybackState::Paused);
+        }
+
+        #[test]
+        fn waveforms_are_decoded_once_and_kept() {
+            let (app, _, album) = album(
+                "wave",
+                &[("01 - Tone", 44_100, 500), ("02 - broken", 44_100, 200)],
+            );
+            let tracks = app.album_page(album).unwrap().unwrap().tracks;
+            let w = app.waveform(tracks[0].id, 50).unwrap();
+            assert_eq!(w.len(), 50);
+            // A steady tone: as loud all through.
+            assert!(w.iter().all(|&p| (p - 1.0).abs() < 0.01), "{w:?}");
+            // Kept: the same again, even with its file gone.
+            let file = std::env::temp_dir()
+                .join(format!("groovist-ffi-wave-{}", std::process::id()))
+                .join("no_backup/music/Band/2020 - Record/01 - Tone.wav");
+            std::fs::remove_file(file).unwrap();
+            assert_eq!(app.waveform(tracks[0].id, 50).unwrap(), w);
+            assert!(app.waveform(tracks[1].id, 50).is_err());
+            assert!(app.waveform(9999, 50).is_err());
+        }
+
+        #[test]
+        fn a_waveform_needs_the_player() {
+            let app = App::new(dirs("wave-early")).unwrap();
+            assert!(app.waveform(1, 10).is_err());
         }
 
         #[test]

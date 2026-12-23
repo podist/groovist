@@ -100,6 +100,9 @@
     <string name="scrub_half">half speed</string>
     <string name="scrub_quarter">quarter speed</string>
     <string name="scrub_fine">fine scrubbing</string>
+    <!-- The waveform toggle in now playing's ⋮ menu (PLY-13). -->
+    <string name="action_show_waveform">show waveform</string>
+    <string name="action_hide_waveform">hide waveform</string>
     <string name="now_playing_more">more</string>
     <!-- Time left in the track. -->
     <string name="now_playing_left">−%1$s</string>

@@ -15,6 +15,7 @@ pub mod queue;
 pub mod queue_store;
 pub mod replaygain;
 pub mod scan;
+pub mod waveform;
 
 /// The app's version, from the workspace manifest.
 #[must_use]
