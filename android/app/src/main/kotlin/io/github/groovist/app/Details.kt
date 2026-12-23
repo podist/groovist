@@ -313,9 +313,19 @@ private fun outputDevice(
             null
         }
     // The phone's own outputs carry the phone's model as their name: not worth showing.
-    val name = device.productName?.toString()?.takeIf { it.isNotBlank() && kind != DeviceKind.SPEAKER && kind != DeviceKind.WIRED }
+    val name =
+        device.productName
+            ?.toString()
+            ?.let(::deviceName)
+            ?.takeIf { kind != DeviceKind.SPEAKER && kind != DeviceKind.WIRED }
     return OutputDevice(kind, name, device.sampleRates.map { it.toUInt() }, mixer)
 }
+
+/**
+ * A device's product name as shown after its kind. Android names USB audio cards
+ * "USB-Audio - <card>": the prefix repeats the kind. Null if nothing is left.
+ */
+internal fun deviceName(product: String): String? = product.removePrefix("USB-Audio - ").trim().ifEmpty { null }
 
 @Composable
 private fun SignalPathGroup(p: SignalPath) {
