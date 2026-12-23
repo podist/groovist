@@ -259,6 +259,9 @@ enum Command {
     Remove(Vec<u64>),
     /// Blocks right after the current one (the queue screen).
     MoveNext(Vec<u64>),
+    /// The platform's outputs changed (a device plugged in or out): the stream reopens on
+    /// the one routed to now, since some Android versions move it without saying (DET-4).
+    OutputsChanged,
     /// The library changed (a scan or regroup finished).
     LibraryChanged,
     /// A playlist was edited: queued ones follow it.
@@ -366,6 +369,10 @@ impl Player {
 
     pub fn seek_to(&self, ms: u64) -> u64 {
         self.send(Command::SeekTo(ms))
+    }
+
+    pub fn outputs_changed(&self) -> u64 {
+        self.send(Command::OutputsChanged)
     }
 
     /// The next track, into the next block at a block's end; nothing at the last.
@@ -575,6 +582,11 @@ impl Control {
                     e.pause();
                 }
                 self.save_position();
+            }
+            Command::OutputsChanged => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.reopen();
+                }
             }
             Command::SeekTo(ms) => {
                 if self.resume.is_some() {
@@ -1302,8 +1314,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use tonearm::decode::{DecodeError, Format};
 
-    /// Silence for `frames`, or a failure on its first chunk.
+    /// Silence for `total` frames (`frames` of them left), or a failure on its first chunk.
     struct Fake {
+        total: u64,
         frames: u64,
         fail: bool,
     }
@@ -1316,7 +1329,7 @@ mod tests {
             }
         }
         fn duration_ms(&self) -> Option<u64> {
-            Some(self.frames / 48)
+            Some(self.total / 48)
         }
         fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<bool, DecodeError> {
             out.clear();
@@ -1329,6 +1342,7 @@ mod tests {
             Ok(n > 0)
         }
         fn seek(&mut self, ms: u64) -> Result<u64, DecodeError> {
+            self.frames = self.total.saturating_sub(ms * 48);
             Ok(ms)
         }
     }
@@ -1476,6 +1490,11 @@ mod tests {
                 21 | 22 => Err("can't open the file".into()),
                 23 => panic!("a Kotlin exception"),
                 _ => Ok(Box::new(Fake {
+                    total: if id == 13 || id / 10 == 5 {
+                        96_000
+                    } else {
+                        9600
+                    },
                     frames: if id == 13 || id / 10 == 5 {
                         96_000
                     } else {
@@ -1700,6 +1719,33 @@ mod tests {
             events.errors.lock().unwrap().clone(),
             ["t12: damaged audio: broken"]
         );
+    }
+
+    #[test]
+    fn a_changed_output_reopens_and_plays_on() {
+        let (p, _events, _) = player();
+        // No engine yet: nothing to reopen.
+        let cmd = p.outputs_changed();
+        wait(&p, "ignored", |s| s.last_command >= cmd);
+        let cmd = p.play_albums(vec![3], None);
+        wait(&p, "loaded", |s| s.last_command >= cmd);
+        p.play();
+        wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        let cmd = p.outputs_changed();
+        wait(&p, "reopened", |s| s.last_command >= cmd);
+        // On through the album, gapless track included, to its end.
+        let s = wait(&p, "the second track", |s| now(s) == Some(32));
+        assert_eq!(s.queue.len(), 2);
+        wait(&p, "ended", |s| s.state == PlaybackState::Ended);
+        // Ended: the stream stops, and the next album opens one.
+        let cmd = p.outputs_changed();
+        wait(&p, "stopped", |s| s.last_command >= cmd);
+        p.play_albums(vec![4], None);
+        p.play();
+        // Heard on a stream opened for it.
+        wait(&p, "the next album", |s| {
+            now(s) == Some(41) && s.stream.is_some()
+        });
     }
 
     #[test]

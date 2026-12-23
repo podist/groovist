@@ -7,8 +7,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -27,8 +30,10 @@ import io.github.groovist.app.core.PlayerState
 import io.github.groovist.app.core.QueueTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -105,9 +110,46 @@ class RustPlayer(
             }
         }
 
+    private val audio = context.getSystemService(AudioManager::class.java)
+
+    /** The pending reopen after an output change; a newer change replaces it. */
+    private var reroute: Job? = null
+
+    /**
+     * An output plugged in or out: the stream reopens on what Android routes to now (DET-4,
+     * DET-5). Some Android versions move a stream to a new device without telling it, so it
+     * would keep the old device's format and name. After a moment, so the route has settled.
+     */
+    private val outputs =
+        object : AudioDeviceCallback() {
+            /** Registering reports the devices already there: not a change. */
+            private var registered = false
+
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                if (!registered) {
+                    registered = true
+                    return
+                }
+                changed(added)
+            }
+
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = changed(removed)
+
+            private fun changed(devices: Array<out AudioDeviceInfo>) {
+                if (devices.none { it.isSink }) return
+                reroute?.cancel()
+                reroute =
+                    scope.launch {
+                        delay(REROUTE_SETTLE_MS)
+                        core.outputsChanged()
+                    }
+            }
+        }
+
     init {
         // A protected system broadcast: no export flag needed.
         context.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        audio.registerAudioDeviceCallback(outputs, Handler(Looper.getMainLooper()))
         scope.launch { flows.playerState.collect { it?.let(::onRustState) } }
     }
 
@@ -394,6 +436,7 @@ class RustPlayer(
         focus.release()
         updateEffects(null)
         context.unregisterReceiver(noisy)
+        audio.unregisterAudioDeviceCallback(outputs)
         scope.cancel()
         waiting.forEach { it.second.set(Unit) }
         waiting.clear()
@@ -423,3 +466,6 @@ private fun mediaItem(
         .setMediaMetadata(metadata)
         .build()
 }
+
+/** How long after an output change the stream reopens: Android's route settles first. */
+private const val REROUTE_SETTLE_MS = 500L

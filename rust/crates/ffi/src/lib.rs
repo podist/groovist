@@ -1069,6 +1069,12 @@ impl App {
         self.with_player(0, Player::pause)
     }
 
+    /// An output device came or went: the stream reopens on the one Android routes to now,
+    /// so the signal path names it (DET-4, DET-5).
+    pub fn outputs_changed(&self) -> u64 {
+        self.with_player(0, Player::outputs_changed)
+    }
+
     pub fn seek_to(&self, ms: u64) -> u64 {
         self.with_player(0, |p| p.seek_to(ms))
     }
