@@ -199,7 +199,8 @@ The post-1.0 work centres on audiophile output, then broader format and metadata
 5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
 6. **AcoustID fallback (LTR-5)** for albums `fix this album` can’t match, per album and opt-in.
 7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
-8. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
+8. **A sleep timer (the user's idea, 2026-12-22).** Set on a built-up queue, it slowly lowers the volume to silence, then pauses. Not yet scheduled: when, and whether it ends after a time or at the end of a track or block, are open.
+9. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
 
 ## Risks and open items
 
