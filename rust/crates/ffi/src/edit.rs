@@ -267,10 +267,28 @@ impl App {
         id: i64,
         change: impl FnOnce(&[i64]) -> Result<FileWrites, AppError>,
     ) -> Result<FileWrites, AppError> {
-        let (before, tracks) = {
+        self.change_albums(&[id], change)
+    }
+
+    /// [`App::change_album`] for several albums at once (a library-health merge): each one's
+    /// playlist entries and queued blocks follow the album its tracks are in after.
+    pub(crate) fn change_albums(
+        &self,
+        ids: &[i64],
+        change: impl FnOnce(&[i64]) -> Result<FileWrites, AppError>,
+    ) -> Result<FileWrites, AppError> {
+        let mut befores = Vec::new();
+        let mut tracks = Vec::new();
+        {
             let db = self.db();
-            (db.album_identity(id)?, db.album_track_ids(id)?)
-        };
+            for &id in ids {
+                let these = db.album_track_ids(id)?;
+                if let (Some(before), Some(&first)) = (db.album_identity(id)?, these.first()) {
+                    befores.push((before, first));
+                }
+                tracks.extend(these);
+            }
+        }
         let writes = change(&tracks)?;
         {
             let mut db = self.db();
@@ -278,8 +296,10 @@ impl App {
             if db.expire_written(now_secs() - edit::WRITTEN_KEPT_SECS)? > 0 {
                 db.regroup()?;
             }
-            if let Some(before) = before {
-                db.follow_album(id, &before)?;
+            for (before, track) in &befores {
+                if let Some(now) = db.album_of_track(*track)? {
+                    db.follow_album(now, before)?;
+                }
             }
             self.art.prune(&db)?;
         }

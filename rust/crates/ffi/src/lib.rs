@@ -2639,16 +2639,16 @@ mod tests {
             app.regroup().unwrap();
             let h = app.library_health().unwrap();
             assert_eq!(h.split_discs.len(), 1);
-            let ids: Vec<i64> = h.split_discs[0].iter().map(|a| a.id).collect();
+            let ids: Vec<i64> = h.split_discs[0].albums.iter().map(|a| a.id).collect();
             let shown = health::Merge::Discs { count: 2 };
-            assert_eq!(app.merge_plan(ids.clone()).unwrap(), Some(shown.clone()));
+            assert_eq!(h.split_discs[0].merge, shown);
             // A plan other than the one now: nothing happens.
             let other = health::Merge::AlbumArtist { name: "Duo".into() };
             assert_eq!(app.merge_albums(ids.clone(), other.clone()).unwrap(), None);
             let w = app.merge_albums(ids, shown).unwrap().unwrap();
             assert_eq!(w.failed, 0);
             let h = app.library_health().unwrap();
-            assert_eq!(h.split_discs, Vec::<Vec<AlbumTile>>::new());
+            assert_eq!(h.split_discs, []);
             let doubles: Vec<AlbumTile> = app
                 .albums(AlbumSort::Title, true)
                 .unwrap()
@@ -2659,7 +2659,6 @@ mod tests {
             assert_eq!(doubles.len(), 1, "one album");
             assert_eq!(doubles[0].track_count, 2);
             assert!(h.no_year.iter().any(|a| a.title == "Double"));
-            assert_eq!(app.merge_plan(vec![]).unwrap(), None);
             assert_eq!(app.merge_albums(vec![], other).unwrap(), None);
         }
 

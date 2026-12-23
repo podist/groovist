@@ -106,7 +106,7 @@ internal fun HealthScreen(
                     SettingRow(name, stringResource(if (count == 0) R.string.health_none else R.string.health_review)) {
                         open = if (open == issue || count == 0) null else issue
                     }
-                    if (open == issue) IssueAlbums(core, h, issue, openAlbum, merge)
+                    if (open == issue) IssueAlbums(h, issue, openAlbum, merge)
                 }
         }
     }
@@ -133,30 +133,36 @@ private fun issueName(
 /** An issue's albums: one by one, or in sets that should be one album, each with its merge. */
 @Composable
 private fun IssueAlbums(
-    core: App,
     h: LibraryHealth,
     issue: Issue,
     openAlbum: (Long) -> Unit,
     merge: (List<Long>, Merge) -> Unit,
 ) {
-    val sets =
+    // Each set with its merge, if it has one.
+    val sets: List<Pair<List<AlbumTile>, Merge?>> =
         when (issue) {
-            Issue.NO_YEAR -> h.noYear.map { listOf(it) }
-            Issue.ARTIST_SPLITS -> h.artistSplits
-            Issue.SPLIT_DISCS -> h.splitDiscs
-            Issue.DUPLICATES -> h.duplicates
-            Issue.NO_ART -> h.noArt.map { listOf(it) }
-            Issue.NO_TRACK_NUMBER -> h.noTrackNumber.map { listOf(it) }
+            Issue.NO_YEAR -> h.noYear.map { listOf(it) to null }
+            Issue.ARTIST_SPLITS -> h.artistSplits.map { it.albums to it.merge }
+            Issue.SPLIT_DISCS -> h.splitDiscs.map { it.albums to it.merge }
+            Issue.DUPLICATES -> h.duplicates.map { it to null }
+            Issue.NO_ART -> h.noArt.map { listOf(it) to null }
+            Issue.NO_TRACK_NUMBER -> h.noTrackNumber.map { listOf(it) to null }
         }
-    val merges = issue == Issue.ARTIST_SPLITS || issue == Issue.SPLIT_DISCS
     Column(Modifier.padding(start = Space.rowGap)) {
-        for (set in sets) {
+        for ((set, plan) in sets) {
             // Keyed by its albums: a merged set's place doesn't pass its state on.
             key(set.map { it.id }) {
                 for (album in set) {
                     SettingRow(album.title, albumLine(album)) { openAlbum(album.id) }
                 }
-                if (merges) MergeAction(core, set, merge)
+                if (plan != null) {
+                    val label =
+                        when (plan) {
+                            is Merge.AlbumArtist -> stringResource(R.string.health_merge_artist, plan.name)
+                            is Merge.Discs -> stringResource(R.string.health_merge_discs, plan.count.toInt())
+                        }
+                    Action(label) { merge(set.map { it.id }, plan) }
+                }
                 if (set.size > 1) Spacer(Modifier.height(Space.rowGap))
             }
         }
@@ -178,31 +184,3 @@ private sealed interface MergeOutcome {
 private class Merged(
     val writes: FileWrites?,
 )
-
-/** [set]'s merge, saying what it will set; [merge] makes it. */
-@Composable
-private fun MergeAction(
-    core: App,
-    set: List<AlbumTile>,
-    merge: (List<Long>, Merge) -> Unit,
-) {
-    val ids = set.map { it.id }
-    var plan by remember(ids) { mutableStateOf<Merge?>(null) }
-    LaunchedEffect(ids) {
-        plan =
-            withContext(Dispatchers.IO) {
-                try {
-                    core.mergePlan(ids)
-                } catch (_: AppException) {
-                    null
-                }
-            }
-    }
-    val p = plan ?: return
-    val label =
-        when (p) {
-            is Merge.AlbumArtist -> stringResource(R.string.health_merge_artist, p.name)
-            is Merge.Discs -> stringResource(R.string.health_merge_discs, p.count.toInt())
-        }
-    Action(label) { merge(ids, p) }
-}

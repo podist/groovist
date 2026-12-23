@@ -14,14 +14,21 @@ use crate::{AlbumTile, App, AppError, now_secs};
 pub struct LibraryHealth {
     pub no_year: Vec<AlbumTile>,
     /// Each set should be one album: it merges under one album artist.
-    pub artist_splits: Vec<Vec<AlbumTile>>,
-    /// Each set is one album's discs, in order: it merges by numbering them.
-    pub split_discs: Vec<Vec<AlbumTile>>,
+    pub artist_splits: Vec<SplitAlbums>,
+    /// Each set is one album's parts, in order: it merges by numbering their discs.
+    pub split_discs: Vec<SplitAlbums>,
     pub duplicates: Vec<Vec<AlbumTile>>,
     pub no_art: Vec<AlbumTile>,
     pub no_track_number: Vec<AlbumTile>,
     /// How many tracks [`Self::no_track_number`]'s albums have with no number.
     pub tracks_without_number: u32,
+}
+
+/// Albums that should be one, and what merging them does.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SplitAlbums {
+    pub albums: Vec<AlbumTile>,
+    pub merge: Merge,
 }
 
 /// What a merge would do.
@@ -65,29 +72,26 @@ impl App {
                 .filter(|s: &Vec<AlbumTile>| s.len() > 1)
                 .collect()
         };
+        let splits = |splits: Vec<health::Split>| {
+            splits
+                .into_iter()
+                .map(|s| SplitAlbums {
+                    albums: list(&s.albums),
+                    merge: s.plan.merge.into(),
+                })
+                .filter(|s| s.albums.len() > 1)
+                .collect()
+        };
         let numbered: Vec<i64> = h.no_track_number.iter().map(|(id, _)| *id).collect();
         Ok(LibraryHealth {
             no_year: list(&h.no_year),
-            artist_splits: sets(&h.artist_splits),
-            split_discs: sets(&h.split_discs),
+            artist_splits: splits(h.artist_splits),
+            split_discs: splits(h.split_discs),
             duplicates: sets(&h.duplicates),
             no_art: list(&h.no_art),
             no_track_number: list(&numbered),
             tracks_without_number: h.no_track_number.iter().map(|(_, n)| n).sum(),
         })
-    }
-
-    /// What merging `albums` would do (HLT-2); null if they're not a set health lists as
-    /// split.
-    ///
-    /// # Errors
-    /// If SQLite fails.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI hands arguments over owned"
-    )]
-    pub fn merge_plan(&self, albums: Vec<i64>) -> Result<Option<Merge>, AppError> {
-        Ok(self.db().merge_plan(&albums)?.map(|p| Merge::from(p.merge)))
     }
 
     /// Merges `albums` (HLT-2) by tag edits, if merging them still does what `shown` says;
@@ -111,16 +115,12 @@ impl App {
         if Merge::from(plan.merge.clone()) != shown {
             return Ok(None);
         }
-        let Some(&first) = albums.first() else {
-            return Ok(None);
-        };
-        let writes = self.change_album(first, |_| {
+        let writes = self.change_albums(&albums, |_| {
+            // All the edits or none: a merge isn't left half made.
+            let edits = self.db().edit_all(&plan.edits, now_secs())?;
             let mut writes = FileWrites::NONE;
-            for (tracks, field, value) in &plan.edits {
-                let edited =
-                    self.db()
-                        .edit(tracks, field, std::slice::from_ref(value), now_secs())?;
-                writes.add(&self.write_edit(&edited)?);
+            for edited in &edits {
+                writes.add(&self.write_edit(edited)?);
             }
             Ok(writes)
         })?;
