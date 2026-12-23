@@ -73,6 +73,15 @@ Screenshots only in the DHU.
 - [ ] After a phone restart, the car shows titles and covers straight away (AUT-8).
 - [ ] A week of drives: no titles missing, no disagreement between car and phone about what's next.
 
+## M6 Metadata tools
+
+Use a copy of an album, or one you don't mind changing: these write to the files.
+
+- [ ] Settings › library › write changes to files: the folder picker opens on each music folder in turn; after `use this folder` and `allow` on each, the row says it's on (MET-3).
+- [ ] With it on, an album's genre edited in its details shows in another music app (or a file manager's details) after it rescans; the track's details say “edited, in the file too”.
+- [ ] `revert` takes it out of the file again, also after turning writing off.
+- [ ] A folder on an SD card, if you have one, writes the same way.
+
 ## ReplayGain test plan (PLY-6)
 
 `scripts/test-album.sh` makes three albums, "groovist test: ReplayGain 1 to 3": the same

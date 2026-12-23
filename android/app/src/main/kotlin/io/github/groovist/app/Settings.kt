@@ -35,8 +35,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.MusicFolder
 import io.github.groovist.app.core.ReplayGain
 import io.github.groovist.app.core.ReplayGainMode
 import io.github.groovist.app.core.clearCrashReports
@@ -267,6 +269,54 @@ private fun LibrarySection(scanner: Scanner) {
     SettingRow(stringResource(R.string.unknown_files), unknownValue) {
         removing = null
         scanner.toggleShowUnknown()
+    }
+    WriteFilesRow(scanner) { removing = null }
+}
+
+/**
+ * Writing edits to the files (MET-3). Turning it on asks for write access to each folder
+ * that lacks it, one at a time, through the folder picker opened on it; it turns on once
+ * every folder is writable. A folder not picked again leaves it off, and the row says which.
+ */
+@Composable
+private fun WriteFilesRow(
+    scanner: Scanner,
+    tapped: () -> Unit,
+) {
+    val on by scanner.writeFiles.collectAsState()
+    var asking by remember { mutableStateOf<MusicFolder?>(null) }
+    var refused by remember { mutableStateOf<MusicFolder?>(null) }
+    var next by remember { mutableStateOf(false) }
+    val grant =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            val folder = asking ?: return@rememberLauncherForActivityResult
+            asking = null
+            if (tree != null && scanner.keepWrite(folder, tree)) next = true else refused = folder
+        }
+    val askNext = {
+        val folder = scanner.foldersWithoutWrite().firstOrNull()
+        if (folder == null) {
+            scanner.setWriteFiles(true)
+        } else {
+            asking = folder
+            // The picker opens on a document, not a tree: the folder itself.
+            val tree = folder.treeUri.toUri()
+            grant.launch(DocumentsContract.buildDocumentUri(tree.authority, DocumentsContract.getTreeDocumentId(tree)))
+        }
+    }
+    LaunchedEffect(next) {
+        if (next) {
+            next = false
+            askNext()
+        }
+    }
+    val value =
+        refused?.let { stringResource(R.string.write_files_grant, folderName(it.docId)) }
+            ?: stringResource(if (on) R.string.write_files_on else R.string.write_files_off)
+    SettingRow(stringResource(R.string.write_files), value) {
+        tapped()
+        refused = null
+        if (on) scanner.setWriteFiles(false) else askNext()
     }
 }
 

@@ -1,12 +1,56 @@
 // SPDX-License-Identifier: MIT
-//! Tag edits (MET-1, MET-2, MET-5) and the details view's tags (DET-2).
+//! Tag edits (MET-1, MET-2, MET-5), writing them to the files (MET-3, MET-4), and the
+//! details view's tags (DET-2).
 
-use groovist_core::edit;
+use std::fs::File;
+use std::io::{Seek, SeekFrom};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::sync::{Arc, PoisonError};
 
-use groovist_core::db::{Db, DbError};
+use groovist_core::edit::{self, Edited};
+use groovist_core::write::{self, WriteError};
 
 use crate::player::Player;
-use crate::{App, AppError, now_secs};
+use crate::{App, AppError, FileOpener, ScanEntry, now_secs};
+
+/// The setting that writes edits to the files too (MET-3): on if `1`.
+const WRITE_FILES_KEY: &str = "write_files";
+
+/// Why a file wasn't written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WriteFailure {
+    /// It couldn't be opened for writing: no write access to its folder, or it's gone.
+    Access,
+    /// Its format, or the field, can't be written.
+    Unsupported,
+    /// It didn't read back as written, so it was put back as it was (MET-4).
+    Check,
+    /// A write failed and the file couldn't be put back: it may be damaged.
+    Damaged,
+    /// Reading or writing it failed.
+    Other,
+}
+
+/// How writing an edit to the files went.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FileWrites {
+    /// How many files weren't written; their edits stay in the library.
+    pub failed: u32,
+    /// Why the first of them wasn't.
+    pub reason: Option<WriteFailure>,
+}
+
+impl FileWrites {
+    const NONE: Self = Self {
+        failed: 0,
+        reason: None,
+    };
+
+    fn fail(&mut self, why: WriteFailure) {
+        self.failed += 1;
+        self.reason.get_or_insert(why);
+    }
+}
 
 /// Which group of the details view a field belongs to (DET-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -32,9 +76,11 @@ pub enum TagSource {
     File,
     /// Worked out from the path: the file has no tags saying what it is (LIB-16).
     Path,
-    /// A library edit, with the file's own values (empty: none).
+    /// A library edit, with the file's own values (empty: none); once `written` to the
+    /// file, what it had before, which a revert puts back.
     Library {
         file: Vec<String>,
+        written: bool,
     },
 }
 
@@ -78,7 +124,9 @@ impl App {
                     source: match t.source {
                         edit::TagSource::File => TagSource::File,
                         edit::TagSource::Path => TagSource::Path,
-                        edit::TagSource::Library { file } => TagSource::Library { file },
+                        edit::TagSource::Library { file, written } => {
+                            TagSource::Library { file, written }
+                        }
                     },
                 })
                 .collect()
@@ -103,22 +151,27 @@ impl App {
         }))
     }
 
-    /// Sets `field` to `values` on track `id` as a library edit (MET-1, MET-2); no values
-    /// removes it. Then regroups.
+    /// Whether edits are written to the files too (MET-3); off by default.
     ///
     /// # Errors
     /// If SQLite fails.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI hands arguments over owned"
-    )]
-    pub fn edit_track(&self, id: i64, field: &str, values: Vec<String>) -> Result<(), AppError> {
-        self.db().edit(&[id], field, &values, now_secs())?;
-        self.regroup()
+    pub fn write_files(&self) -> Result<bool, AppError> {
+        Ok(self.db().setting(WRITE_FILES_KEY)?.as_deref() == Some("1"))
     }
 
-    /// Sets `field` to `values` on every track of album `id` (MET-1). Then regroups (the
-    /// album keeps its id), and playlists and the queue follow its new identity (PLS-2).
+    /// Turns writing edits to the files on or off. Kotlin first gets write access to the
+    /// folders.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn set_write_files(&self, on: bool) -> Result<(), AppError> {
+        self.db()
+            .set_setting(WRITE_FILES_KEY, if on { "1" } else { "0" })?;
+        Ok(())
+    }
+
+    /// Sets `field` to `values` on track `id` as a library edit (MET-1, MET-2), and in its
+    /// file if that setting is on (MET-3); no values removes it. Then regroups.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -126,12 +179,43 @@ impl App {
         clippy::needless_pass_by_value,
         reason = "UniFFI hands arguments over owned"
     )]
-    pub fn edit_album(&self, id: i64, field: &str, values: Vec<String>) -> Result<(), AppError> {
-        self.change_album(id, |db, tracks| db.edit(tracks, field, &values, now_secs()))
+    pub fn edit_track(
+        &self,
+        id: i64,
+        field: &str,
+        values: Vec<String>,
+    ) -> Result<FileWrites, AppError> {
+        let edited = self.db().edit(&[id], field, &values, now_secs())?;
+        let writes = self.write_edit(&edited)?;
+        self.regroup()?;
+        Ok(writes)
+    }
+
+    /// Sets `field` to `values` on every track of album `id` (MET-1), in the files too if
+    /// that setting is on. Then regroups (the album keeps its id), and playlists and the
+    /// queue follow its new identity (PLS-2).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI hands arguments over owned"
+    )]
+    pub fn edit_album(
+        &self,
+        id: i64,
+        field: &str,
+        values: Vec<String>,
+    ) -> Result<FileWrites, AppError> {
+        self.change_album(id, |tracks| {
+            let edited = self.db().edit(tracks, field, &values, now_secs())?;
+            self.write_edit(&edited)
+        })
     }
 
     /// Drops track `id`'s edit of `field` (every edit if null), so the file's value shows
-    /// again (MET-5). Then regroups.
+    /// again (MET-5); a written edit's file gets its old value back first, whatever the
+    /// setting. Then regroups.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -139,13 +223,15 @@ impl App {
         clippy::needless_pass_by_value,
         reason = "UniFFI hands arguments over owned"
     )]
-    pub fn revert_track(&self, id: i64, field: Option<String>) -> Result<(), AppError> {
+    pub fn revert_track(&self, id: i64, field: Option<String>) -> Result<FileWrites, AppError> {
+        let writes = self.revert_files(&[id], field.as_deref())?;
         self.db().revert(&[id], field.as_deref())?;
-        self.regroup()
+        self.regroup()?;
+        Ok(writes)
     }
 
-    /// Drops the edits of `field` (every edit if null) on every track of album `id`. Then
-    /// regroups.
+    /// Drops the edits of `field` (every edit if null) on every track of album `id`, as
+    /// [`App::revert_track`]. Then regroups.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -153,25 +239,32 @@ impl App {
         clippy::needless_pass_by_value,
         reason = "UniFFI hands arguments over owned"
     )]
-    pub fn revert_album(&self, id: i64, field: Option<String>) -> Result<(), AppError> {
-        self.change_album(id, |db, tracks| db.revert(tracks, field.as_deref()))
+    pub fn revert_album(&self, id: i64, field: Option<String>) -> Result<FileWrites, AppError> {
+        self.change_album(id, |tracks| {
+            let writes = self.revert_files(tracks, field.as_deref())?;
+            self.db().revert(tracks, field.as_deref())?;
+            Ok(writes)
+        })
     }
 }
 
 impl App {
     /// Runs `change` on album `id`'s tracks, regroups, and moves the playlist entries and
     /// queued blocks that stored the album along with its new identity, before the player
-    /// reloads the queue.
+    /// reloads the queue. The database isn't held while `change` writes files.
     fn change_album(
         &self,
         id: i64,
-        change: impl FnOnce(&mut Db, &[i64]) -> Result<(), DbError>,
-    ) -> Result<(), AppError> {
+        change: impl FnOnce(&[i64]) -> Result<FileWrites, AppError>,
+    ) -> Result<FileWrites, AppError> {
+        let (before, tracks) = {
+            let db = self.db();
+            (db.album_identity(id)?, db.album_track_ids(id)?)
+        };
+        let writes = change(&tracks)?;
         {
             let mut db = self.db();
-            let before = db.album_identity(id)?;
-            let tracks = db.album_track_ids(id)?;
-            change(&mut db, &tracks)?;
+            db.expire_written(now_secs() - edit::WRITTEN_KEPT_SECS)?;
             db.regroup()?;
             if let Some(before) = before {
                 db.follow_album(id, &before)?;
@@ -179,6 +272,85 @@ impl App {
             self.art.prune(&db)?;
         }
         self.with_player(0, Player::library_changed);
+        Ok(writes)
+    }
+
+    /// Writes `edited` to its tracks' files, if that setting is on (MET-3).
+    fn write_edit(&self, edited: &Edited) -> Result<FileWrites, AppError> {
+        let mut writes = FileWrites::NONE;
+        if edited.tracks.is_empty() || !self.write_files()? {
+            return Ok(writes);
+        }
+        for &track in &edited.tracks {
+            match self.write_track(track, edited) {
+                Ok(()) => self.db().written(track, edited, now_secs())?,
+                Err(why) => writes.fail(why),
+            }
+        }
+        Ok(writes)
+    }
+
+    /// Writes the old values back into the files of `tracks`' written edits of `field`
+    /// (every field if `None`), and drops each edit whose file took them (MET-5).
+    fn revert_files(&self, tracks: &[i64], field: Option<&str>) -> Result<FileWrites, AppError> {
+        let mut writes = FileWrites::NONE;
+        let originals = self.db().written_edits(tracks, field)?;
+        for (track, original) in originals {
+            match self.write_track(track, &original) {
+                Ok(()) => self.db().unwritten(track, &original)?,
+                Err(why) => writes.fail(why),
+            }
+        }
+        Ok(writes)
+    }
+
+    /// Writes `edited`'s field into track `track`'s file, through Kotlin's opener. Then
+    /// stores the file as it now reads, as a scan would.
+    fn write_track(&self, track: i64, edited: &Edited) -> Result<(), WriteFailure> {
+        let opener: Arc<dyn FileOpener> = self
+            .opener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or(WriteFailure::Access)?;
+        let ((folder, doc_id), rel_path) = {
+            let db = self.db();
+            let document = db.track_document(track).map_err(|_| WriteFailure::Other)?;
+            let rel_path = db.track_rel_path(track).map_err(|_| WriteFailure::Other)?;
+            document.zip(rel_path).ok_or(WriteFailure::Access)?
+        };
+        let fd = opener.open_for_writing(folder.clone(), doc_id.clone());
+        if fd < 0 {
+            return Err(WriteFailure::Access);
+        }
+        // SAFETY: `FileOpener::open_for_writing` gives up a descriptor it opened: nothing
+        // else owns it.
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        {
+            let spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+            let fields = [(edited.field.clone(), edited.values.clone())];
+            write::write(&mut file, &fields, &spare).map_err(|e| match e {
+                WriteError::Unsupported | WriteError::Field(_) => WriteFailure::Unsupported,
+                WriteError::Check => WriteFailure::Check,
+                WriteError::Restore(_) => WriteFailure::Damaged,
+                _ => WriteFailure::Other,
+            })?;
+        }
+        // Written: if storing it fails, the next scan reads it again (it changed).
+        if let (Ok(meta), Ok(_)) = (file.metadata(), file.seek(SeekFrom::Start(0))) {
+            let mtime_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            let entry = ScanEntry {
+                rel_path,
+                doc_id,
+                size: meta.len(),
+                mtime_ms,
+            };
+            self.scan_file(&folder, entry, file.as_raw_fd()).ok();
+        }
         Ok(())
     }
 }

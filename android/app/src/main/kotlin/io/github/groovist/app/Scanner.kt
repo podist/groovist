@@ -120,6 +120,11 @@ class Scanner(
     /** Whether files with no album and no artist show, as one unknown album. */
     val showUnknown: StateFlow<Boolean> = mutableShowUnknown
 
+    private val mutableWriteFiles = MutableStateFlow(false)
+
+    /** Whether edits are written to the files too (MET-3). */
+    val writeFiles: StateFlow<Boolean> = mutableWriteFiles
+
     private val mutableSetup = MutableStateFlow<Setup?>(null)
 
     /** What launch asks for; null until known. */
@@ -178,6 +183,7 @@ class Scanner(
             try {
                 core.setSetting(REMATCH, REMATCH_PENDING)
                 mutableShowUnknown.value = core.showUnknown()
+                mutableWriteFiles.value = core.writeFiles()
             } catch (_: AppException) {
                 // The scan's own failure says more.
             }
@@ -222,8 +228,52 @@ class Scanner(
         try {
             mutableFolders.value = core.folders()
             mutableShowUnknown.value = core.showUnknown()
+            mutableWriteFiles.value = core.writeFiles()
         } catch (_: AppException) {
             // The scan or the action reports the failure.
+        }
+    }
+
+    /** The picked folders groovist can't write to: those to ask about before writing (MET-3). */
+    fun foldersWithoutWrite(): List<MusicFolder> {
+        val writable =
+            context.contentResolver.persistedUriPermissions
+                .filter { it.isWritePermission }
+                .map { it.uri }
+                .toSet()
+        return mutableFolders.value.filter { it.treeUri.toUri() !in writable }
+    }
+
+    /**
+     * Keeps write access to [folder], picked again as [tree]; false if the user picked another
+     * folder, or the grant can't be kept.
+     */
+    fun keepWrite(
+        folder: MusicFolder,
+        tree: Uri,
+    ): Boolean =
+        try {
+            folderKey(tree) == folder.docId &&
+                run {
+                    context.contentResolver.takePersistableUriPermission(tree, READ_WRITE)
+                    true
+                }
+        } catch (_: RuntimeException) {
+            false // no persistable grant, or not a tree URI
+        }
+
+    /**
+     * Writes edits to the files too, or stops. Turning it off keeps the folders' write
+     * access, so edits already written can still be put back (MET-5).
+     */
+    fun setWriteFiles(on: Boolean) {
+        scope.launch {
+            try {
+                core.setWriteFiles(on)
+                mutableWriteFiles.value = core.writeFiles()
+            } catch (_: AppException) {
+                // The row shows what's stored.
+            }
         }
     }
 
@@ -274,7 +324,9 @@ class Scanner(
                     return@launch
                 }
                 inner = picked.filter { contains(MusicFolder(key, tree.toString()), it.treeUri.toUri()) }
-                context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // With writing on, a new folder is writable too: the picker granted both.
+                val mode = if (core.writeFiles()) READ_WRITE else Intent.FLAG_GRANT_READ_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(tree, mode)
                 core.addFolder(MusicFolder(key, tree.toString()))
             } catch (e: AppException) {
                 mutableState.value = ScanState.Failed(e.message.orEmpty())
@@ -330,18 +382,18 @@ class Scanner(
 
     /**
      * Runs [change], which regroups the library (a tag edit), after any running scan; then
-     * the lists reload. False if it failed.
+     * the lists reload. Returns what [change] did; null if it failed.
      */
-    suspend fun regroup(change: () -> Unit): Boolean =
+    suspend fun <T> regroup(change: () -> T): T? =
         running.withLock {
             withContext(Dispatchers.IO) {
                 try {
-                    change()
+                    val result = change()
                     val unreachable = (mutableState.value as? ScanState.Done)?.unreachable.orEmpty()
                     mutableState.value = ScanState.Done(core.trackCount(), unreachable, generation.incrementAndGet())
-                    true
+                    result
                 } catch (_: AppException) {
-                    false
+                    null
                 }
             }
         }
@@ -600,6 +652,9 @@ class Scanner(
          * (`com.android.externalstorage.documents/primary:Music`). Both survive a restore,
          * unlike the URI's grant; the authority keeps two providers' IDs apart.
          */
+        private const val READ_WRITE =
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
         fun folderKey(tree: Uri): String = "${tree.authority}/${DocumentsContract.getTreeDocumentId(tree)}"
 
         const val TAG = "groovist"

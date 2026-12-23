@@ -252,6 +252,27 @@
     <string name="tag_not_in_file">not in the file</string>
     <string name="tag_path_note">worked out from the file\'s path: the file has no tags saying what it is</string>
     <string name="tag_failed">couldn\'t save the change</string>
+    <string name="tag_edited_written">%1$s · edited, in the file too</string>
+    <string name="tag_written">written to the file; revert puts back: %1$s</string>
+    <string name="tag_written_none">written to the file; revert takes it out again</string>
+    <string name="tag_unwritten_why">%1$s: %2$s</string>
+    <plurals name="tag_unwritten">
+        <item quantity="one">saved in groovist, but not written to %d file</item>
+        <item quantity="other">saved in groovist, but not written to %d files</item>
+    </plurals>
+    <plurals name="tag_revert_unwritten">
+        <item quantity="one">couldn\'t put %d file back, so its edit stays</item>
+        <item quantity="other">couldn\'t put %d files back, so their edits stay</item>
+    </plurals>
+    <string name="write_access">groovist can\'t write to its folder</string>
+    <string name="write_unsupported">this kind of file can\'t hold this field</string>
+    <string name="write_check">it didn\'t read back as written, so it was left as it was</string>
+    <string name="write_damaged">a write failed and the file couldn\'t be put back: check it</string>
+    <string name="write_other">reading or writing it failed</string>
+    <string name="write_files">write changes to files</string>
+    <string name="write_files_off">off: edits stay in groovist and your files aren\'t changed</string>
+    <string name="write_files_on">on: edits are written to your files too</string>
+    <string name="write_files_grant">pick %1$s again and allow groovist to change its files</string>
     <plurals name="tag_values">
         <item quantity="one">%1$d value</item>
         <item quantity="other">%1$d different values</item>

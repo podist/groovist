@@ -268,6 +268,21 @@ impl Db {
             .optional()?)
     }
 
+    /// Track `id`'s path below its folder; `None` if it's gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_rel_path(&self, id: i64) -> Result<Option<String>, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT rel_path FROM library.track WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Takes the whole listing of `folder` (a picked folder's key): forgets the
     /// tracks no longer in it, and returns the audio files to read, new or changed, in
     /// listing order.

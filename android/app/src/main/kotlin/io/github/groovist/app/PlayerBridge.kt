@@ -62,8 +62,8 @@ class PlayerFlows : PlayerEvents {
 }
 
 /**
- * Opens library files for the Rust player, which can't: the folder grants are the app's.
- * Called on the player's thread.
+ * Opens library files for the Rust player and tag writer, which can't: the folder grants
+ * are the app's. Called on the player's thread, or the one writing an edit.
  */
 class DocumentOpener(
     private val context: Context,
@@ -72,6 +72,18 @@ class DocumentOpener(
     override fun open(
         folder: String,
         docId: String,
+    ): Int = open(folder, docId, "r")
+
+    /** For writing an edit to the file (MET-3): -1 without write access to its folder. */
+    override fun openForWriting(
+        folder: String,
+        docId: String,
+    ): Int = open(folder, docId, "rw")
+
+    private fun open(
+        folder: String,
+        docId: String,
+        mode: String,
     ): Int {
         val tree =
             try {
@@ -85,7 +97,7 @@ class DocumentOpener(
             } ?: return -1
         return try {
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
-            context.contentResolver.openFileDescriptor(uri, "r")?.detachFd() ?: -1
+            context.contentResolver.openFileDescriptor(uri, mode)?.detachFd() ?: -1
         } catch (_: FileNotFoundException) {
             -1 // moved or deleted since the scan
         } catch (_: SecurityException) {
