@@ -183,7 +183,7 @@ Closes: ONL-5 to ONL-10, OSS-3.
 - [ ] Every Must requirement passes; any Should that slipped is listed in the release notes for 1.1.
 - [ ] A full test pass on at least two phones from different makers, plus the Desktop Head Unit and a real car.
 - [ ] A network capture with online features off shows no traffic; the no-INTERNET build is published beside the standard one.
-- [ ] Backup and restore pass on a fresh phone with the user’s real library.
+- [ ] Backup and restore pass on a fresh phone with the user’s real library, and `scripts/test-backup.sh` passes (BAK-7: on every release).
 - [ ] Licences for every dependency are listed in settings → about.
 - [ ] The name, icon and wordmark are final, and judged on a real home screen beside other apps.
 - [ ] Four weeks of daily use by the developer with no open playback, queue or data-loss bugs.

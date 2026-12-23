@@ -47,6 +47,13 @@ Signal path (album page → format line, while a track of the album plays; DET-4
 - [ ] Studio 24c with a 96 kHz file: output "usb audio · Studio 24c"; what Android says about the rate.
 - [ ] Plugging or unplugging an output while the details are open updates the signal path.
 
+## M4 Playlists, backup and restore
+
+- [ ] With the real library: make a playlist from albums (select, `add to playlist`) and tracks (long press on an album page), play it, tap an entry, shuffle both ways, move entries and remove some (PLS-1 to PLS-4, QUE-4 to QUE-6).
+- [ ] A playlist entry whose file is moved away shows “file not found” and stays until removed; moved back and rescanned, it plays again (PLS-4).
+- [ ] Settings → library → `export library data` to a file on the phone; then Android settings → apps → groovist → storage → clear storage; pick the music folder again; `import library data` from the file: the playlists, ReplayGain mode and accent come back, and the report finds every entry (BAK-6).
+- [ ] `ANDROID_SERIAL=<phone> scripts/test-backup.sh` with the phone on USB (BAK-7), then open groovist: it asks for the folders again, and after `done` the report finds every entry (BAK-4, BAK-5).
+
 ## ReplayGain test plan (PLY-6)
 
 `scripts/test-album.sh` makes three albums, "groovist test: ReplayGain 1 to 3": the same
