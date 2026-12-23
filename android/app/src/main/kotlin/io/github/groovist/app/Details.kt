@@ -294,17 +294,7 @@ private fun outputDevice(
     id: Int,
 ): OutputDevice? {
     val device = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id } ?: return null
-    val kind =
-        when (device.type) {
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> DeviceKind.SPEAKER
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_LINE_ANALOG ->
-                DeviceKind.WIRED
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
-            AudioDeviceInfo.TYPE_HEARING_AID,
-            -> DeviceKind.BLUETOOTH
-            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> DeviceKind.USB
-            else -> DeviceKind.OTHER
-        }
+    val kind = deviceKind(device.type)
     // The primary output's mixer rate: Android reports it for the phone's own outputs.
     val mixer =
         if (kind == DeviceKind.SPEAKER || kind == DeviceKind.WIRED) {
@@ -320,6 +310,19 @@ private fun outputDevice(
             ?.takeIf { kind != DeviceKind.SPEAKER && kind != DeviceKind.WIRED }
     return OutputDevice(kind, name, device.sampleRates.map { it.toUInt() }, mixer)
 }
+
+/** What kind of output an `AudioDeviceInfo` type is. */
+internal fun deviceKind(type: Int): DeviceKind =
+    when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> DeviceKind.SPEAKER
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_LINE_ANALOG ->
+            DeviceKind.WIRED
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_HEARING_AID,
+        -> DeviceKind.BLUETOOTH
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> DeviceKind.USB
+        else -> DeviceKind.OTHER
+    }
 
 /**
  * A device's product name as shown after its kind. Android names USB audio cards

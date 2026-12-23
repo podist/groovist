@@ -142,6 +142,33 @@ pub struct StreamInfo {
     pub mixed: Option<bool>,
 }
 
+/// Android's outputs changed: devices that can carry music came or went (`AudioDeviceInfo`
+/// ids), and where Android routes music now, where it says (Android 13 and later).
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct OutputChange {
+    pub added: Vec<i32>,
+    pub removed: Vec<i32>,
+    pub routed: Option<Vec<i32>>,
+}
+
+impl OutputChange {
+    /// Whether a stream on device `stream` (`None`: it doesn't say) is on the wrong device
+    /// now. Android routes it to the new device on its own and on most versions reopens it
+    /// there itself (tonearm then already has), but some move it without saying: reopening
+    /// is what reports the new device. A reopen costs a gap, so only when needed.
+    fn needs_reopen(&self, stream: Option<i32>) -> bool {
+        let Some(stream) = stream else {
+            return true;
+        };
+        if let Some(routed) = &self.routed {
+            return !routed.contains(&stream);
+        }
+        // Without the route: a device that arrived takes it over unless the stream is already
+        // on it; one that went matters only if it was the stream's.
+        self.removed.contains(&stream) || (!self.added.is_empty() && !self.added.contains(&stream))
+    }
+}
+
 impl PlayerState {
     const IDLE: Self = Self {
         state: PlaybackState::Idle,
@@ -261,7 +288,7 @@ enum Command {
     MoveNext(Vec<u64>),
     /// The platform's outputs changed (a device plugged in or out): the stream reopens on
     /// the one routed to now, since some Android versions move it without saying (DET-4).
-    OutputsChanged,
+    OutputsChanged(OutputChange),
     /// The library changed (a scan or regroup finished).
     LibraryChanged,
     /// A playlist was edited: queued ones follow it.
@@ -371,8 +398,8 @@ impl Player {
         self.send(Command::SeekTo(ms))
     }
 
-    pub fn outputs_changed(&self) -> u64 {
-        self.send(Command::OutputsChanged)
+    pub fn outputs_changed(&self, change: OutputChange) -> u64 {
+        self.send(Command::OutputsChanged(change))
     }
 
     /// The next track, into the next block at a block's end; nothing at the last.
@@ -583,8 +610,10 @@ impl Control {
                 }
                 self.save_position();
             }
-            Command::OutputsChanged => {
-                if let Some(e) = self.engine.as_mut() {
+            Command::OutputsChanged(change) => {
+                if let Some(e) = self.engine.as_mut()
+                    && change.needs_reopen(e.sink_info().device_id)
+                {
                     e.reopen();
                 }
             }
@@ -1722,23 +1751,48 @@ mod tests {
     }
 
     #[test]
+    fn an_output_change_reopens_only_a_stream_on_the_wrong_device() {
+        let change = |added: &[i32], removed: &[i32], routed: Option<&[i32]>| OutputChange {
+            added: added.to_vec(),
+            removed: removed.to_vec(),
+            routed: routed.map(<[i32]>::to_vec),
+        };
+        // Android says where music goes: reopen unless the stream is there.
+        assert!(change(&[5], &[], Some(&[5])).needs_reopen(Some(2)));
+        assert!(!change(&[5], &[], Some(&[5])).needs_reopen(Some(5)));
+        assert!(
+            !change(&[7], &[], Some(&[2])).needs_reopen(Some(2)),
+            "not the route"
+        );
+        // Without the route: plugged in, the new device takes over unless already reopened
+        // there; unplugged, only the stream's own device matters.
+        assert!(change(&[5], &[], None).needs_reopen(Some(2)));
+        assert!(!change(&[5], &[], None).needs_reopen(Some(5)));
+        assert!(change(&[], &[5], None).needs_reopen(Some(5)));
+        assert!(!change(&[], &[5], None).needs_reopen(Some(2)));
+        assert!(!change(&[], &[], None).needs_reopen(Some(2)));
+        // A stream that doesn't say: reopen.
+        assert!(change(&[], &[5], None).needs_reopen(None));
+    }
+
+    #[test]
     fn a_changed_output_reopens_and_plays_on() {
         let (p, _events, _) = player();
         // No engine yet: nothing to reopen.
-        let cmd = p.outputs_changed();
+        let cmd = p.outputs_changed(OutputChange::default());
         wait(&p, "ignored", |s| s.last_command >= cmd);
         let cmd = p.play_albums(vec![3], None);
         wait(&p, "loaded", |s| s.last_command >= cmd);
         p.play();
         wait(&p, "playing", |s| s.state == PlaybackState::Playing);
-        let cmd = p.outputs_changed();
+        let cmd = p.outputs_changed(OutputChange::default());
         wait(&p, "reopened", |s| s.last_command >= cmd);
         // On through the album, gapless track included, to its end.
         let s = wait(&p, "the second track", |s| now(s) == Some(32));
         assert_eq!(s.queue.len(), 2);
         wait(&p, "ended", |s| s.state == PlaybackState::Ended);
         // Ended: the stream stops, and the next album opens one.
-        let cmd = p.outputs_changed();
+        let cmd = p.outputs_changed(OutputChange::default());
         wait(&p, "stopped", |s| s.last_command >= cmd);
         p.play_albums(vec![4], None);
         p.play();

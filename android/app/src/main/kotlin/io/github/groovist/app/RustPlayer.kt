@@ -7,10 +7,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -25,6 +27,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import io.github.groovist.app.core.App
+import io.github.groovist.app.core.DeviceKind
+import io.github.groovist.app.core.OutputChange
 import io.github.groovist.app.core.PlaybackState
 import io.github.groovist.app.core.PlayerState
 import io.github.groovist.app.core.QueueTrack
@@ -112,11 +116,15 @@ class RustPlayer(
 
     private val audio = context.getSystemService(AudioManager::class.java)
 
-    /** The pending reopen after an output change; a newer change replaces it. */
+    /** The pending report of an output change; a newer change replaces it. */
     private var reroute: Job? = null
 
+    /** Outputs that came and went since the last report. */
+    private val added = mutableSetOf<Int>()
+    private val removed = mutableSetOf<Int>()
+
     /**
-     * An output plugged in or out: the stream reopens on what Android routes to now (DET-4,
+     * An output plugged in or out: Rust reopens a stream left on the wrong device (DET-4,
      * DET-5). Some Android versions move a stream to a new device without telling it, so it
      * would keep the old device's format and name. After a moment, so the route has settled.
      */
@@ -125,26 +133,46 @@ class RustPlayer(
             /** Registering reports the devices already there: not a change. */
             private var registered = false
 
-            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            override fun onAudioDevicesAdded(devices: Array<out AudioDeviceInfo>) {
                 if (!registered) {
                     registered = true
                     return
                 }
-                changed(added)
+                changed(devices, added)
             }
 
-            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = changed(removed)
+            override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>) = changed(devices, removed)
 
-            private fun changed(devices: Array<out AudioDeviceInfo>) {
-                if (devices.none { it.isSink }) return
+            /** Only outputs that can carry music (not screen recording, calls, car buses). */
+            private fun changed(
+                devices: Array<out AudioDeviceInfo>,
+                into: MutableSet<Int>,
+            ) {
+                val music = devices.filter { it.isSink && deviceKind(it.type) != DeviceKind.OTHER }
+                if (music.isEmpty()) return
+                into += music.map { it.id }
                 reroute?.cancel()
                 reroute =
                     scope.launch {
                         delay(REROUTE_SETTLE_MS)
-                        core.outputsChanged()
+                        core.outputsChanged(OutputChange(added.toList(), removed.toList(), routed()))
+                        added.clear()
+                        removed.clear()
                     }
             }
         }
+
+    /** Where Android routes music now, where it says (Android 13 and later). */
+    private fun routed(): List<Int>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val music =
+            AudioAttributes
+                .Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+        return audio.getAudioDevicesForAttributes(music).map { it.id }.ifEmpty { null }
+    }
 
     init {
         // A protected system broadcast: no export flag needed.
