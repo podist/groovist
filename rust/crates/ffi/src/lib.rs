@@ -925,6 +925,19 @@ impl App {
         })
     }
 
+    /// What “play X” plays (AUT-7); null if nothing matches.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn voice(&self, query: &str) -> Result<Option<VoicePick>, AppError> {
+        Ok(self.db().voice(query)?.map(|v| match v {
+            library::Voice::Library => VoicePick::Library,
+            library::Voice::Album(id) => VoicePick::Album { id },
+            library::Voice::Artist(id) => VoicePick::Artist { id },
+            library::Voice::Track { album, track } => VoicePick::Track { album, track },
+        }))
+    }
+
     /// An artist's page; null if it's gone. `ascending`: oldest first, else newest first.
     ///
     /// # Errors
@@ -1378,6 +1391,25 @@ pub struct QueueView {
     pub tracks: Vec<QueueItem>,
     /// The current track's index in `tracks`.
     pub current: Option<u32>,
+}
+
+/// What “play X” plays (AUT-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum VoicePick {
+    /// No X: the library's albums, shuffled.
+    Library,
+    Album {
+        id: i64,
+    },
+    /// An artist's albums, shuffled.
+    Artist {
+        id: i64,
+    },
+    /// A song's album, from that song.
+    Track {
+        album: i64,
+        track: i64,
+    },
 }
 
 /// What a queue block is.
@@ -1910,6 +1942,20 @@ mod tests {
         let found = app.search(track).unwrap();
         assert_eq!(found.tracks[0].album_title, "Record");
         assert!(found.tracks[0].cover_path.is_some());
+        let voice = [
+            app.voice("record").unwrap(),
+            app.voice("band").unwrap(),
+            app.voice("").unwrap(),
+            app.voice("zzz").unwrap(),
+        ];
+        let band = Some(VoicePick::Artist { id: artists[0].id });
+        let all = [
+            Some(VoicePick::Album { id }),
+            band,
+            Some(VoicePick::Library),
+            None,
+        ];
+        assert_eq!(voice, all);
     }
 
     #[test]

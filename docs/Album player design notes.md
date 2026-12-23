@@ -334,7 +334,7 @@ The car plays the same queue with the same rules; the phone and the car never di
 - **Subtitles** read “artist · 1973” for albums. Long names are cut on grapheme boundaries.
 - **Custom commands** on the playback screen: `shuffle albums` and `shuffle songs`, and `next album`. The car's playback screen has no current view, so its shuffles are the whole library's (provisional, 2026-12-23).
 - **Search** always answers: it searches albums, then artists, then tracks in the library, and returns an empty result rather than nothing.
-- **Voice** (“play X on groovist”) plays the best match: an album, else that artist's albums shuffled, else a track's album from that track; with no X, the library's albums shuffled (provisional, 2026-12-23).
+- **Voice** (“play X on groovist”, in the car or from the phone's Assistant) plays what Rust picks: an album whose title starts with X, else the best artist's albums shuffled, else the best album (artist and title words together), else the best song's album from that song; with no X, the library's albums shuffled (provisional, 2026-12-23).
 - **Artwork** reaches the car through a content provider serving the cover thumbnails, read only and only to the browser it was granted to. Names longer than 30 characters are cut before the year, so the year always shows.
 - **Legacy fallback.** The car can ask for an item by media ID alone, so items are always rebuilt from the library, never from a cache that might lack titles.
 

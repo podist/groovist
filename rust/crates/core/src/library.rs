@@ -593,6 +593,21 @@ pub struct SearchResults {
     pub tracks: Vec<TrackHit>,
 }
 
+/// What “play X” plays (AUT-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Voice {
+    /// No X: the library's albums, shuffled.
+    Library,
+    Album(i64),
+    /// An artist's albums, shuffled.
+    Artist(i64),
+    /// A song's album, from that song.
+    Track {
+        album: i64,
+        track: i64,
+    },
+}
+
 /// The most of each group a search returns.
 const SEARCH_LIMIT: usize = 50;
 
@@ -683,6 +698,34 @@ impl Db {
             artists: best(&index.artists, &query, &words),
             tracks: best(&index.tracks, &query, &words),
         })
+    }
+
+    /// What “play X” plays (AUT-7): an album whose title starts with X, else the best artist,
+    /// else the best album (found by its artist and title together), else the best song.
+    /// None if nothing matches.
+    ///
+    /// # Errors
+    /// If SQLite fails building the index.
+    pub fn voice(&mut self, query: &str) -> Result<Option<Voice>, DbError> {
+        let folded = fold(query.trim());
+        if folded.is_empty() {
+            return Ok(Some(Voice::Library));
+        }
+        let found = self.search(query)?;
+        let named = found
+            .albums
+            .iter()
+            .find(|a| fold(&a.title).starts_with(&folded));
+        Ok(named
+            .map(|a| Voice::Album(a.id))
+            .or_else(|| found.artists.first().map(|a| Voice::Artist(a.id)))
+            .or_else(|| found.albums.first().map(|a| Voice::Album(a.id)))
+            .or_else(|| {
+                found.tracks.first().map(|t| Voice::Track {
+                    album: t.album_id,
+                    track: t.id,
+                })
+            }))
     }
 
     fn search_index(&self) -> Result<SearchIndex, DbError> {
@@ -1134,6 +1177,54 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(numbers, [3]);
+    }
+
+    #[test]
+    fn voice_plays_a_named_album_else_an_artist_else_a_song() {
+        let mut db = Db::open_in_memory().unwrap();
+        album(
+            &mut db,
+            "1.flac",
+            &[
+                ("ALBUM", "Blue Hour"),
+                ("ALBUMARTIST", "Real Friends"),
+                ("TITLE", "Waiting Room"),
+            ],
+        );
+        album(
+            &mut db,
+            "2.flac",
+            &[
+                ("ALBUM", "Red"),
+                ("ALBUMARTIST", "Blue Band"),
+                ("TITLE", "Orange"),
+            ],
+        );
+        db.regroup().unwrap();
+        let blue_hour = db.search("blue hour").unwrap().albums[0].id;
+        let red = db.search("red").unwrap().albums[0].id;
+        let friends = db.search("real friends").unwrap().artists[0].id;
+        assert_eq!(
+            db.voice("Blue Hour").unwrap(),
+            Some(Voice::Album(blue_hour))
+        );
+        // An album found only by its artist's name: the artist instead.
+        assert_eq!(
+            db.voice("real friends").unwrap(),
+            Some(Voice::Artist(friends))
+        );
+        // Words from both: the album.
+        assert_eq!(db.voice("red blue band").unwrap(), Some(Voice::Album(red)));
+        let orange = db.search("orange").unwrap().tracks[0].id;
+        assert_eq!(
+            db.voice("orange").unwrap(),
+            Some(Voice::Track {
+                album: red,
+                track: orange
+            })
+        );
+        assert_eq!(db.voice(" ").unwrap(), Some(Voice::Library));
+        assert_eq!(db.voice("zzz").unwrap(), None);
     }
 
     #[test]

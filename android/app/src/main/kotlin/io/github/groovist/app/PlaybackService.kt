@@ -23,6 +23,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import io.github.groovist.app.core.App
+import io.github.groovist.app.core.VoicePick
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -306,18 +307,15 @@ class PlaybackService : MediaLibraryService() {
             return result
         }
 
-        /**
-         * What “play X” plays: the best album, else the best artist's albums shuffled, else the
-         * best track's album from it; with no X, the library's albums shuffled. Null if
-         * nothing matches.
-         */
-        private fun voice(query: String): PlayRequest? {
-            if (query.isBlank()) return PlayRequest.Shuffle(songs = false, artist = null)
-            val found = core.search(query)
-            found.albums.firstOrNull()?.let { return PlayRequest.Album(it.id, null) }
-            found.artists.firstOrNull()?.let { return PlayRequest.Shuffle(songs = false, artist = it.id) }
-            return found.tracks.firstOrNull()?.let { PlayRequest.Album(it.albumId, it.id) }
-        }
+        /** What “play X” plays, as Rust picks it (AUT-7); null if nothing matches. */
+        private fun voice(query: String): PlayRequest? =
+            when (val pick = core.voice(query)) {
+                null -> null
+                VoicePick.Library -> PlayRequest.Shuffle(songs = false, artist = null)
+                is VoicePick.Album -> PlayRequest.Album(pick.id, null)
+                is VoicePick.Artist -> PlayRequest.Shuffle(songs = false, artist = pick.id)
+                is VoicePick.Track -> PlayRequest.Album(pick.album, pick.track)
+            }
     }
 }
 
