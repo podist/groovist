@@ -1416,7 +1416,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 [[package]]
 name = "tonearm"
 version = "0.1.0"
-source = "git+https://github.com/podist/tonearm#2812e74426e4ba6a9de57ea9b14542da5eb5b22e"
+source = "git+https://github.com/podist/tonearm#3758dcffcf6bb34cda5fbc270a31844507720e1e"
 dependencies = [
  "audioadapter-buffers",
  "ndk",
@@ -1432,7 +1432,7 @@ dependencies = [
 [[package]]
 name = "tonearm-aaudio"
 version = "0.1.0"
-source = "git+https://github.com/podist/tonearm#2812e74426e4ba6a9de57ea9b14542da5eb5b22e"
+source = "git+https://github.com/podist/tonearm#3758dcffcf6bb34cda5fbc270a31844507720e1e"
 dependencies = [
  "libc",
  "ndk",
