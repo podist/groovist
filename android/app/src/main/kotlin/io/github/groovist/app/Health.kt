@@ -12,7 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumTile
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.FileWrites
 import io.github.groovist.app.core.LibraryHealth
 import io.github.groovist.app.core.Merge
 import kotlinx.coroutines.Dispatchers
@@ -41,15 +42,34 @@ private enum class Issue { NO_YEAR, ARTIST_SPLITS, SPLIT_DISCS, DUPLICATES, NO_A
 @Composable
 internal fun HealthScreen(
     core: App,
+    scanner: Scanner,
     openAlbum: (Long) -> Unit,
 ) {
+    // A merge regroups through the scanner, which bumps this: read again.
     val library = LocalLibrary.current
     var health by remember { mutableStateOf<LibraryHealth?>(null) }
     var failed by remember { mutableStateOf(false) }
-    // Bumped by a merge: read again.
-    var merges by remember { mutableIntStateOf(0) }
     var open by rememberSaveable { mutableStateOf<Issue?>(null) }
-    LaunchedEffect(library, merges) {
+    val scope = rememberCoroutineScope()
+    var merging by remember { mutableStateOf(false) }
+    // What the last merge left to say: it failed, or files weren't written.
+    var outcome by remember { mutableStateOf<MergeOutcome?>(null) }
+    val merge = { ids: List<Long>, plan: Merge ->
+        if (!merging) {
+            merging = true
+            scope.launch {
+                val done = scanner.regroup { Merged(core.mergeAlbums(ids, plan)) }
+                outcome =
+                    if (done == null) {
+                        MergeOutcome.Failed
+                    } else {
+                        done.writes?.takeIf { it.failed > 0u }?.let { MergeOutcome.Unwritten(Unwritten(false, it)) }
+                    }
+                merging = false
+            }
+        }
+    }
+    LaunchedEffect(library) {
         withContext(Dispatchers.IO) {
             try {
                 health = core.libraryHealth()
@@ -67,6 +87,15 @@ internal fun HealthScreen(
     ) {
         BasicText(stringResource(R.string.health), style = Type.title)
         Spacer(Modifier.height(Space.rowGap))
+        val problem =
+            when (val o = outcome) {
+                MergeOutcome.Failed -> stringResource(R.string.tag_failed)
+                is MergeOutcome.Unwritten -> unwrittenText(o.unwritten)
+                null -> null
+            }
+        problem?.let {
+            BasicText(it, style = Type.body.copy(color = accent), modifier = Modifier.padding(bottom = Space.rowGap))
+        }
         val h = health
         when {
             failed -> BasicText(stringResource(R.string.health_failed), style = Type.body)
@@ -77,7 +106,7 @@ internal fun HealthScreen(
                     SettingRow(name, stringResource(if (count == 0) R.string.health_none else R.string.health_review)) {
                         open = if (open == issue || count == 0) null else issue
                     }
-                    if (open == issue) IssueAlbums(core, h, issue, openAlbum) { merges++ }
+                    if (open == issue) IssueAlbums(core, h, issue, openAlbum, merge)
                 }
         }
     }
@@ -108,7 +137,7 @@ private fun IssueAlbums(
     h: LibraryHealth,
     issue: Issue,
     openAlbum: (Long) -> Unit,
-    merged: () -> Unit,
+    merge: (List<Long>, Merge) -> Unit,
 ) {
     val sets =
         when (issue) {
@@ -122,31 +151,44 @@ private fun IssueAlbums(
     val merges = issue == Issue.ARTIST_SPLITS || issue == Issue.SPLIT_DISCS
     Column(Modifier.padding(start = Space.rowGap)) {
         for (set in sets) {
-            for (album in set) {
-                SettingRow(album.title, albumLine(album)) { openAlbum(album.id) }
+            // Keyed by its albums: a merged set's place doesn't pass its state on.
+            key(set.map { it.id }) {
+                for (album in set) {
+                    SettingRow(album.title, albumLine(album)) { openAlbum(album.id) }
+                }
+                if (merges) MergeAction(core, set, merge)
+                if (set.size > 1) Spacer(Modifier.height(Space.rowGap))
             }
-            if (merges) MergeAction(core, set, merged)
-            if (set.size > 1) Spacer(Modifier.height(Space.rowGap))
         }
     }
 }
 
 private fun albumLine(album: AlbumTile): String = listOfNotNull(album.artist.ifEmpty { null }, album.year?.toString()).joinToString(" · ")
 
-/** Merges [set] by tag edits, as the core plans it, saying what it will set. */
+/** A merge's outcome, when there's something to say. */
+private sealed interface MergeOutcome {
+    data object Failed : MergeOutcome
+
+    data class Unwritten(
+        val unwritten: io.github.groovist.app.Unwritten,
+    ) : MergeOutcome
+}
+
+/** What [App.mergeAlbums] gave: null writes if the library changed and nothing merged. */
+private class Merged(
+    val writes: FileWrites?,
+)
+
+/** [set]'s merge, saying what it will set; [merge] makes it. */
 @Composable
 private fun MergeAction(
     core: App,
     set: List<AlbumTile>,
-    merged: () -> Unit,
+    merge: (List<Long>, Merge) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    var plan by remember(set) { mutableStateOf<Merge?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var unwritten by remember { mutableStateOf<Unwritten?>(null) }
     val ids = set.map { it.id }
-    LaunchedEffect(set) {
+    var plan by remember(ids) { mutableStateOf<Merge?>(null) }
+    LaunchedEffect(ids) {
         plan =
             withContext(Dispatchers.IO) {
                 try {
@@ -156,31 +198,11 @@ private fun MergeAction(
                 }
             }
     }
+    val p = plan ?: return
     val label =
-        when (val p = plan) {
+        when (p) {
             is Merge.AlbumArtist -> stringResource(R.string.health_merge_artist, p.name)
-            is Merge.Discs -> stringResource(R.string.health_merge_discs, p.albums.size)
-            null -> return
+            is Merge.Discs -> stringResource(R.string.health_merge_discs, p.count.toInt())
         }
-    Action(label) {
-        if (!busy) {
-            busy = true
-            scope.launch {
-                val writes =
-                    withContext(Dispatchers.IO) {
-                        try {
-                            core.mergeAlbums(ids)
-                        } catch (_: AppException) {
-                            null
-                        }
-                    }
-                busy = false
-                failed = writes == null
-                unwritten = writes?.takeIf { it.failed > 0u }?.let { Unwritten(false, it) }
-                if (writes != null) merged()
-            }
-        }
-    }
-    val problem = if (failed) stringResource(R.string.tag_failed) else unwritten?.let { unwrittenText(it) }
-    problem?.let { BasicText(it, style = Type.body.copy(color = accent)) }
+    Action(label) { merge(ids, p) }
 }

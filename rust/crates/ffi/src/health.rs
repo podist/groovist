@@ -7,7 +7,7 @@ use groovist_core::health;
 use groovist_core::library::AlbumSort as CoreSort;
 
 use crate::edit::FileWrites;
-use crate::{AlbumTile, App, AppError};
+use crate::{AlbumTile, App, AppError, now_secs};
 
 /// The library's health: the albums each issue affects.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -29,15 +29,15 @@ pub struct LibraryHealth {
 pub enum Merge {
     /// Every track gets this album artist.
     AlbumArtist { name: String },
-    /// The albums become discs 1, 2, … in this order.
-    Discs { albums: Vec<i64> },
+    /// The albums' discs are numbered on from one another: this many in all.
+    Discs { count: u32 },
 }
 
 impl From<health::Merge> for Merge {
     fn from(m: health::Merge) -> Self {
         match m {
             health::Merge::AlbumArtist(name) => Self::AlbumArtist { name },
-            health::Merge::Discs(albums) => Self::Discs { albums },
+            health::Merge::Discs(count) => Self::Discs { count },
         }
     }
 }
@@ -77,7 +77,8 @@ impl App {
         })
     }
 
-    /// What merging `albums` would do (HLT-2); null if nothing.
+    /// What merging `albums` would do (HLT-2); null if they're not a set health lists as
+    /// split.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -86,11 +87,12 @@ impl App {
         reason = "UniFFI hands arguments over owned"
     )]
     pub fn merge_plan(&self, albums: Vec<i64>) -> Result<Option<Merge>, AppError> {
-        Ok(self.db().merge(&albums)?.map(Merge::from))
+        Ok(self.db().merge_plan(&albums)?.map(|p| Merge::from(p.merge)))
     }
 
-    /// Merges `albums` (HLT-2) by tag edits, as [`App::merge_plan`] says; written to the
-    /// files too if that's on.
+    /// Merges `albums` (HLT-2) by tag edits, if merging them still does what `shown` says;
+    /// written to the files too if that's on. Null if it no longer does (the library
+    /// changed): nothing is changed.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -98,25 +100,31 @@ impl App {
         clippy::needless_pass_by_value,
         reason = "UniFFI hands arguments over owned"
     )]
-    pub fn merge_albums(&self, albums: Vec<i64>) -> Result<FileWrites, AppError> {
-        let edits: Vec<(i64, &str, String)> = match self.db().merge(&albums)? {
-            Some(health::Merge::AlbumArtist(name)) => albums
-                .iter()
-                .map(|&id| (id, "ALBUMARTIST", name.clone()))
-                .collect(),
-            Some(health::Merge::Discs(order)) => order
-                .iter()
-                .zip(1..)
-                .map(|(&id, disc): (&i64, u32)| (id, "DISCNUMBER", disc.to_string()))
-                .collect(),
-            None => Vec::new(),
+    pub fn merge_albums(
+        &self,
+        albums: Vec<i64>,
+        shown: Merge,
+    ) -> Result<Option<FileWrites>, AppError> {
+        let Some(plan) = self.db().merge_plan(&albums)? else {
+            return Ok(None);
         };
-        let mut writes = FileWrites::NONE;
-        for (id, field, value) in edits {
-            let w = self.edit_album(id, field, vec![value])?;
-            writes.add(&w);
+        if Merge::from(plan.merge.clone()) != shown {
+            return Ok(None);
         }
-        Ok(writes)
+        let Some(&first) = albums.first() else {
+            return Ok(None);
+        };
+        let writes = self.change_album(first, |_| {
+            let mut writes = FileWrites::NONE;
+            for (tracks, field, value) in &plan.edits {
+                let edited =
+                    self.db()
+                        .edit(tracks, field, std::slice::from_ref(value), now_secs())?;
+                writes.add(&self.write_edit(&edited)?);
+            }
+            Ok(writes)
+        })?;
+        Ok(Some(writes))
     }
 }
 

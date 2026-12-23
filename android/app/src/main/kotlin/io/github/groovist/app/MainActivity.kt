@@ -424,7 +424,7 @@ private fun Screens(
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
                         Screen.Search -> SearchScreen(core, queueing, !settings && i == stack.lastIndex, openAlbum, openArtist)
                         is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)
-                        Screen.Health -> HealthScreen(core, openAlbum)
+                        Screen.Health -> HealthScreen(core, scanner, openAlbum)
                     }
                 }
             }

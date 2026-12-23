@@ -262,7 +262,7 @@ impl App {
     /// Runs `change` on album `id`'s tracks, regroups, and moves the playlist entries and
     /// queued blocks that stored the album along with its new identity, before the player
     /// reloads the queue. The database isn't held while `change` writes files.
-    fn change_album(
+    pub(crate) fn change_album(
         &self,
         id: i64,
         change: impl FnOnce(&[i64]) -> Result<FileWrites, AppError>,
@@ -288,7 +288,7 @@ impl App {
     }
 
     /// Writes `edited` to its tracks' files, if that setting is on (MET-3).
-    fn write_edit(&self, edited: &Edited) -> Result<FileWrites, AppError> {
+    pub(crate) fn write_edit(&self, edited: &Edited) -> Result<FileWrites, AppError> {
         let mut writes = FileWrites::NONE;
         if edited.tracks.is_empty() || !self.write_files()? {
             return Ok(writes);

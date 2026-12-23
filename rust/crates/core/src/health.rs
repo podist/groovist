@@ -1,33 +1,36 @@
 // SPDX-License-Identifier: MIT
-//! Library health (HLT-1, HLT-2): albums that look wrong, by issue, and what a merge would
-//! do for the ones that should be one album.
+//! Library health (HLT-1, HLT-2): albums that look wrong, by issue, and the merges that
+//! would make albums that should be one, one.
 //!
 //! - **No year**: no date to sort by (LIB-9); they sit under `undated`.
 //! - **Split by album artist**: albums of one title whose tracks share a folder, filed
 //!   under different album artists. Folders are only a hint here: grouping ignores them.
 //!   Merged under the main artist (featured guests dropped) most of their tracks have.
 //! - **Split discs**: albums of one title and album artist, from different folders, kept
-//!   apart because their disc and track numbers collide, with different track titles.
-//!   Merged by numbering their discs 1, 2, … in folder order.
+//!   apart (their disc and track numbers collide), with different track titles. Merged by
+//!   numbering their discs on from one another, in folder order.
 //! - **Duplicate editions**: albums of one title and album artist whose tracks mostly share
-//!   titles: copies, or the same album released again. Nothing to merge.
+//!   titles (" - Remastered"-style endings ignored): copies, or the same album released
+//!   again. Nothing to merge.
 //! - **No art**, and **no track numbers** (albums of more than one track with tracks that
 //!   have none).
 //!
-//! The unknown album (no title, no artist) is left out.
+//! A merge is offered only when grouping, run on the albums' tracks with its edits made,
+//! gives one album: the set is listed as split only then. The unknown album is left out.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::db::{Db, DbError};
-use crate::group::main_artist;
+use crate::group::{self, TrackTags, main_artist, number};
 
 /// The issues found, each the albums it affects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Health {
     pub no_year: Vec<i64>,
-    /// Each set should be one album.
+    /// Each set merges into one album under one album artist.
     pub artist_splits: Vec<Vec<i64>>,
-    /// Each set should be one album, its discs in this order.
+    /// Each set merges into one album, its discs in this order.
     pub split_discs: Vec<Vec<i64>>,
     pub duplicates: Vec<Vec<i64>>,
     pub no_art: Vec<i64>,
@@ -35,26 +38,43 @@ pub struct Health {
     pub no_track_number: Vec<(i64, u32)>,
 }
 
-/// What a library-health merge sets on every track of a set of albums (HLT-2).
+/// What a library-health merge does, as the screen says it (HLT-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Merge {
-    /// One album artist for them all.
+    /// One album artist for every track.
     AlbumArtist(String),
-    /// Album `albums[i]` becomes disc `i + 1`.
-    Discs(Vec<i64>),
+    /// The albums' discs numbered on from one another: this many in all.
+    Discs(u32),
 }
 
-struct Album {
+/// A merge and the tag edits that make it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub merge: Merge,
+    /// Each: these tracks get this field set to this value.
+    pub edits: Vec<(Vec<i64>, String, String)>,
+}
+
+struct Album<'a> {
     id: i64,
     title: String,
     artist: String,
-    year: Option<String>,
-    /// Its tracks' folders.
-    dirs: BTreeSet<String>,
-    /// Its tracks' titles, lower case.
-    titles: BTreeSet<String>,
-    /// Its tracks' album artists (else artists), one per track.
-    artists: Vec<String>,
+    tracks: Vec<&'a TrackTags>,
+}
+
+impl Album<'_> {
+    fn dirs(&self) -> BTreeSet<&str> {
+        self.tracks.iter().map(|t| t.dir.as_str()).collect()
+    }
+
+    /// Its track titles, without " - Remastered"-style endings, lower case.
+    fn titles(&self) -> BTreeSet<String> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.first("TITLE"))
+            .map(base_title)
+            .collect()
+    }
 }
 
 impl Db {
@@ -63,7 +83,8 @@ impl Db {
     /// # Errors
     /// If SQLite fails.
     pub fn health(&self) -> Result<Health, DbError> {
-        let albums = self.health_albums()?;
+        let tracks = group::load(&self.conn)?;
+        let albums = self.health_albums(&tracks)?;
         let mut health = Health::default();
         let mut stmt = self.conn.prepare(
             "SELECT id, sort_date IS NULL, cover IS NULL FROM library.album
@@ -97,9 +118,9 @@ impl Db {
         // One title, one folder, several album artists.
         let mut by_dir: BTreeMap<(&str, String), BTreeSet<i64>> = BTreeMap::new();
         for a in albums.values() {
-            for d in &a.dirs {
+            for d in a.dirs() {
                 by_dir
-                    .entry((d.as_str(), a.title.to_lowercase()))
+                    .entry((d, a.title.to_lowercase()))
                     .or_default()
                     .insert(a.id);
             }
@@ -114,7 +135,10 @@ impl Db {
                 splits.insert(ids.iter().copied().collect());
             }
         }
-        health.artist_splits = merge_overlapping(splits);
+        health.artist_splits = merge_overlapping(splits)
+            .into_iter()
+            .filter(|set| artist_plan(&albums, set).is_some())
+            .collect();
 
         // One title and album artist, several albums.
         let mut by_key: BTreeMap<(String, String), Vec<&Album>> = BTreeMap::new();
@@ -126,71 +150,57 @@ impl Db {
         }
         for same in by_key.values().filter(|v| v.len() > 1) {
             let shared = |a: &Album, b: &Album| {
-                let common = a.titles.intersection(&b.titles).count();
-                2 * common >= a.titles.len().min(b.titles.len()).max(1)
+                let (ta, tb) = (a.titles(), b.titles());
+                2 * ta.intersection(&tb).count() >= ta.len().min(tb.len()).max(1)
             };
             let copies = same
                 .iter()
                 .enumerate()
                 .any(|(i, a)| same[i + 1..].iter().any(|b| shared(a, b)));
-            let years: BTreeSet<&String> = same.iter().filter_map(|a| a.year.as_ref()).collect();
-            let folders: BTreeSet<&String> = same.iter().flat_map(|a| &a.dirs).collect();
+            let ids: Vec<i64> = same.iter().map(|a| a.id).collect();
             if copies {
-                health.duplicates.push(same.iter().map(|a| a.id).collect());
-            } else if years.len() <= 1 && folders.len() > 1 {
-                let mut discs: Vec<&&Album> = same.iter().collect();
-                discs.sort_by(|a, b| a.dirs.first().cmp(&b.dirs.first()).then(a.id.cmp(&b.id)));
-                health
-                    .split_discs
-                    .push(discs.iter().map(|a| a.id).collect());
+                health.duplicates.push(ids);
+            } else if let Some(order) = disc_order(&albums, &ids) {
+                health.split_discs.push(order);
             }
         }
         Ok(health)
     }
 
-    /// What merging `albums` would set (HLT-2): their discs numbered if they're a split
-    /// album's discs, else the main album artist most of their tracks have. `None` if
-    /// they're not albums.
+    /// The merge that makes `albums` one (HLT-2): only for a set the health lists as split,
+    /// as it is now. `None` otherwise.
     ///
     /// # Errors
     /// If SQLite fails.
-    pub fn merge(&self, albums: &[i64]) -> Result<Option<Merge>, DbError> {
+    pub fn merge_plan(&self, albums: &[i64]) -> Result<Option<Plan>, DbError> {
         let health = self.health()?;
+        let tracks = group::load(&self.conn)?;
+        let all = self.health_albums(&tracks)?;
         let mut sorted = albums.to_vec();
         sorted.sort_unstable();
-        if let Some(discs) = health.split_discs.iter().find(|d| {
-            let mut s = (*d).clone();
+        let same = |set: &Vec<i64>| {
+            let mut s = set.clone();
             s.sort_unstable();
             s == sorted
-        }) {
-            return Ok(Some(Merge::Discs(discs.clone())));
+        };
+        if let Some(order) = health.split_discs.iter().find(|s| same(s)) {
+            return Ok(disc_plan(&all, order));
         }
-        let all = self.health_albums()?;
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        for a in albums.iter().filter_map(|id| all.get(id)) {
-            for artist in &a.artists {
-                *counts.entry(main_artist(artist)).or_default() += 1;
-            }
+        if let Some(set) = health.artist_splits.iter().find(|s| same(s)) {
+            return Ok(artist_plan(&all, set));
         }
-        Ok(counts
-            .into_iter()
-            .filter(|(name, _)| !name.is_empty())
-            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
-            .map(|(name, _)| Merge::AlbumArtist(name.to_owned())))
+        Ok(None)
     }
 
-    /// Every album but the unknown one, by id, with its tracks' folders, titles and artists.
-    fn health_albums(&self) -> Result<BTreeMap<i64, Album>, DbError> {
+    /// Every album but the unknown one, by id, with its tracks.
+    fn health_albums<'a>(
+        &self,
+        tracks: &'a [TrackTags],
+    ) -> Result<BTreeMap<i64, Album<'a>>, DbError> {
+        let by_id: HashMap<i64, &TrackTags> = tracks.iter().map(|t| (t.id, t)).collect();
         let mut albums: BTreeMap<i64, Album> = BTreeMap::new();
         let mut stmt = self.conn.prepare(
-            "SELECT a.id, a.title, a.artist, substr(a.release_date, 1, 4), t.folder, t.rel_path,
-                    (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'TITLE'
-                     ORDER BY ord LIMIT 1),
-                    coalesce(
-                      (SELECT value FROM library.tag WHERE track_id = t.id
-                       AND field = 'ALBUMARTIST' ORDER BY ord LIMIT 1),
-                      (SELECT value FROM library.tag WHERE track_id = t.id
-                       AND field = 'ARTIST' ORDER BY ord LIMIT 1))
+            "SELECT a.id, a.title, a.artist, t.id
              FROM library.album a JOIN library.track t ON t.album_id = a.id
              WHERE a.release_type != '' AND a.title != ''",
         )?;
@@ -199,31 +209,164 @@ impl Db {
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<String>>(7)?,
+                r.get::<_, i64>(3)?,
             ))
         })?;
         for row in rows {
-            let (id, title, artist, year, folder, path, track_title, track_artist) = row?;
+            let (id, title, artist, track) = row?;
             let a = albums.entry(id).or_insert_with(|| Album {
                 id,
                 title,
                 artist,
-                year,
-                dirs: BTreeSet::new(),
-                titles: BTreeSet::new(),
-                artists: Vec::new(),
+                tracks: Vec::new(),
             });
-            let parent = path.rsplit_once('/').map_or("", |(d, _)| d);
-            a.dirs.insert(format!("{folder}/{parent}"));
-            a.titles.extend(track_title.map(|t| t.to_lowercase()));
-            a.artists.extend(track_artist);
+            a.tracks.extend(by_id.get(&track));
         }
         Ok(albums)
     }
+}
+
+/// The main album artist most of `set`'s tracks have, set on every track, if that makes
+/// them one album.
+fn artist_plan(albums: &BTreeMap<i64, Album>, set: &[i64]) -> Option<Plan> {
+    let tracks: Vec<&TrackTags> = set
+        .iter()
+        .filter_map(|id| albums.get(id))
+        .flat_map(|a| a.tracks.iter().copied())
+        .collect();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for t in &tracks {
+        if let Some(artist) = t.first("ALBUMARTIST").or_else(|| t.first("ARTIST")) {
+            *counts.entry(main_artist(artist)).or_default() += 1;
+        }
+    }
+    let name = counts
+        .into_iter()
+        .filter(|(name, _)| !name.is_empty())
+        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))?
+        .0
+        .to_owned();
+    let plan = Plan {
+        edits: vec![(
+            tracks.iter().map(|t| t.id).collect(),
+            "ALBUMARTIST".into(),
+            name.clone(),
+        )],
+        merge: Merge::AlbumArtist(name),
+    };
+    joins(&tracks, &plan).then_some(plan)
+}
+
+/// `ids` in folder order (natural, case ignored), if numbering their discs on from one
+/// another makes them one album.
+fn disc_order(albums: &BTreeMap<i64, Album>, ids: &[i64]) -> Option<Vec<i64>> {
+    let folders: BTreeSet<&str> = ids
+        .iter()
+        .filter_map(|id| albums.get(id))
+        .flat_map(Album::dirs)
+        .collect();
+    if folders.len() < 2 {
+        return None;
+    }
+    let mut order: Vec<&Album> = ids.iter().filter_map(|id| albums.get(id)).collect();
+    order.sort_by(|a, b| {
+        natural(
+            a.dirs().first().copied().unwrap_or(""),
+            b.dirs().first().copied().unwrap_or(""),
+        )
+        .then(a.id.cmp(&b.id))
+    });
+    let order: Vec<i64> = order.iter().map(|a| a.id).collect();
+    disc_plan(albums, &order).map(|_| order)
+}
+
+/// Each album's discs numbered on from the ones before it, in `order`, if that makes them
+/// one album.
+fn disc_plan(albums: &BTreeMap<i64, Album>, order: &[i64]) -> Option<Plan> {
+    let mut edits = Vec::new();
+    let mut tracks: Vec<&TrackTags> = Vec::new();
+    let mut next = 1;
+    for a in order.iter().filter_map(|id| albums.get(id)) {
+        let mut discs: BTreeMap<u32, Vec<i64>> = BTreeMap::new();
+        for t in &a.tracks {
+            let disc = number(t.first("DISCNUMBER")).unwrap_or(1);
+            discs.entry(disc).or_default().push(t.id);
+        }
+        for ids in discs.into_values() {
+            edits.push((ids, "DISCNUMBER".to_owned(), next.to_string()));
+            next += 1;
+        }
+        tracks.extend(a.tracks.iter().copied());
+    }
+    let plan = Plan {
+        merge: Merge::Discs(next - 1),
+        edits,
+    };
+    joins(&tracks, &plan).then_some(plan)
+}
+
+/// Whether grouping makes `tracks` one album once `plan`'s edits are made.
+fn joins(tracks: &[&TrackTags], plan: &Plan) -> bool {
+    let edited: Vec<TrackTags> = tracks
+        .iter()
+        .map(|t| {
+            let mut t = (*t).clone();
+            for (ids, field, value) in &plan.edits {
+                if ids.contains(&t.id) {
+                    t.tags.retain(|(f, _)| f != field);
+                    t.tags.push((field.clone(), value.clone()));
+                }
+            }
+            t
+        })
+        .collect();
+    group::group(&edited).len() == 1
+}
+
+/// A track title without a " - Remastered 2011"-style ending, lower case.
+fn base_title(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let cut = [" - ", " (", " ["]
+        .iter()
+        .filter_map(|m| lower.find(m))
+        .filter(|&i| i > 0)
+        .min();
+    cut.map_or(lower.as_str(), |i| &lower[..i])
+        .trim()
+        .to_owned()
+}
+
+/// Compares names with runs of digits as numbers and case ignored: `CD2` before `CD10`.
+fn natural(left: &str, right: &str) -> Ordering {
+    let (mut left, mut right) = (left.chars().peekable(), right.chars().peekable());
+    loop {
+        let order = match (left.peek().copied(), right.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(l), Some(r)) if l.is_ascii_digit() && r.is_ascii_digit() => {
+                let (l, r) = (digits(&mut left), digits(&mut right));
+                l.len().cmp(&r.len()).then(l.cmp(&r))
+            }
+            (Some(l), Some(r)) => {
+                left.next();
+                right.next();
+                l.to_lowercase().cmp(r.to_lowercase())
+            }
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// A run of digits taken from `chars`, without leading zeros.
+fn digits(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let mut run = String::new();
+    while let Some(c) = chars.next_if(char::is_ascii_digit) {
+        run.push(c);
+    }
+    run.trim_start_matches('0').to_owned()
 }
 
 /// Joins sets that share an album, so each album is in one set.
@@ -315,12 +458,20 @@ mod tests {
         let mut split = vec![album_of(&db, band), album_of(&db, singer)];
         split.sort_unstable();
         assert_eq!(db.health().unwrap().artist_splits, [split.clone()]);
+        let plan = db.merge_plan(&split).unwrap().unwrap();
         assert_eq!(
-            db.merge(&split).unwrap(),
-            Some(Merge::AlbumArtist("Band".into())),
+            plan.merge,
+            Merge::AlbumArtist("Band".into()),
             "the main artist most tracks have, guests dropped"
         );
-        assert_eq!(db.merge(&[]).unwrap(), None);
+        assert_eq!(plan.edits.len(), 1);
+        assert_eq!(plan.edits[0].0.len(), 3);
+        assert_eq!(db.merge_plan(&[]).unwrap(), None);
+        assert_eq!(
+            db.merge_plan(&split[..1]).unwrap(),
+            None,
+            "not a listed set"
+        );
     }
 
     #[test]
@@ -360,9 +511,14 @@ mod tests {
         let a = |t| album_of(&db, t);
         let h = db.health().unwrap();
         assert_eq!(h.split_discs, [vec![a(one), a(two)]]);
+        let plan = db.merge_plan(&[a(two), a(one)]).unwrap().unwrap();
+        assert_eq!(plan.merge, Merge::Discs(2));
         assert_eq!(
-            db.merge(&[a(two), a(one)]).unwrap(),
-            Some(Merge::Discs(vec![a(one), a(two)]))
+            plan.edits,
+            [
+                (vec![one], "DISCNUMBER".to_owned(), "1".to_owned()),
+                (vec![two], "DISCNUMBER".to_owned(), "2".to_owned())
+            ]
         );
         assert_eq!(h.duplicates, [vec![a(copy), a(again)]]);
         assert_eq!(h.artist_splits, Vec::<Vec<i64>>::new());
@@ -370,6 +526,92 @@ mod tests {
         assert_eq!(h.no_year.len(), 5, "all but Fine");
         assert_eq!(h.no_track_number, [(a(undated), 1)]);
         assert_eq!(h.no_art.len(), 6, "no covers anywhere");
+    }
+
+    #[test]
+    fn only_sets_a_merge_would_join_are_split() {
+        let mut db = Db::open_in_memory().unwrap();
+        // Different years: editions, which one album artist wouldn't join.
+        let live = |artist, date| [("ALBUM", "Live"), ("ARTIST", artist), ("DATE", date)];
+        store(&mut db, "Live/1.flac", &live("Band", "2001"));
+        store(&mut db, "Live/2.flac", &live("Singer", "2003"));
+        // Singles (no album tag) by different artists in one folder.
+        store(
+            &mut db,
+            "Loose/1.flac",
+            &[("ARTIST", "A"), ("TITLE", "Intro")],
+        );
+        store(
+            &mut db,
+            "Loose/2.flac",
+            &[("ARTIST", "B"), ("TITLE", "Intro")],
+        );
+        // A remaster: the same songs with an ending on their titles.
+        let tags = |title: &'static str| {
+            [
+                ("ALBUM", "Road"),
+                ("ARTIST", "Band"),
+                ("TITLE", title),
+                ("TRACKNUMBER", "1"),
+            ]
+        };
+        let road = store(&mut db, "Road/1.flac", &tags("Come Together"));
+        let remaster = store(
+            &mut db,
+            "Road (Remastered)/1.flac",
+            &tags("Come Together - Remastered 2009"),
+        );
+        db.regroup().unwrap();
+        let h = db.health().unwrap();
+        assert_eq!(h.artist_splits, Vec::<Vec<i64>>::new());
+        assert_eq!(h.split_discs, Vec::<Vec<i64>>::new());
+        assert_eq!(
+            h.duplicates,
+            [vec![album_of(&db, road), album_of(&db, remaster)]]
+        );
+    }
+
+    #[test]
+    fn discs_number_on_from_each_part_in_folder_order() {
+        let mut db = Db::open_in_memory().unwrap();
+        let t = |disc, title| {
+            [
+                ("ALBUM", "Box"),
+                ("ARTIST", "Band"),
+                ("DISCNUMBER", disc),
+                ("TITLE", title),
+                ("TRACKNUMBER", "1"),
+            ]
+        };
+        // CD10 holds two discs of its own; CD2 one.
+        let ten_a = store(&mut db, "Box/CD10/1.flac", &t("1", "j"));
+        let ten_b = store(&mut db, "Box/CD10/2.flac", &t("2", "k"));
+        let two = store(&mut db, "Box/CD2/1.flac", &t("1", "b"));
+        db.regroup().unwrap();
+        let h = db.health().unwrap();
+        let (a10, a2) = (album_of(&db, ten_a), album_of(&db, two));
+        assert_eq!(h.split_discs, [vec![a2, a10]], "CD2 before CD10");
+        let plan = db.merge_plan(&[a10, a2]).unwrap().unwrap();
+        assert_eq!(plan.merge, Merge::Discs(3));
+        assert_eq!(
+            plan.edits,
+            [
+                (vec![two], "DISCNUMBER".to_owned(), "1".to_owned()),
+                (vec![ten_a], "DISCNUMBER".to_owned(), "2".to_owned()),
+                (vec![ten_b], "DISCNUMBER".to_owned(), "3".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn names_compare_naturally_and_titles_lose_their_endings() {
+        assert_eq!(natural("CD2", "cd10"), Ordering::Less);
+        assert_eq!(natural("Disc 03", "disc 3"), Ordering::Equal);
+        assert_eq!(natural("a", "ab"), Ordering::Less);
+        assert_eq!(natural("b", "a"), Ordering::Greater);
+        assert_eq!(base_title("Song - Remastered 2011"), "song");
+        assert_eq!(base_title("Song (Live)"), "song");
+        assert_eq!(base_title("(Intro)"), "(intro)");
     }
 
     #[test]
