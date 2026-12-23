@@ -177,7 +177,7 @@ private fun BlockRow(
             .padding(horizontal = Space.margin, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Art(title, block.coverPath?.let { thumbnail(it) }, BLOCK_ART)
+        Mosaic(title, block.coverPaths, BLOCK_ART)
         Column(Modifier.padding(start = Space.rowGap)) {
             BasicText(
                 title,

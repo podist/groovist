@@ -664,7 +664,7 @@ private fun Control(
     }
 }
 
-private val RING_STROKE = 2.dp
+internal val RING_STROKE = 2.dp
 
 private const val PERCENT = 100f
 
@@ -672,7 +672,7 @@ private const val PERCENT = 100f
 private val GHOST_SIZE = 80.sp
 private val GHOST = Color.White.copy(alpha = 0.16f)
 
-private fun DrawScope.drawPlay() {
+internal fun DrawScope.drawPlay(color: Color = Palette.primary) {
     val p =
         Path().apply {
             moveTo(size.width * 0.15f, 0f)
@@ -680,7 +680,7 @@ private fun DrawScope.drawPlay() {
             lineTo(size.width * 0.15f, size.height)
             close()
         }
-    drawPath(p, Palette.primary)
+    drawPath(p, color)
 }
 
 private fun DrawScope.drawPause() {

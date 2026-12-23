@@ -16,7 +16,7 @@ use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
 use groovist_core::playlist;
-use groovist_core::queue::{BlockKind, NewBlock, Queue, View};
+use groovist_core::queue::{Block, BlockKind, NewBlock, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
 use groovist_core::restore;
 use groovist_core::scan;
@@ -1096,13 +1096,8 @@ impl App {
         let upto = (pos.track + EXPANDED_AFTER).min(first.tracks.len());
         let shown = &first.tracks[from..upto];
         // Each album block as its first track has it (title, artist, cover); a playlist with
-        // its first track's cover.
-        let firsts: Vec<i64> = queue
-            .blocks()
-            .iter()
-            .filter(|b| !matches!(b.kind, BlockKind::Shuffle(_)))
-            .filter_map(|b| b.tracks.first().copied())
-            .collect();
+        // the covers of its first entries' first tracks, for a mosaic.
+        let firsts: Vec<i64> = queue.blocks().iter().flat_map(cover_tracks).collect();
         let db = self.db();
         let known: HashMap<i64, QueueTrack> = db
             .queued_tracks(&[shown, &firsts].concat())?
@@ -1132,7 +1127,7 @@ impl App {
                             album_id: Some(*album),
                             title: t.map_or_default(|t| t.album.clone()),
                             artist: t.map_or_default(|t| t.album_artist.clone()),
-                            cover_path: t.and_then(|t| t.cover_path.clone()),
+                            cover_paths: t.and_then(|t| t.cover_path.clone()).into_iter().collect(),
                             track_count: count,
                         }
                     }
@@ -1142,7 +1137,7 @@ impl App {
                         album_id: None,
                         title: artist.clone().unwrap_or_default(),
                         artist: String::new(),
-                        cover_path: None,
+                        cover_paths: Vec::new(),
                         track_count: count,
                     },
                     // A deleted one keeps no name.
@@ -1152,11 +1147,11 @@ impl App {
                         album_id: None,
                         title: names.get(id).cloned().unwrap_or_default(),
                         artist: String::new(),
-                        cover_path: b
-                            .tracks
-                            .first()
-                            .and_then(|id| known.get(id))
-                            .and_then(|t| t.cover_path.clone()),
+                        cover_paths: mosaic(
+                            cover_tracks(b)
+                                .iter()
+                                .filter_map(|id| known.get(id)?.cover_path.clone()),
+                        ),
                         track_count: count,
                     },
                 }
@@ -1429,8 +1424,40 @@ pub struct QueueBlock {
     pub title: String,
     /// The album's artist.
     pub artist: String,
-    pub cover_path: Option<String>,
+    /// An album's cover; up to four different ones of a playlist's entries, for a mosaic.
+    pub cover_paths: Vec<String>,
     pub track_count: u32,
+}
+
+/// How many of a queued playlist's first entries its mosaic draws from.
+const MOSAIC_ENTRIES: usize = 16;
+
+/// The tracks whose covers block `b` shows in the queue screen: an album's first; a
+/// playlist's first entries' first tracks; none for a song shuffle.
+fn cover_tracks(b: &Block) -> Vec<i64> {
+    match &b.kind {
+        BlockKind::Album(_) => b.tracks.first().copied().into_iter().collect(),
+        BlockKind::Playlist { starts, .. } => starts
+            .iter()
+            .take(MOSAIC_ENTRIES)
+            .filter_map(|&i| b.tracks.get(i).copied())
+            .collect(),
+        BlockKind::Shuffle(_) => Vec::new(),
+    }
+}
+
+/// The first four different of `paths`.
+fn mosaic(paths: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        if out.len() == 4 {
+            break;
+        }
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// How many of the current block's tracks the queue screen gets before the current one,
@@ -1626,6 +1653,12 @@ mod tests {
             mtime_ms: 1,
             doc_id: format!("doc:{rel_path}"),
         }
+    }
+
+    #[test]
+    fn a_mosaic_takes_the_first_four_different_covers() {
+        let paths = ["a", "a", "b", "c", "b", "d", "e"].map(String::from);
+        assert_eq!(mosaic(paths.into_iter()), ["a", "b", "c", "d"]);
     }
 
     #[test]

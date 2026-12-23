@@ -2,6 +2,7 @@
 package io.github.groovist.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -33,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -209,9 +212,38 @@ private fun PlaylistRowView(
     }
 }
 
+/** `play` at a playlist's head: a ringed play glyph, as now playing's, and the label, in the accent. */
+@Composable
+private fun PlayAction(onClick: () -> Unit) {
+    val color = accent
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .tiltPressable(onClick = onClick)
+            .padding(horizontal = Space.margin, vertical = Space.rowGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(PLAY_RING), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = RING_STROKE.toPx()
+                drawCircle(color, radius = (size.minDimension - stroke) / 2, style = Stroke(stroke))
+            }
+            Canvas(Modifier.size(PLAY_RING * 0.36f).offset(x = 2.dp)) { drawPlay(color) }
+        }
+        BasicText(
+            stringResource(R.string.action_play),
+            style = Type.action.copy(color = color),
+            modifier = Modifier.padding(start = Space.rowGap),
+        )
+    }
+}
+
+private val PLAY_RING = 64.dp
+
 /** A 2×2 mosaic of up to four covers; one cover fills it, none shows the name's outline. */
 @Composable
-private fun Mosaic(
+internal fun Mosaic(
     name: String,
     covers: List<String>,
     size: Dp,
@@ -347,9 +379,7 @@ private fun Playlist(
             LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "head") {
                     if (playable) {
-                        Action(stringResource(R.string.action_play), Modifier.padding(start = Space.margin)) {
-                            queueing.play(PlayRequest.Playlist(page.id, null))
-                        }
+                        PlayAction { queueing.play(PlayRequest.Playlist(page.id, null)) }
                     } else {
                         BasicText(
                             stringResource(R.string.playlist_empty),

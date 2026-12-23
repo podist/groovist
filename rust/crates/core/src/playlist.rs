@@ -312,8 +312,11 @@ impl Db {
             found.sort_by_key(|&(entry, _)| mix(seed, entry));
         }
         let found = found.into_iter().map(|(_, f)| f);
-        let (mut tracks, mut albums) = (Vec::new(), Vec::new());
+        let (mut tracks, mut albums, mut starts) = (Vec::new(), Vec::new(), Vec::new());
         for f in found {
+            if !matches!(f, Found::Missing) {
+                starts.push(tracks.len());
+            }
             match f {
                 Found::Album(album) => {
                     let t = album_tracks(&self.conn, album)?;
@@ -328,7 +331,12 @@ impl Db {
             }
         }
         Ok(Some(NewBlock {
-            kind: BlockKind::Playlist { id, seed, albums },
+            kind: BlockKind::Playlist {
+                id,
+                seed,
+                albums,
+                starts,
+            },
             tracks,
         }))
     }
@@ -699,6 +707,7 @@ mod tests {
                 id: p,
                 seed: None,
                 albums: vec![false, true, true, true, true, true],
+                starts: vec![0, 1, 4],
             }
         );
         // Where each entry starts; none for one not in the playlist.
