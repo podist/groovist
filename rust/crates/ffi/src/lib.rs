@@ -2507,15 +2507,15 @@ mod tests {
                 let mut f = File::open(file).unwrap();
                 groovist_core::write::front_cover(&mut f).unwrap()
             };
-            // A front cover groovist can't show (GIF: only JPEG and PNG are decoded).
-            let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec();
+            // A front cover groovist can't show, nor lofty tell the format of (WebP).
+            let gif = b"RIFF\x04\x00\x00\x00WEBP".to_vec();
             {
                 use std::os::fd::AsRawFd;
                 let mut f = File::options().read(true).write(true).open(&file).unwrap();
                 groovist_core::write::write(
                     &mut f,
                     &[],
-                    Some(Some(&gif)),
+                    Some(Some((&gif, Some("image/webp")))),
                     &root.join("gif.spare"),
                     "t",
                 )
@@ -2538,9 +2538,9 @@ mod tests {
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
             )
             .unwrap();
-            let name = app.db().keep_cover_image(&image).unwrap();
+            let name = app.db().keep_cover_image(&image, None).unwrap();
             app.set_write_files(true).unwrap();
-            let w = app.edit_album(id, "COVER", vec![name.clone()]).unwrap();
+            let w = app.edit_album(id, "~COVER", vec![name.clone()]).unwrap();
             assert_eq!(w.failed, 0, "{w:?}");
             assert_eq!(front(&file).as_deref(), Some(&image[..]));
             let shown = app.album_page(id).unwrap().unwrap().cover_path;
@@ -2550,7 +2550,7 @@ mod tests {
             );
             // Reverted: the file's own front cover is back, though groovist couldn't show it.
             assert_eq!(
-                app.revert_album(id, Some("COVER".into())).unwrap().failed,
+                app.revert_album(id, Some("~COVER".into())).unwrap().failed,
                 0
             );
             assert_eq!(front(&file), Some(gif));

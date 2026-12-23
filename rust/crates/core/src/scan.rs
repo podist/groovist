@@ -416,9 +416,7 @@ impl Db {
             }
             // The embedded cover, by its hash, as a field: an edit can replace it like any
             // other (MET-6), and art reads it from here.
-            if let Some(hash) = &track.cover
-                && !ords.contains_key(crate::write::COVER)
-            {
+            if let Some(hash) = &track.cover {
                 insert.execute(params![
                     id,
                     crate::write::COVER,

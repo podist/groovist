@@ -92,6 +92,16 @@ impl App {
             refresh,
         )?;
         let found: Vec<Candidate> = mb::candidates(&body, count)?;
+        if refresh {
+            // Asked again: so is every release listed, and its cover, once opened.
+            let db = self.db();
+            for c in &found {
+                db.forget_cached(&mb::release_url(&c.id))
+                    .map_err(AppError::from)?;
+                db.forget_cached(&mb::front_cover_url(&c.id))
+                    .map_err(AppError::from)?;
+            }
+        }
         let mut out = Vec::new();
         for (i, c) in found.into_iter().enumerate() {
             let most_off_ms = if i < LOOKED_UP && c.track_count == count {
@@ -194,7 +204,10 @@ impl App {
         };
         if cover {
             let image = self.front_cover(&release)?;
-            let name = self.db().keep_cover_image(&image).map_err(AppError::from)?;
+            let name = self
+                .db()
+                .keep_cover_image(&image, None)
+                .map_err(AppError::from)?;
             let tracks: Vec<i64> = m.tracks.iter().map(|t| t.track).collect();
             m.edits.push((tracks, write::COVER.to_owned(), vec![name]));
         }
@@ -360,5 +373,14 @@ pub(crate) mod tests {
             Some(cover.as_str()),
             "the cover shows"
         );
+        // `search again`: the listed releases' kept answers and covers are asked again.
+        app.set_fetcher(fake(vec![
+            ok(SEARCH),
+            ok(&release("far", [190_000, 100_000])),
+            ok(&release("r1", [101_000, 99_000])),
+        ]));
+        assert_eq!(app.fix_candidates(id, true).unwrap().len(), 3);
+        let cover_url = groovist_core::musicbrainz::front_cover_url("r1");
+        assert_eq!(app.db().cached(&cover_url).unwrap(), None);
     }
 }

@@ -130,6 +130,16 @@ impl Db {
             .optional()?)
     }
 
+    /// Forgets the kept answer to `url`: the next request asks again (a refresh, ONL-3).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn forget_cached(&self, url: &str) -> Result<(), DbError> {
+        self.conn
+            .execute("DELETE FROM library.net_cache WHERE url = ?1", [url])?;
+        Ok(())
+    }
+
     /// Keeps `body` as the answer to `url` until a refresh.
     ///
     /// # Errors
@@ -187,5 +197,7 @@ mod tests {
         db.cache("https://x/", b"a", 1).unwrap();
         db.cache("https://x/", b"b", 2).unwrap();
         assert_eq!(db.cached("https://x/").unwrap(), Some(b"b".to_vec()));
+        db.forget_cached("https://x/").unwrap();
+        assert_eq!(db.cached("https://x/").unwrap(), None);
     }
 }

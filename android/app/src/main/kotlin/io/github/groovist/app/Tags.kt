@@ -88,7 +88,7 @@ private fun valuesText(
     }
 
 /** The field a cover edit is (MET-6): its value names an image, so it isn't typed in. */
-internal const val COVER_FIELD = "COVER"
+internal const val COVER_FIELD = "~COVER"
 
 /** Fields that commonly hold several values: their editor splits at `;`. */
 private val LIST_FIELDS =

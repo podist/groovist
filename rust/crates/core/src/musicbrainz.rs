@@ -319,6 +319,8 @@ pub fn release(body: &[u8]) -> Result<Release, ParseError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalTrack {
     pub id: i64,
+    /// Its path within its folder.
+    pub path: String,
     pub disc: u32,
     pub number: u32,
     pub duration_ms: u32,
@@ -403,8 +405,17 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
     if theirs.len() != tracks.len() || tracks.is_empty() {
         return None;
     }
+    // In disc and track order if every track has its own pair of numbers; else (numbers
+    // missing, or starting again on each disc with no disc number) in path order.
     let mut mine: Vec<&LocalTrack> = tracks.iter().collect();
-    mine.sort_by_key(|a| (a.disc, a.number, a.id));
+    let mut pairs: Vec<(u32, u32)> = mine.iter().map(|t| (t.disc, t.number)).collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    if pairs.len() == mine.len() && mine.iter().all(|t| t.number > 0) {
+        mine.sort_by_key(|a| (a.disc, a.number));
+    } else {
+        mine.sort_by(|a, b| crate::health::natural(&a.path, &b.path));
+    }
     let ids: Vec<i64> = mine.iter().map(|t| t.id).collect();
     let mut edits = Vec::new();
     let mut album = Vec::new();
@@ -467,7 +478,7 @@ impl Db {
     pub fn local_tracks(&self, album: i64) -> Result<Vec<LocalTrack>, DbError> {
         let mut tracks: BTreeMap<i64, LocalTrack> = BTreeMap::new();
         let mut stmt = self.conn.prepare(
-            "SELECT t.id, t.duration_ms, g.field, g.value
+            "SELECT t.id, t.duration_ms, g.field, g.value, t.rel_path
              FROM library.track t LEFT JOIN library.tag g ON g.track_id = t.id
              WHERE t.album_id = ?1 ORDER BY t.id, g.field, g.ord",
         )?;
@@ -477,12 +488,14 @@ impl Db {
                 r.get::<_, Option<i64>>(1)?,
                 r.get::<_, Option<String>>(2)?,
                 r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?;
         for row in rows {
-            let (id, duration, field, value) = row?;
+            let (id, duration, field, value, path) = row?;
             let t = tracks.entry(id).or_insert_with(|| LocalTrack {
                 id,
+                path,
                 disc: 1,
                 number: 0,
                 duration_ms: duration.and_then(|d| u32::try_from(d).ok()).unwrap_or(0),
@@ -549,12 +562,26 @@ mod tests {
         assert!(candidates(b"<html>", 3).is_err());
     }
 
+    #[test]
+    fn tracks_with_repeated_numbers_pair_in_path_order() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Two discs' first tracks, no disc numbers: numbers repeat, so paths decide.
+        let mut b = local(1, 1, 200_000, "b");
+        b.path = "CD2/01.flac".into();
+        let mut a = local(2, 1, 180_000, "a");
+        a.path = "CD1/01.flac".into();
+        let m = match_release(&[b, a], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 2, "CD1 first");
+        assert_eq!(m.most_off_ms, Some(0));
+    }
+
     fn local(id: i64, number: u32, duration_ms: u32, title: &str) -> LocalTrack {
         let mut tags = BTreeMap::new();
         tags.insert("TITLE".to_owned(), vec![title.to_owned()]);
         tags.insert("ALBUM".to_owned(), vec!["hits".to_owned()]);
         LocalTrack {
             id,
+            path: format!("{number:02}.flac"),
             disc: 1,
             number,
             duration_ms,

@@ -31,9 +31,16 @@ use lofty::tag::{ItemKey, ItemValue, MergeTag, SplitTag, Tag, TagExt, TagItem, T
 /// Fields to write: each Vorbis comment name with its values (none: removed).
 pub type Fields = [(String, Vec<String>)];
 
-/// What a write does to the file's front cover: `None` leaves it; `Some(image)` puts the
-/// image's bytes in its place, `Some(None)` takes it away.
-pub type CoverChange<'a> = Option<Option<&'a [u8]>>;
+/// A front cover: the image's bytes and, if known, its MIME type (else it's told from the
+/// bytes).
+pub type Cover<'a> = (&'a [u8], Option<&'a str>);
+
+/// A front cover read or kept: as [`Cover`], owned.
+pub type OwnedCover = (Vec<u8>, Option<String>);
+
+/// What a write does to the file's front cover: `None` leaves it; `Some(cover)` puts the
+/// cover in its place, `Some(None)` takes it away.
+pub type CoverChange<'a> = Option<Option<Cover<'a>>>;
 
 /// Why a write didn't happen, or didn't stick.
 #[derive(Debug, thiserror::Error)]
@@ -106,7 +113,7 @@ pub fn write(
     let result = apply(file, fields, picture.as_ref()).and_then(|()| {
         let cover_back = match cover {
             None => true,
-            Some(want) => front_cover(file)?.as_deref() == want,
+            Some(want) => front_cover(file)?.as_deref() == want.map(|(image, _)| image),
         };
         if cover_back && reads_back(file, fields, &before)? {
             Ok(())
@@ -192,6 +199,14 @@ fn put_back(file: &mut File, copy: &mut File) -> Result<(), std::io::Error> {
 /// # Errors
 /// If the file can't be read.
 pub fn front_cover(file: &mut File) -> Result<Option<Vec<u8>>, WriteError> {
+    Ok(front_cover_typed(file)?.map(|(image, _)| image))
+}
+
+/// The file's front cover, as [`front_cover`], with its MIME type if the file names one.
+///
+/// # Errors
+/// If the file can't be read.
+pub fn front_cover_typed(file: &mut File) -> Result<Option<OwnedCover>, WriteError> {
     rewind(file)?;
     let tagged = Probe::new(&mut *file)
         .options(ParseOptions::new().read_properties(false))
@@ -205,23 +220,34 @@ pub fn front_cover(file: &mut File) -> Result<Option<Vec<u8>>, WriteError> {
         .iter()
         .flat_map(Tag::pictures)
         .find(|p| untyped || p.pic_type() == PictureType::CoverFront)
-        .map(|p| p.data().to_vec()))
+        .map(|p| {
+            (
+                p.data().to_vec(),
+                p.mime_type().map(|m| m.as_str().to_owned()),
+            )
+        }))
 }
 
-/// `image` as a front cover; an image lofty can't name the format of can't be one.
-fn front_picture(image: &[u8]) -> Result<Picture, WriteError> {
-    let mime = Picture::from_reader(&mut &image[..])
-        .ok()
-        .and_then(|p| p.mime_type().cloned())
-        .ok_or_else(|| WriteError::Field(COVER.to_owned()))?;
+/// `cover` as a front cover; one with no MIME type that lofty can't tell the format of
+/// can't be one.
+fn front_picture((image, mime): Cover) -> Result<Picture, WriteError> {
+    let mime = match mime {
+        Some(m) => Some(lofty::picture::MimeType::from_str(m)),
+        None => Picture::from_reader(&mut &image[..])
+            .ok()
+            .and_then(|p| p.mime_type().cloned()),
+    }
+    .ok_or_else(|| WriteError::Field(COVER.to_owned()))?;
     Ok(Picture::unchecked(image.to_vec())
         .pic_type(PictureType::CoverFront)
         .mime_type(mime)
         .build())
 }
 
-/// The pseudo-field a cover edit is stored as (its value names the image).
-pub const COVER: &str = "COVER";
+/// The field a track's cover is (its value names the image by its hash): an embedded one
+/// as scanned, or a cover edit. `~` can't be in a Vorbis comment's name, so no file's own
+/// tag has it.
+pub const COVER: &str = "~COVER";
 
 /// The file's tags as a scan reads them.
 fn current(file: &mut File) -> Result<Vec<(String, String)>, WriteError> {
@@ -271,6 +297,13 @@ fn apply(
             let mut f = FlacFile::read_from(file, options)?;
             let mut tag = f.vorbis_comments().cloned().unwrap_or_default();
             vorbis(&mut tag, fields);
+            if cover.is_some() {
+                // A front cover can also be in the comments, or an ID3v2 tag: all go.
+                tag.remove_picture_type(PictureType::CoverFront);
+                if let Some(id3) = f.id3v2_mut() {
+                    id3.remove_picture_type(PictureType::CoverFront);
+                }
+            }
             f.set_vorbis_comments(tag);
             if let Some(picture) = cover {
                 f.remove_picture_type(PictureType::CoverFront);
@@ -581,6 +614,36 @@ mod tests {
     }
 
     #[test]
+    fn a_flac_cover_in_its_comments_is_replaced() {
+        let png = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cover.png"))
+            .unwrap();
+        let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec();
+        let (path, _) = copy("flac16.flac");
+        // A tagger that keeps the cover in the comments (METADATA_BLOCK_PICTURE).
+        let mut f =
+            FlacFile::read_from(&mut File::open(&path).unwrap(), ParseOptions::new()).unwrap();
+        let mut tag = f.vorbis_comments().cloned().unwrap_or_default();
+        let picture = Picture::unchecked(gif)
+            .pic_type(PictureType::CoverFront)
+            .mime_type(lofty::picture::MimeType::Gif)
+            .build();
+        tag.insert_picture(picture, None).unwrap();
+        f.set_vorbis_comments(tag);
+        f.save_to_path(&path, WriteOptions::default()).unwrap();
+        let mut file = File::options().read(true).write(true).open(&path).unwrap();
+        write(
+            &mut file,
+            &[],
+            Some(Some((&png, None))),
+            &spare("flac-comment-cover"),
+            "t",
+        )
+        .unwrap();
+        assert_eq!(front_cover(&mut file).unwrap(), Some(png));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn an_mp4_cover_write_keeps_its_other_pictures() {
         let png = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cover.png"))
             .unwrap();
@@ -588,7 +651,7 @@ mod tests {
         let (path, mut file) = copy("m4a-aac.m4a");
         let spare = spare("mp4-pictures");
         // A front cover, then a second picture (a booklet scan, say).
-        write(&mut file, &[], Some(Some(&gif)), &spare, "t").unwrap();
+        write(&mut file, &[], Some(Some((&gif, None))), &spare, "t").unwrap();
         let mut tagged = lofty::read_from_path(&path).unwrap();
         let tag = tagged.primary_tag_mut().unwrap();
         tag.push_picture(
@@ -607,9 +670,9 @@ mod tests {
                 .map(|p| p.data().to_vec())
                 .collect()
         };
-        write(&mut file, &[], Some(Some(&png)), &spare, "t").unwrap();
+        write(&mut file, &[], Some(Some((&png, None))), &spare, "t").unwrap();
         assert_eq!(pictures(&path), [png.clone(), png.clone()]);
-        write(&mut file, &[], Some(Some(&gif)), &spare, "t").unwrap();
+        write(&mut file, &[], Some(Some((&gif, None))), &spare, "t").unwrap();
         assert_eq!(pictures(&path), [gif, png], "the second stays");
         std::fs::remove_file(path).unwrap();
     }
@@ -633,7 +696,7 @@ mod tests {
             let mut tags = current(&mut file).unwrap();
             tags.sort();
             let spare = spare("every_format_takes_a_front_cover_and_gives_it_back");
-            write(&mut file, &[], Some(Some(&image)), &spare, "t")
+            write(&mut file, &[], Some(Some((&image, None))), &spare, "t")
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(
                 front_cover(&mut file).unwrap().as_deref(),
@@ -649,14 +712,27 @@ mod tests {
             let mut kept = scanned.tags.clone();
             kept.sort();
             assert_eq!(kept, tags, "{name}: tags kept");
-            write(&mut file, &[], Some(old.as_deref()), &spare, "t")
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            write(
+                &mut file,
+                &[],
+                Some(old.as_deref().map(|o| (o, None))),
+                &spare,
+                "t",
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(front_cover(&mut file).unwrap(), old, "{name}: put back");
             std::fs::remove_file(path).unwrap();
         }
         // Tags in RIFF INFO, which holds no pictures: not written.
         let (path, mut file) = copy("wav24.wav");
-        let err = write(&mut file, &[], Some(Some(&image)), &spare("cover-wav"), "t").unwrap_err();
+        let err = write(
+            &mut file,
+            &[],
+            Some(Some((&image, None))),
+            &spare("cover-wav"),
+            "t",
+        )
+        .unwrap_err();
         assert!(matches!(err, WriteError::Field(f) if f == COVER));
         std::fs::remove_file(path).unwrap();
         // Not an image: nothing written.
@@ -664,7 +740,7 @@ mod tests {
         let err = write(
             &mut file,
             &[],
-            Some(Some(b"not an image")),
+            Some(Some((b"not an image", None))),
             &spare("cover-junk"),
             "t",
         )

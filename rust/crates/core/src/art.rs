@@ -267,7 +267,8 @@ impl Db {
         let mut stmt = self.conn.prepare(
             "SELECT cover FROM library.track WHERE cover IS NOT NULL
              UNION SELECT hash FROM library.image WHERE hash IS NOT NULL
-             UNION SELECT unhex(value) FROM library.tag WHERE field = 'COVER'",
+             UNION SELECT unhex(value) FROM library.tag
+               WHERE field = '~COVER' AND unhex(value) IS NOT NULL",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -357,7 +358,7 @@ fn load_albums(tx: &Transaction) -> Result<Vec<AlbumArt>, DbError> {
                                 WHERE album_id = a.id AND ord = 0),
                 t.folder, t.rel_path,
                 (SELECT unhex(value) FROM library.tag
-                 WHERE track_id = t.id AND field = 'COVER' AND ord = 0)
+                 WHERE track_id = t.id AND field = '~COVER' AND ord = 0)
          FROM library.album a JOIN library.track t ON t.album_id = a.id
          ORDER BY a.id, t.disc, t.number IS NULL, t.number, t.rel_path",
     )?;
@@ -679,7 +680,7 @@ mod tests {
         db.regroup().unwrap();
         assert_eq!(album_cover(&db, "One"), Some(2));
         let image = picture(4, 4, 7, ImageFormat::Png);
-        let name = db.keep_cover_image(&image).unwrap();
+        let name = db.keep_cover_image(&image, None).unwrap();
         let ids: Vec<i64> = db
             .conn
             .prepare("SELECT id FROM library.track ORDER BY rel_path")

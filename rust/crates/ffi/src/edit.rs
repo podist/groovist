@@ -472,15 +472,22 @@ impl App {
         let of = format!("{folder}\n{doc_id}");
         if cover.is_some() && !revert {
             // What a revert puts back (MET-5): the file's own front cover.
-            let old = write::front_cover(file).map_err(|_| WriteFailure::Other)?;
+            let old = write::front_cover_typed(file).map_err(|_| WriteFailure::Other)?;
             self.db()
-                .front_cover_before(track, old.as_deref())
+                .front_cover_before(
+                    track,
+                    old.as_ref()
+                        .map(|(image, mime)| (image.as_slice(), mime.as_deref())),
+                )
                 .map_err(|_| WriteFailure::Other)?;
         }
         write::write(
             file,
             &fields,
-            cover.as_ref().map(|c| c.as_deref()),
+            cover.as_ref().map(|c| {
+                c.as_ref()
+                    .map(|(image, mime)| (image.as_slice(), mime.as_deref()))
+            }),
             &spare,
             &of,
         )
