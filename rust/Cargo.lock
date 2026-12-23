@@ -446,6 +446,7 @@ name = "groovist-ffi"
 version = "0.1.0"
 dependencies = [
  "groovist-core",
+ "image",
  "thiserror 2.0.21",
  "tonearm",
  "tonearm-aaudio",

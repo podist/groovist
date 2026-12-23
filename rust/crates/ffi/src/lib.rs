@@ -459,6 +459,17 @@ impl App {
         Ok(w)
     }
 
+    /// The accent of the cover thumbnail at `cover_path` (BRW-13): its most prominent vivid
+    /// colour as `0xRRGGBB`, brightened to read on black; null if it has none.
+    ///
+    /// # Errors
+    /// If the image can't be read.
+    pub fn cover_accent(&self, cover_path: String) -> Result<Option<u32>, AppError> {
+        let rgb = groovist_core::accent::of_image(&PathBuf::from(cover_path))
+            .map_err(|e| AppError::Read(e.to_string()))?;
+        Ok(rgb.map(|[r, g, b]| u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)))
+    }
+
     /// Adds a picked folder, or updates its URI if it was picked before.
     ///
     /// # Errors
@@ -1542,6 +1553,30 @@ mod tests {
         app.set_setting("accent", "blue").unwrap();
         assert_eq!(app.setting("accent").unwrap().as_deref(), Some("blue"));
         assert!(user.join("userdata.db").exists());
+    }
+
+    #[test]
+    fn a_covers_accent_as_rgb() {
+        let config = dirs("cover-accent");
+        let path = PathBuf::from(&config.library_dir).join("c.png");
+        let app = App::new(config).unwrap();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([240, 150, 9]))
+            .save(&path)
+            .unwrap();
+        assert_eq!(
+            app.cover_accent(path.to_string_lossy().into_owned())
+                .unwrap(),
+            Some(0xF0_96_09)
+        );
+        image::RgbImage::from_pixel(8, 8, image::Rgb([90, 90, 90]))
+            .save(&path)
+            .unwrap();
+        assert_eq!(
+            app.cover_accent(path.to_string_lossy().into_owned())
+                .unwrap(),
+            None
+        );
+        assert!(app.cover_accent("/nowhere.png".into()).is_err());
     }
 
     #[test]

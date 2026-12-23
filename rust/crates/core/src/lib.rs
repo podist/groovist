@@ -2,6 +2,7 @@
 //! groovist's core: the library, metadata and app logic. Knows nothing of Android; the
 //! `groovist-ffi` crate exposes it to Kotlin.
 
+pub mod accent;
 pub mod art;
 pub mod crash;
 pub mod db;

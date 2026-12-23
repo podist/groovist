@@ -66,6 +66,8 @@ fun SettingsScreen(
             Spacer(Modifier.height(Space.sectionGap))
             PlaybackSection(core) { picker = it }
             Spacer(Modifier.height(Space.sectionGap))
+            LookSection { picker = it }
+            Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
         }
         picker?.let { p ->
@@ -138,6 +140,34 @@ private fun PlaybackSection(
                 Log.w(TAG, "the equalizer is gone", e) // disabled or removed since settings opened
             }
         }
+    }
+}
+
+/** The accent (BRW-12), from Metro's six, everywhere at once; and album and artist pages
+ * taking theirs from the artwork (BRW-13). Both kept. */
+@Composable
+private fun LookSection(open: (Picker) -> Unit) {
+    val accent = currentAccent
+    val setAccent = LocalSetAccent.current
+    val artwork = LocalArtworkAccent.current
+    val setArtwork = LocalSetArtworkAccent.current
+    SectionTitle(stringResource(R.string.settings_look))
+    val title = stringResource(R.string.accent)
+    val names = Accent.entries.map { stringResource(it.label) }
+    SettingRow(title, stringResource(accent.label)) {
+        open(
+            Picker(title, names, accent.ordinal) {
+                // Stored by the Application, off the main thread.
+                setAccent(Accent.entries[it])
+            },
+        )
+    }
+    // BRW-13: a tap flips it.
+    SettingRow(
+        stringResource(R.string.artwork_accent),
+        stringResource(if (artwork) R.string.artwork_accent_on else R.string.artwork_accent_off),
+    ) {
+        setArtwork(!artwork)
     }
 }
 
