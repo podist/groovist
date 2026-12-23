@@ -32,7 +32,9 @@ pub use details::{
 };
 use gain::{Gained, Level};
 pub use gain::{ReplayGain, ReplayGainMode};
-pub use player::{PlaybackState, PlayerEvents, PlayerState, QueueItem, QueueTrack, StreamInfo};
+pub use player::{
+    OutputChange, PlaybackState, PlayerEvents, PlayerState, QueueItem, QueueTrack, StreamInfo,
+};
 use player::{Player, Shuffle, Source, Store};
 use tonearm::decode::{DecodeOptions, Decoder, SymphoniaDecoder};
 use tonearm::sink::Sink;
@@ -1067,6 +1069,12 @@ impl App {
 
     pub fn pause(&self) -> u64 {
         self.with_player(0, Player::pause)
+    }
+
+    /// An output device came or went: a stream on the wrong device reopens on the one
+    /// Android routes to now, so the signal path names it (DET-4, DET-5).
+    pub fn outputs_changed(&self, change: OutputChange) -> u64 {
+        self.with_player(0, |p| p.outputs_changed(change))
     }
 
     pub fn seek_to(&self, ms: u64) -> u64 {
