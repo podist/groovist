@@ -179,6 +179,9 @@ private sealed interface Screen {
     data class Playlist(
         val id: Long,
     ) : Screen
+
+    /** Library health (HLT-1), from settings. */
+    data object Health : Screen
 }
 
 /** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
@@ -192,6 +195,7 @@ private fun Modifier.onlyIf(shown: Boolean): Modifier =
 private fun parseStack(saved: String): List<Screen> =
     saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
         if (s == "s0") return@mapNotNull Screen.Search
+        if (s == "h0") return@mapNotNull Screen.Health
         // The queue screen, before it moved into now playing.
         if (s == "q0") return@mapNotNull null
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
@@ -213,6 +217,7 @@ private fun saveStack(stack: List<Screen>): String =
             is Screen.AlbumDetails -> "f${it.id}"
             is Screen.TrackDetails -> "d${it.id}"
             is Screen.Playlist -> "p${it.id}"
+            Screen.Health -> "h0"
         }
     }
 
@@ -288,8 +293,23 @@ private fun Home(
                     LocalImports provides imports,
                     LocalLibrary provides library,
                 ) {
-                    Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push, pop) {
-                        settings = true
+                    Screens(
+                        crashDir,
+                        core,
+                        scanner,
+                        playing,
+                        player,
+                        controls,
+                        queueing,
+                        pivot,
+                        settings,
+                        stack,
+                        push,
+                        pop,
+                        { settings = true },
+                    ) {
+                        settings = false
+                        push(Screen.Health)
                     }
                 }
             }
@@ -378,6 +398,7 @@ private fun Screens(
     push: (Screen) -> Unit,
     pop: () -> Unit,
     openSettings: () -> Unit,
+    openHealth: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
@@ -403,11 +424,12 @@ private fun Screens(
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
                         Screen.Search -> SearchScreen(core, queueing, !settings && i == stack.lastIndex, openAlbum, openArtist)
                         is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)
+                        Screen.Health -> HealthScreen(core, scanner, openAlbum)
                     }
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner)
+        if (settings) SettingsScreen(crashDir, core, scanner, openHealth)
     }
 }
 

@@ -25,6 +25,7 @@ use groovist_core::waveform::Levels;
 mod details;
 mod edit;
 mod gain;
+mod health;
 mod player;
 
 pub use details::{
@@ -2601,6 +2602,64 @@ mod tests {
             edit::recover(&spare, &*opener).unwrap();
             assert_eq!(std::fs::read(&path).unwrap(), before);
             assert!(!spare.exists());
+        }
+
+        #[test]
+        fn library_health_merges_split_discs() {
+            let (app, _events, _) = album("health", &[("01 One", 48_000, 100)]);
+            let store = |path: &str, title: &str| {
+                let track = groovist_core::scan::Track {
+                    codec: "flac".into(),
+                    duration_ms: 1000,
+                    sample_rate: Some(44_100),
+                    bit_depth: Some(16),
+                    channels: Some(2),
+                    bitrate: None,
+                    tags: [
+                        ("ALBUM", "Double"),
+                        ("ARTIST", "Duo"),
+                        ("TITLE", title),
+                        ("TRACKNUMBER", "1"),
+                    ]
+                    .map(|(f, v)| (f.to_owned(), v.to_owned()))
+                    .to_vec(),
+                    content_hash: path.bytes().collect(),
+                    picture: None,
+                    cover: None,
+                };
+                let entry = groovist_core::scan::Entry {
+                    rel_path: path.into(),
+                    size: 1,
+                    mtime_ms: 1,
+                };
+                app.db().store_track("f", &entry, &track).unwrap();
+            };
+            store("Double/CD1/1.flac", "x");
+            store("Double/CD2/1.flac", "y");
+            app.regroup().unwrap();
+            let h = app.library_health().unwrap();
+            assert_eq!(h.split_discs.len(), 1);
+            let ids: Vec<i64> = h.split_discs[0].albums.iter().map(|a| a.id).collect();
+            let shown = health::Merge::Discs { count: 2 };
+            assert_eq!(h.split_discs[0].merge, shown);
+            // A plan other than the one now: nothing happens.
+            let other = health::Merge::AlbumArtist { name: "Duo".into() };
+            assert_eq!(app.merge_albums(ids.clone(), other.clone()).unwrap(), None);
+            let w = app.merge_albums(ids, shown).unwrap().unwrap();
+            assert_eq!(w.failed, 0);
+            let h = app.library_health().unwrap();
+            assert_eq!(h.split_discs, []);
+            let doubles: Vec<AlbumTile> = app
+                .albums(AlbumSort::Title, true)
+                .unwrap()
+                .into_iter()
+                .flat_map(|s| s.albums)
+                .filter(|a| a.title == "Double")
+                .collect();
+            assert_eq!(doubles.len(), 1, "one album");
+            assert_eq!(doubles[0].track_count, 2);
+            assert!(h.no_year.iter().any(|a| a.title == "Double"));
+            assert_eq!(app.merge_albums(vec![], other).unwrap(), None);
         }
 
         #[test]

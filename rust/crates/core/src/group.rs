@@ -41,7 +41,7 @@ impl TrackTags {
             .map(|(_, v)| v.as_str())
     }
 
-    fn first(&self, field: &str) -> Option<&str> {
+    pub(crate) fn first(&self, field: &str) -> Option<&str> {
         self.all(field).next()
     }
 
@@ -96,7 +96,7 @@ pub struct Artist {
 }
 
 /// The leading number of a "3", "03" or "3/12" tag.
-fn number(value: Option<&str>) -> Option<u32> {
+pub(crate) fn number(value: Option<&str>) -> Option<u32> {
     let v = value?.trim();
     let digits: String = v.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
@@ -546,7 +546,7 @@ fn forget_unpicked(tx: &rusqlite::Transaction) -> Result<(), DbError> {
 }
 
 /// Every track's id, directory and tags, in folder and path order.
-fn load(tx: &rusqlite::Transaction) -> Result<Vec<TrackTags>, DbError> {
+pub(crate) fn load(tx: &rusqlite::Connection) -> Result<Vec<TrackTags>, DbError> {
     let mut by_id: HashMap<i64, TrackTags> = HashMap::new();
     let mut ids = Vec::new();
     let mut stmt = tx.prepare(

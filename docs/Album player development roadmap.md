@@ -148,7 +148,7 @@ M6 lets the user fix their library on the phone, and brings in the network layer
 - Tag editing for tracks and whole albums, stored in the library with originals kept, and revert. Done 2026-12-23 (`core/src/edit.rs`, `Tags.kt`): `library.tag` holds the values in effect and `library.file_tag` the file's own for edited fields; every regroup lays the edits over the scan, so rescans, restores and imports keep them.
 - The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure. Done 2026-12-23 (`core/src/write.rs`): the whole file is copied aside while it's written; reverts write the old values back for 30 days.
 - The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries. Done 2026-12-23 for tracks and albums (an album's fields across its tracks).
-- Library health with its issue groups and fixes.
+- Library health with its issue groups and fixes. Done 2026-12-23 (`core/src/health.rs`, `Health.kt`): six issues with counts, albums opening their pages, merges by tag edits; `fix this album` joins when it's built.
 - Settings → about with the licence of every dependency, generated from the build.
 - The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting.
 - `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums.

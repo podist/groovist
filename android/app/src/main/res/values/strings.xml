@@ -251,6 +251,39 @@
     <string name="tag_in_file">in the file: %1$s</string>
     <string name="tag_not_in_file">not in the file</string>
     <string name="tag_path_note">worked out from the file\'s path: the file has no tags saying what it is</string>
+    <string name="health">library health</string>
+    <string name="health_row">library health</string>
+    <string name="health_row_value">albums missing a year, art or track numbers, or split in two</string>
+    <string name="health_checking">checking the library…</string>
+    <string name="health_failed">couldn\'t check the library</string>
+    <string name="health_review">review</string>
+    <string name="health_none">none</string>
+    <string name="health_merge_artist">merge under %1$s</string>
+    <string name="health_merge_discs">merge as discs 1 to %1$d</string>
+    <plurals name="health_no_year">
+        <item quantity="one">%1$d album with no year</item>
+        <item quantity="other">%1$d albums with no year</item>
+    </plurals>
+    <plurals name="health_artist_splits">
+        <item quantity="one">%1$d album split by album artist</item>
+        <item quantity="other">%1$d albums split by album artist</item>
+    </plurals>
+    <plurals name="health_split_discs">
+        <item quantity="one">%1$d album with discs split across folders</item>
+        <item quantity="other">%1$d albums with discs split across folders</item>
+    </plurals>
+    <plurals name="health_duplicates">
+        <item quantity="one">%1$d album in duplicate editions</item>
+        <item quantity="other">%1$d albums in duplicate editions</item>
+    </plurals>
+    <plurals name="health_no_art">
+        <item quantity="one">%1$d album with no art</item>
+        <item quantity="other">%1$d albums with no art</item>
+    </plurals>
+    <plurals name="health_no_track_number">
+        <item quantity="one">%1$d track with no track number</item>
+        <item quantity="other">%1$d tracks with no track number</item>
+    </plurals>
     <string name="tag_failed">couldn\'t save the change</string>
     <string name="tag_edited_written">%1$s · edited, in the file too</string>
     <string name="tag_written">written to the file; revert puts back: %1$s</string>

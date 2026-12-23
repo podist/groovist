@@ -146,6 +146,15 @@ A flow for one album at a time. With album lookups off, it explains what the loo
 
 A list of issue groups with counts: albums with no year, albums split by inconsistent album artists, discs split across folders, duplicate editions, missing art, tracks with no track number. Each opens the affected albums with a fix: edit, merge, or `fix this album`.
 
+Settings → library health (`core/src/health.rs`, `Health.kt`), a screen over the library like an album: each issue's line with its count, tapped to list its albums, each opening its page, where its details edit it. Decided with the user (2026-12-23):
+
+- **Split by album artist**: albums of one title whose tracks share a folder, under different album artists (folders are only a hint for the report; grouping still ignores them, so two unrelated `Greatest Hits` in different folders aren't flagged). `merge` sets ALBUMARTIST on every track to the main artist most of them have, featured guests dropped (features show by track).
+- **Discs split across folders** and **duplicate editions**: albums of one title and album artist kept apart (colliding disc and track numbers, or different years). Mostly the same track titles (endings such as " - Remastered 2009" or "(Live)" ignored): duplicate editions, with nothing to merge. Different titles, in different folders: split discs; `merge` numbers each part's discs on from the ones before it (a part with two discs keeps them as two), parts in folder-name order with numbers compared as numbers (`CD2` before `CD10`).
+- **Only merges that work**: a set is listed as split, and offered a merge, only if grouping, run on its tracks and every track sharing one of their album titles with the merge's edits made, gives one album of just their tracks (so editions with different years, singles, compilations and merges that would take in another album aren't). Each set's merge is worked out with the health and shown with it; tapping applies exactly that, or nothing if the library changed since (the list reloads). Its edits are made together, all or none, through the scanner like any edit (after any running scan; every list reloads after), and every merged album's playlist entries and queued blocks follow it. An artist merge also takes away ALBUMARTISTSORT where tracks have one, so the album sorts by its new artist.
+- **No year**, **no art**, and **tracks with no track number** (albums of more than one track): listed to open and edit.
+- A merge is tag edits like any other: kept in the library, written to the files if that's on, and revertible. `fix this album` joins the fixes when it's built.
+- The unknown album is left out.
+
 ### Settings
 
 Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent; accent from artwork), **android auto** (setup help), **about** (licenses and the request log), **crash reports** (export to a file, clear; at the top level of settings, not under about).

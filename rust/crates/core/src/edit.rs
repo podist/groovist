@@ -267,45 +267,37 @@ impl Db {
         if field.is_empty() {
             return Ok(edited);
         }
-        let value = (!values.is_empty()).then(|| json(&values));
         let tx = self.conn.transaction()?;
-        for &track in tracks {
-            let Some(track_ref) = crate::queue_store::track_ref(&tx, track)? else {
-                continue;
-            };
-            if unedited(&tx, track, &field)? == values {
-                tx.execute(
-                    "DELETE FROM edit WHERE track_ref_id = ?1 AND field = ?2 AND written = 0",
-                    params![track_ref, field],
-                )?;
-                tx.execute(
-                    "UPDATE edit SET value = ?3, edited_at = ?4
-                     WHERE track_ref_id = ?1 AND field = ?2",
-                    params![track_ref, field, value, now],
-                )?;
-                continue;
-            }
-            tx.execute(
-                "INSERT INTO edit (track_ref_id, field, value, original, edited_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (track_ref_id, field) DO UPDATE SET
-                   value = excluded.value, edited_at = excluded.edited_at,
-                   -- What a revert puts back: the file's values before the first write.
-                   -- Kept while the file holds what groovist wrote: a revert puts it back.
-                   original = CASE WHEN edit.written = 0
-                                   THEN excluded.original ELSE edit.original END",
-                params![
-                    track_ref,
-                    field,
-                    value,
-                    file_values(&tx, track, &field)?.map(|f| json(&f)),
-                    now
-                ],
-            )?;
-            edited.tracks.push(track);
-        }
+        edit_in(&tx, &mut edited, tracks, now)?;
         tx.commit()?;
         Ok(edited)
+    }
+
+    /// Makes every edit of `edits` (tracks, field, values) as [`Db::edit`] does, together:
+    /// all or none (a library-health merge, HLT-2). Returns each edit's tracks to write.
+    ///
+    /// # Errors
+    /// If SQLite fails: nothing is changed.
+    pub fn edit_all(
+        &mut self,
+        edits: &[(Vec<i64>, String, Vec<String>)],
+        now: i64,
+    ) -> Result<Vec<Edited>, DbError> {
+        let tx = self.conn.transaction()?;
+        let mut out = Vec::new();
+        for (tracks, field, values) in edits {
+            let mut edited = Edited {
+                field: field.trim().to_uppercase(),
+                values: clean(values),
+                tracks: Vec::new(),
+            };
+            if !edited.field.is_empty() {
+                edit_in(&tx, &mut edited, tracks, now)?;
+            }
+            out.push(edited);
+        }
+        tx.commit()?;
+        Ok(out)
     }
 
     /// Records that `edited`'s values are now in `track`'s file (MET-3), written at `now`.
@@ -707,6 +699,53 @@ fn file_values(tx: &Transaction, track: i64, field: &str) -> Result<Option<Vec<S
             .collect::<Result<_, _>>()?,
     };
     Ok((!values.is_empty()).then_some(values))
+}
+
+/// [`Db::edit`]'s work on `tracks` inside `tx`, the tracks to write added to `edited`.
+fn edit_in(
+    tx: &rusqlite::Transaction,
+    edited: &mut Edited,
+    tracks: &[i64],
+    now: i64,
+) -> Result<(), DbError> {
+    let field = edited.field.clone();
+    let values = edited.values.clone();
+    let value = (!values.is_empty()).then(|| json(&values));
+    for &track in tracks {
+        let Some(track_ref) = crate::queue_store::track_ref(tx, track)? else {
+            continue;
+        };
+        if unedited(tx, track, &field)? == values {
+            tx.execute(
+                "DELETE FROM edit WHERE track_ref_id = ?1 AND field = ?2 AND written = 0",
+                params![track_ref, field],
+            )?;
+            tx.execute(
+                "UPDATE edit SET value = ?3, edited_at = ?4
+                     WHERE track_ref_id = ?1 AND field = ?2",
+                params![track_ref, field, value, now],
+            )?;
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO edit (track_ref_id, field, value, original, edited_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (track_ref_id, field) DO UPDATE SET
+                   value = excluded.value, edited_at = excluded.edited_at,
+                   -- Kept while the file holds what groovist wrote: a revert puts it back.
+                   original = CASE WHEN edit.written = 0
+                                   THEN excluded.original ELSE edit.original END",
+            params![
+                track_ref,
+                field,
+                value,
+                file_values(tx, track, &field)?.map(|f| json(&f)),
+                now
+            ],
+        )?;
+        edited.tracks.push(track);
+    }
+    Ok(())
 }
 
 /// Track `track`'s edited fields, each with the file's own values (empty: none), or once

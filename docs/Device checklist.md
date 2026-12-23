@@ -81,6 +81,7 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] With it on, an album's genre edited in its details shows in another music app (or a file manager's details) after it rescans; the track's details say “edited, in the file too”.
 - [ ] `revert` takes it out of the file again, also after turning writing off.
 - [ ] A folder on an SD card, if you have one, writes the same way.
+- [ ] Settings › library health lists your library's issues with counts; an issue opens its albums, and an album opens its page. If it finds albums split by album artist or discs split across folders, `merge` makes each set one album (HLT-1, HLT-2).
 
 ## ReplayGain test plan (PLY-6)
 

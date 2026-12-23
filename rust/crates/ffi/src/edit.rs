@@ -43,7 +43,7 @@ pub struct FileWrites {
 }
 
 impl FileWrites {
-    const NONE: Self = Self {
+    pub(crate) const NONE: Self = Self {
         failed: 0,
         reason: None,
     };
@@ -262,15 +262,33 @@ impl App {
     /// Runs `change` on album `id`'s tracks, regroups, and moves the playlist entries and
     /// queued blocks that stored the album along with its new identity, before the player
     /// reloads the queue. The database isn't held while `change` writes files.
-    fn change_album(
+    pub(crate) fn change_album(
         &self,
         id: i64,
         change: impl FnOnce(&[i64]) -> Result<FileWrites, AppError>,
     ) -> Result<FileWrites, AppError> {
-        let (before, tracks) = {
+        self.change_albums(&[id], change)
+    }
+
+    /// [`App::change_album`] for several albums at once (a library-health merge): each one's
+    /// playlist entries and queued blocks follow the album its tracks are in after.
+    pub(crate) fn change_albums(
+        &self,
+        ids: &[i64],
+        change: impl FnOnce(&[i64]) -> Result<FileWrites, AppError>,
+    ) -> Result<FileWrites, AppError> {
+        let mut befores = Vec::new();
+        let mut tracks = Vec::new();
+        {
             let db = self.db();
-            (db.album_identity(id)?, db.album_track_ids(id)?)
-        };
+            for &id in ids {
+                let these = db.album_track_ids(id)?;
+                if let (Some(before), Some(&first)) = (db.album_identity(id)?, these.first()) {
+                    befores.push((before, first));
+                }
+                tracks.extend(these);
+            }
+        }
         let writes = change(&tracks)?;
         {
             let mut db = self.db();
@@ -278,8 +296,10 @@ impl App {
             if db.expire_written(now_secs() - edit::WRITTEN_KEPT_SECS)? > 0 {
                 db.regroup()?;
             }
-            if let Some(before) = before {
-                db.follow_album(id, &before)?;
+            for (before, track) in &befores {
+                if let Some(now) = db.album_of_track(*track)? {
+                    db.follow_album(now, before)?;
+                }
             }
             self.art.prune(&db)?;
         }
@@ -288,7 +308,7 @@ impl App {
     }
 
     /// Writes `edited` to its tracks' files, if that setting is on (MET-3).
-    fn write_edit(&self, edited: &Edited) -> Result<FileWrites, AppError> {
+    pub(crate) fn write_edit(&self, edited: &Edited) -> Result<FileWrites, AppError> {
         let mut writes = FileWrites::NONE;
         if edited.tracks.is_empty() || !self.write_files()? {
             return Ok(writes);
