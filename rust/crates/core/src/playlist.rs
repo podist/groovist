@@ -67,14 +67,14 @@ pub struct PlaylistPage {
 }
 
 /// A saved entry: its row, whether it's an album, and what it names.
-struct Saved {
-    id: i64,
-    is_album: bool,
-    key: AlbumKey,
+pub(crate) struct Saved {
+    pub(crate) id: i64,
+    pub(crate) is_album: bool,
+    pub(crate) key: AlbumKey,
 }
 
 /// What a saved entry names in the library now.
-enum Found {
+pub(crate) enum Found {
     Album(i64),
     Track(i64),
     Missing,
@@ -382,7 +382,7 @@ impl Db {
     }
 
     /// Playlist `id`'s saved entries, in order.
-    fn saved_entries(&self, id: i64) -> Result<Vec<Saved>, DbError> {
+    pub(crate) fn saved_entries(&self, id: i64) -> Result<Vec<Saved>, DbError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT e.id, e.kind = 'album', e.title, e.artist, e.mb_release_id,
                     r.folder, r.rel_path, r.content_hash
@@ -410,7 +410,7 @@ impl Db {
     }
 
     /// What `saved` names in the library now.
-    fn find(&self, saved: &Saved) -> Result<Found, DbError> {
+    pub(crate) fn find(&self, saved: &Saved) -> Result<Found, DbError> {
         Ok(if saved.is_album {
             match self.find_album(&saved.key)? {
                 Some(album) if !album_tracks(&self.conn, album)?.is_empty() => Found::Album(album),

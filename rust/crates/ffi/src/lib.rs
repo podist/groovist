@@ -18,6 +18,7 @@ use groovist_core::library;
 use groovist_core::playlist;
 use groovist_core::queue::{BlockKind, NewBlock, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
+use groovist_core::restore;
 use groovist_core::scan;
 use groovist_core::waveform::Levels;
 
@@ -311,6 +312,47 @@ pub struct PlaylistPage {
     pub id: i64,
     pub name: String,
     pub entries: Vec<PlaylistEntry>,
+}
+
+/// What matching the library to a restored backup found (BAK-5).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MatchReport {
+    pub entries: u32,
+    pub matched_entries: u32,
+    pub edits: u32,
+    pub matched_edits: u32,
+    /// The playlist entries not found.
+    pub missing: Vec<MissingEntry>,
+}
+
+/// A playlist entry a restore didn't find.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MissingEntry {
+    pub playlist: String,
+    pub is_album: bool,
+    pub title: String,
+    pub artist: String,
+}
+
+impl From<restore::MatchReport> for MatchReport {
+    fn from(r: restore::MatchReport) -> Self {
+        Self {
+            entries: r.entries,
+            matched_entries: r.matched_entries,
+            edits: r.edits,
+            matched_edits: r.matched_edits,
+            missing: r
+                .missing
+                .into_iter()
+                .map(|m| MissingEntry {
+                    playlist: m.playlist,
+                    is_album: m.is_album,
+                    title: m.title,
+                    artist: m.artist,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl From<ScanEntry> for scan::Entry {
@@ -643,6 +685,18 @@ impl App {
         self.db().move_entries(id, &entries, up)?;
         self.with_player(0, Player::playlists_changed);
         Ok(())
+    }
+
+    /// After a restore, once the folders are picked again and scanned: matches the saved
+    /// track references to the library by path, else content hash, and reports what was
+    /// found (BAK-4, BAK-5).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn rematch(&self) -> Result<MatchReport, AppError> {
+        let report = self.db().rematch()?;
+        self.with_player(0, Player::playlists_changed);
+        Ok(report.into())
     }
 
     /// Adds a picked folder, or updates its URI if it was picked before.
@@ -2144,6 +2198,11 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(added, 2);
+            let report = app.rematch().unwrap();
+            assert_eq!(
+                (report.entries, report.matched_entries, report.missing),
+                (2, 2, vec![])
+            );
             app.rename_playlist(p, "trip").unwrap();
             let rows = app.playlists().unwrap();
             assert_eq!(

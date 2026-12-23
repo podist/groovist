@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -210,6 +212,9 @@ private fun Home(
     // Playlist edits, for every screen that makes them.
     val scope = rememberCoroutineScope()
     val playlists = remember(core) { Playlists(core, scope) }
+    // First run and restore: the folders first, once, before the library.
+    val setup by scanner.setup.collectAsState()
+    val report by scanner.report.collectAsState()
     // A scan can find or lose playlist entries.
     val scan by scanner.state.collectAsState()
     LaunchedEffect((scan as? ScanState.Done)?.generation) { playlists.refresh() }
@@ -273,6 +278,19 @@ private fun Home(
                     close = { nowPlaying = false },
                 )
             }
+        }
+        // Over everything, taking every touch.
+        val blocking = Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        // Their back handlers last, so they come before those of the screens they cover.
+        val asking = setup == Setup.FIRST_RUN || setup == Setup.RESTORED
+        if (asking) {
+            val activity = LocalActivity.current
+            BackHandler { activity?.finish() }
+            Box(blocking) { FoldersScreen(scanner, setup == Setup.RESTORED) { scanner.finishSetup() } }
+        }
+        report?.let { r ->
+            BackHandler { scanner.dismissReport() }
+            Box(blocking) { MatchReportScreen(r) { scanner.dismissReport() } }
         }
     }
 }

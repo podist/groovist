@@ -66,7 +66,7 @@ class GroovistApplication : Application() {
                     }
                 }
             }
-            scanner = Scanner(this, app, scope)
+            scanner = Scanner(this, app, scope).also { it.checkSetup() }
             val flows = PlayerFlows()
             // Only a thread: the audio output opens on the first album played.
             app.startPlayer(flows, DocumentOpener(this, app))
