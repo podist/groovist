@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -128,7 +129,8 @@ private val LINE = 2.dp
 
 /**
  * Windows Phone's list picker: a full-screen list of a setting's choices under its
- * name, the current one in the accent color. One tap picks and closes; back closes.
+ * name, the current one in the accent color. One tap picks and closes; back closes. A short
+ * list sits at the foot of the screen, in the thumb's reach; a long one fills it and scrolls.
  */
 @Composable
 fun ListPicker(
@@ -150,6 +152,7 @@ fun ListPicker(
     val list = rememberLazyListState((selected + 1 - PICKER_ABOVE).coerceAtLeast(0))
     LazyColumn(
         state = list,
+        verticalArrangement = Arrangement.Bottom,
         modifier =
             Modifier
                 .fillMaxSize()
