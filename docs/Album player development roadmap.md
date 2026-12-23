@@ -131,7 +131,8 @@ M5 brings the full library and the block queue to the car, which completes the o
 - [x] The browse tree with `albums`, `artists`, `playlists` and `queue` tabs, album grids, subtitles and artwork (JVM-tested; the emulator has no Google Play services, so the DHU check is the user's).
 - [x] Playable and browsable albums and playlists under the same queue rules.
 - [x] Custom commands, search that always answers, and rebuilding items from media IDs.
-- Setup help for builds not installed from the Play Store.
+- [x] Setup help for builds not installed from the Play Store (settings › android auto, shown when Android Auto is installed).
+- [x] SYS-2: the launcher icon is a white mark on black whatever the accent (the placeholder ring; the final mark is the 1.0 item).
 
 Closes: AUT-1 to AUT-9, SYS-2.
 
