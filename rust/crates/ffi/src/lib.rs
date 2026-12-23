@@ -2468,6 +2468,49 @@ mod tests {
         }
 
         #[test]
+        fn edits_that_cant_be_written_say_why_and_stay() {
+            let (app, _events, id) = album("unwritable", &[("01 One", 48_000, 100)]);
+            let root = std::env::temp_dir()
+                .join(format!("groovist-ffi-unwritable-{}", std::process::id()))
+                .join("no_backup/music/Band/2020 - Record");
+            let one = app.album_page(id).unwrap().unwrap().tracks[0].id;
+            app.set_write_files(true).unwrap();
+
+            // A field WAV's ID3 tag has no frame for: kept in the library, and said why.
+            let w = app
+                .edit_track(one, "MOOD_OF_THE_DAY", vec!["calm".into()])
+                .unwrap();
+            assert_eq!(
+                w,
+                edit::FileWrites {
+                    failed: 1,
+                    reason: Some(edit::WriteFailure::Unsupported)
+                }
+            );
+            // A written edit whose file has gone stays: there's nothing to put back into.
+            app.edit_track(one, "GENRE", vec!["Jazz".into()]).unwrap();
+            let moved = root.join("01 One.moved");
+            std::fs::rename(root.join("01 One.wav"), &moved).unwrap();
+            let w = app.revert_track(one, Some("GENRE".into())).unwrap();
+            assert_eq!(
+                w,
+                edit::FileWrites {
+                    failed: 1,
+                    reason: Some(edit::WriteFailure::Access)
+                }
+            );
+            std::fs::rename(&moved, root.join("01 One.wav")).unwrap();
+            let w = app.revert_track(one, None).unwrap();
+            assert_eq!(
+                w,
+                edit::FileWrites {
+                    failed: 0,
+                    reason: None
+                }
+            );
+        }
+
+        #[test]
         fn the_queue_screens_view() {
             let (app, _events, album) = album(
                 "queue view",
