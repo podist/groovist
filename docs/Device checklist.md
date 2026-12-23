@@ -41,11 +41,11 @@ ReplayGain and the equalizer:
 - [x] Settings → playback → equalizer opens the phone's equalizer, and its changes are heard (PLY-7).
 
 Signal path (album page → format line, while a track of the album plays; DET-4, DET-5):
-- [ ] Phone speaker: output "phone speaker", Android's rate as the phone's mixer rate.
-- [ ] Wired headphones (USB-C adapter): output "usb audio" with the adapter's name.
+- [x] Phone speaker: output "phone speaker", Android's rate as the phone's mixer rate.
+- [x] Wired headphones (USB-C adapter): output "usb audio" with the adapter's name.
 - [ ] Bluetooth: output "bluetooth" with the headphones' name; rate unknown.
 - [ ] Studio 24c with a 96 kHz file: output "usb audio · Studio 24c"; what Android says about the rate.
-- [ ] Plugging or unplugging an output while the details are open updates the signal path.
+- [x] Plugging or unplugging an output while the details are open updates the signal path.
 
 ## M4 Playlists, backup and restore
 
