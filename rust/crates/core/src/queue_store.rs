@@ -159,17 +159,15 @@ impl Db {
     }
 
     /// Queued song block `block` (track `track` when queued) as the library has it now: the
-    /// same track, else (its file renamed or moved: a new id) the one its saved row names,
-    /// by path or content hash. `None` if it's gone.
+    /// song its saved row names, by path or content hash (an id alone can't be trusted: one
+    /// freed by a removed file goes to the next file stored); `track` itself only for a block
+    /// not saved yet. `None` if it's gone.
     ///
     /// # Errors
     /// If SQLite fails.
     pub fn track_now(&self, block: u64, track: i64) -> Result<Option<NewBlock>, DbError> {
-        if let Some(b) = self.track_block(track)? {
-            return Ok(Some(b));
-        }
         let Some(&row) = self.saved_rows.get(&block) else {
-            return Ok(None);
+            return self.track_block(track);
         };
         match saved_blocks(&self.conn, Some(row))?.first() {
             Some(saved) => match self.track_of(&saved.album.anchor)? {
@@ -1391,7 +1389,17 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(db.track_now(id, song).unwrap().unwrap().tracks, [9000]);
+        // A block never saved: its track, if it's there.
         assert_eq!(db.track_now(999, song).unwrap(), None);
+        assert_eq!(db.track_now(999, 9000).unwrap().unwrap().tracks, [9000]);
+        // Its old id given to another file: not taken for it.
+        db.conn
+            .execute_batch(&format!(
+                "INSERT INTO library.track (id, folder, rel_path, size, mtime_ms, content_hash)
+                 VALUES ({song}, 'f', 'other.flac', 1, 1, x'00');"
+            ))
+            .unwrap();
+        assert_eq!(db.track_now(id, song).unwrap().unwrap().tracks, [9000]);
         let (loaded, _) = db.load_queue().unwrap();
         assert_eq!(loaded.blocks()[1].tracks, [9000]);
         // Gone: not loaded, and gone while queued.
