@@ -22,10 +22,10 @@ sealed interface PlayRequest {
         val artist: Long?,
     ) : PlayRequest
 
-    /** Playlist [playlist] from its track [start], replacing the current block (QUE-4). */
+    /** Playlist [playlist] from its entry [entry] (its start if null), replacing the current block (QUE-4). */
     data class Playlist(
         val playlist: Long,
-        val start: Int,
+        val entry: Long?,
     ) : PlayRequest
 
     /** `shuffle songs` or `shuffle albums` of playlist [playlist] (QUE-5, QUE-6). */
@@ -37,7 +37,7 @@ sealed interface PlayRequest {
 
 /**
  * Media ids: `track:<album>:<track>`, `albums:<id>,<id>…`, `shuffle:<songs|albums>:<artist>`,
- * `playlist:<id>:<start>`, `playlist-shuffle:<songs|albums>:<id>`.
+ * `playlist:<id>:<entry>`, `playlist-shuffle:<songs|albums>:<id>`.
  */
 private const val TRACK_PREFIX = "track:"
 private const val ALBUMS_PREFIX = "albums:"
@@ -53,7 +53,7 @@ internal fun PlayRequest.mediaId(): String =
         is PlayRequest.Album -> "$TRACK_PREFIX$album:${track ?: ""}"
         is PlayRequest.Albums -> ALBUMS_PREFIX + albums.joinToString(",")
         is PlayRequest.Shuffle -> "$SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:${artist ?: ""}"
-        is PlayRequest.Playlist -> "$PLAYLIST_PREFIX$playlist:$start"
+        is PlayRequest.Playlist -> "$PLAYLIST_PREFIX$playlist:${entry ?: ""}"
         is PlayRequest.PlaylistShuffle -> "$PLAYLIST_SHUFFLE_PREFIX${if (songs) SONGS else ALBUMS}:$playlist"
     }
 
@@ -96,8 +96,8 @@ internal fun parsePlayRequest(mediaId: String): PlayRequest? =
         mediaId.startsWith(PLAYLIST_PREFIX) -> {
             val parts = mediaId.removePrefix(PLAYLIST_PREFIX).split(':')
             val playlist = parts.takeIf { it.size == 2 }?.get(0)?.toLongOrNull() ?: return null
-            val start = parts[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
-            PlayRequest.Playlist(playlist, start)
+            val entry = parts[1].let { if (it.isEmpty()) null else it.toLongOrNull() ?: return null }
+            PlayRequest.Playlist(playlist, entry)
         }
         else -> null
     }

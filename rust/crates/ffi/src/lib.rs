@@ -892,11 +892,10 @@ impl App {
         self.with_player(0, |p| p.add(Source::Albums(albums)))
     }
 
-    /// `play` on playlist `id` (QUE-4): it replaces the current block, from its track
-    /// `start` (a tapped entry's first; its first if there's no such track).
-    pub fn play_playlist(&self, id: i64, start: u32) -> u64 {
-        let start = usize::try_from(start).unwrap_or(0);
-        self.with_player(0, |p| p.play_playlist(id, start))
+    /// `play` on playlist `id` (QUE-4): it replaces the current block, from entry `entry`
+    /// (a tapped one; its start if null, gone or missing).
+    pub fn play_playlist(&self, id: i64, entry: Option<i64>) -> u64 {
+        self.with_player(0, |p| p.play_playlist(id, entry))
     }
 
     /// `play next` on playlist `id` (QUE-2).
@@ -1394,6 +1393,12 @@ impl Store for LibraryStore {
     fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
         self.db()
             .playlist_block(id, seed)
+            .map_err(|e| e.to_string())
+    }
+
+    fn playlist_start(&self, id: i64, entry: i64) -> Result<Option<usize>, String> {
+        self.db()
+            .playlist_start(id, entry)
             .map_err(|e| e.to_string())
     }
 
@@ -2162,7 +2167,7 @@ mod tests {
             app.move_playlist_entries(p, vec![ids[1]], true).unwrap();
             assert_eq!(app.playlist_page(p).unwrap().unwrap().entries[0].id, ids[1]);
             // Played: one block, labelled with its name; then put next, added, shuffled.
-            app.play_playlist(p, 0);
+            app.play_playlist(p, None);
             let cmd = app.play_playlist_next(p);
             let cmd = cmd.max(app.add_playlist_to_queue(p));
             wait(&app, "queued", |s| s.last_command >= cmd);
@@ -2191,7 +2196,7 @@ mod tests {
                 (QueueBlockKind::Shuffle, "trip", 2)
             );
             // Removed and deleted; a queued playlist that's deleted keeps no name.
-            let cmd = app.play_playlist(p, 0);
+            let cmd = app.play_playlist(p, Some(ids[1]));
             wait(&app, "played", |s| s.last_command >= cmd);
             app.remove_playlist_entries(p, vec![ids[0]]).unwrap();
             app.delete_playlist(p).unwrap();

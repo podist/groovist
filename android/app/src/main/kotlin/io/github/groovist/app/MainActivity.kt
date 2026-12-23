@@ -22,6 +22,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -209,6 +210,9 @@ private fun Home(
     // Playlist edits, for every screen that makes them.
     val scope = rememberCoroutineScope()
     val playlists = remember(core) { Playlists(core, scope) }
+    // A scan can find or lose playlist entries.
+    val scan by scanner.state.collectAsState()
+    LaunchedEffect((scan as? ScanState.Done)?.generation) { playlists.refresh() }
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
     var saved by rememberSaveable { mutableStateOf("") }

@@ -74,6 +74,11 @@ class Playlists(
     var version by mutableIntStateOf(0)
         private set
 
+    /** The library changed (a scan): entries may have come or gone. */
+    fun refresh() {
+        version++
+    }
+
     /** Every playlist, by name; none if they can't be read. Blocking: call it off the main thread. */
     fun rows(): List<PlaylistRow> =
         try {
@@ -308,8 +313,6 @@ private fun Playlist(
             gone()
         }
     }
-    // Where each entry's tracks start in the playlist's block: missing ones have none.
-    val starts = page.entries.runningFold(0) { at, e -> at + if (e.missing) 0 else e.trackCount.toInt() }
     val playable = page.entries.any { !it.missing }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -341,7 +344,7 @@ private fun Playlist(
                 item(key = "head") {
                     if (playable) {
                         Action(stringResource(R.string.action_play), Modifier.padding(start = Space.margin)) {
-                            queueing.play(PlayRequest.Playlist(page.id, 0))
+                            queueing.play(PlayRequest.Playlist(page.id, null))
                         }
                     } else {
                         BasicText(
@@ -352,13 +355,13 @@ private fun Playlist(
                     }
                 }
                 val selecting = selected.isNotEmpty()
-                page.entries.forEachIndexed { i, entry ->
+                for (entry in page.entries) {
                     item(key = entry.id) {
                         val toggle = { selected = selected.toggled(entry.id) }
                         EntryRow(entry, entry.id in selected, selecting, toggle) {
                             when {
                                 selecting -> toggle()
-                                !entry.missing -> queueing.play(PlayRequest.Playlist(page.id, starts[i]))
+                                !entry.missing -> queueing.play(PlayRequest.Playlist(page.id, entry.id))
                             }
                         }
                     }

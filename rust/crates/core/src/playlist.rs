@@ -333,6 +333,27 @@ impl Db {
         }))
     }
 
+    /// Where entry `entry`'s tracks start in playlist `id`'s block (in order): the tracks of
+    /// the found entries before it. `None` if it isn't in the playlist or is missing.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn playlist_start(&self, id: i64, entry: i64) -> Result<Option<usize>, DbError> {
+        let mut at = 0;
+        for saved in self.saved_entries(id)? {
+            let found = self.find(&saved)?;
+            if saved.id == entry {
+                return Ok((!matches!(found, Found::Missing)).then_some(at));
+            }
+            at += match found {
+                Found::Album(album) => album_tracks(&self.conn, album)?.len(),
+                Found::Track(_) => 1,
+                Found::Missing => 0,
+            };
+        }
+        Ok(None)
+    }
+
     /// Playlist `id`'s entries as its page shows them.
     fn entries(&self, id: i64) -> Result<Vec<PlaylistEntry>, DbError> {
         let mut out = Vec::new();
@@ -680,6 +701,14 @@ mod tests {
                 albums: vec![false, true, true, true, true, true],
             }
         );
+        // Where each entry starts; none for one not in the playlist.
+        let ids: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
+        let starts: Vec<Option<usize>> = ids
+            .iter()
+            .map(|&e| db.playlist_start(p, e).unwrap())
+            .collect();
+        assert_eq!(starts, [Some(0), Some(1), Some(4)]);
+        assert_eq!(db.playlist_start(p, -1).unwrap(), None);
         // Shuffled entries: each album still whole and in order.
         let shuffled = db.playlist_block(p, Some(3)).unwrap().unwrap();
         assert_eq!(shuffled.tracks.len(), 6);
@@ -754,6 +783,7 @@ mod tests {
         db.regroup().unwrap();
         let e = db.playlist_page(p).unwrap().unwrap().entries;
         assert_eq!(e.len(), 2);
+        assert_eq!(db.playlist_start(p, e[0].id).unwrap(), None);
         assert!(e.iter().all(|e| e.missing && e.album_id.is_none()));
         assert_eq!((e[0].title.as_str(), e[0].artist.as_str()), ("Two", "Band"));
         assert_eq!((e[1].title.as_str(), e[1].is_album), ("t1", false));
