@@ -176,7 +176,6 @@ fun AlbumsPage(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             ListHead(
-                queueing,
                 current,
                 ascending,
                 next = {
@@ -212,13 +211,12 @@ internal val settingWrites = Mutex()
 private fun defaultAscending(sort: AlbumSort) = sort != AlbumSort.YEAR
 
 /**
- * Both shuffles of the library on the left; the current sort on the right: its name, which
+ * The current sort, on the right: its name, which
  * steps year → A–Z → artist (each in its default direction), and its arrow, which flips ↓
  * and ↑.
  */
 @Composable
 private fun ListHead(
-    queueing: Queueing,
     sort: AlbumSort,
     ascending: Boolean,
     next: () -> Unit,
@@ -244,7 +242,7 @@ private fun ListHead(
             .padding(start = Grid.left - 4.dp, end = Grid.right),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Shuffles(null, queueing, Modifier.weight(1f))
+        Spacer(Modifier.weight(1f))
         BasicText(
             label,
             style = Type.item,

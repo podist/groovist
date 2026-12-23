@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -93,35 +97,25 @@ internal fun SelectionBar(
     }
 }
 
-/** The list head's left side: `shuffle albums · shuffle songs` of [artist]'s, or the library (QUE-5, QUE-6). */
+/** `⋮` at the top right: `shuffle albums` and `shuffle songs` of [artist]'s, or the library (QUE-5, QUE-6). */
 @Composable
-fun Shuffles(
+fun ShuffleMenu(
     artist: Long?,
     queueing: Queueing,
     modifier: Modifier = Modifier,
 ) {
-    // Wraps at large font sizes rather than clipping: `shuffle songs` goes under.
-    FlowRow(modifier, itemVerticalAlignment = Alignment.CenterVertically) {
-        ShuffleLabel(stringResource(R.string.shuffle_albums)) { queueing.play(PlayRequest.Shuffle(songs = false, artist)) }
-        BasicText("·", style = Type.item.copy(color = Palette.secondary), modifier = Modifier.padding(horizontal = 2.dp))
-        ShuffleLabel(stringResource(R.string.shuffle_songs)) { queueing.play(PlayRequest.Shuffle(songs = true, artist)) }
+    var open by remember { mutableStateOf(false) }
+    // The menu drops from this box, under the button.
+    Box(modifier) {
+        MoreButton(Modifier) { open = true }
+        if (open) {
+            Menu(
+                listOf(
+                    stringResource(R.string.shuffle_albums) to { queueing.play(PlayRequest.Shuffle(songs = false, artist)) },
+                    stringResource(R.string.shuffle_songs) to { queueing.play(PlayRequest.Shuffle(songs = true, artist)) },
+                ),
+                inset = 0.dp,
+            ) { open = false }
+        }
     }
-}
-
-@Composable
-private fun ShuffleLabel(
-    label: String,
-    onClick: () -> Unit,
-) {
-    BasicText(
-        label,
-        style = Type.item,
-        maxLines = 1,
-        modifier =
-            Modifier
-                .heightIn(min = Space.touch)
-                .semantics { role = Role.Button }
-                .tiltPressable(onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 11.dp),
-    )
 }

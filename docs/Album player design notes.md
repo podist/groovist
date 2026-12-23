@@ -45,7 +45,7 @@ The accent is allowed for five things: progress, selection, focus, the playing t
 | Artist row image | 56 dp square, no rounded corners, on podist’s row reflection | Artist list |
 | Artist header | Full width, 4:3, darkened toward the bottom | Artist page |
 | Album art | Full width minus margins, beveled, on a 30% reflection (2 dp gap, fading out within 15% of its height) | Album page and now playing: the only reflections on covers |
-| List head | One line at 19 sp, 48 dp tall | Sort and shuffle line at the top of a list |
+| List head | One line at 19 sp, 48 dp tall | Sort line at the top of a list |
 
 The bevel and reflection values are starting points. Judge them on a real phone in daylight, as podist’s reflections were.
 
@@ -63,7 +63,7 @@ Every tappable thing shows the press, as Windows Phone's tilt effect did: it goe
 | Album row | 56 dp art, title at 24 sp, then “year · N tracks · length” in grey | Artist pages, playlists and the queue |
 | Track row | Number, title at 19 sp, length right-aligned in grey | The track artist shows in grey under the title only when it differs from the album artist |
 | Disc header | “disc 2” at 12 sp grey, lowercase | Only on multi-disc albums |
-| List head | One 19 sp line at the top of a list: `shuffle albums · shuffle songs` on the left, the sort on the right (in `albums`, only the current sort and its arrow, ↓ for descending or ↑ for ascending; on artist pages, the order toggle) | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
+| List head | One 19 sp line at the top of a list: the sort on the right (in `albums`, only the current sort and its arrow, ↓ for descending or ↑ for ascending; on artist pages, the order toggle). The shuffles are in `⋮` at the top right | The one exception to podist’s single 32 sp action style, like podist’s `select all` line |
 | Jump list | A full-screen grid of letters or decades, from a tap on a section header | Metro’s jump list. Empty letters or decades show in the disabled grey. Letters: `#`, A to Z, then any other letter the list has, four across. Decades: every decade from the oldest to the newest, then `no year` if there are undated albums, two across. A cell goes to the first header that files under it; an artist header files under its sort name’s letter, and `Various Artists` and `unknown artist` open no jump list. |
 | Format line | One grey line: “FLAC · 24-bit · 96 kHz” | Album page and now playing. A tap opens the details view. |
 | Signal path line | “decoded at 24-bit / 96 kHz · resampled to 48 kHz · USB DAC” | Details view and now playing, while something plays |
@@ -83,7 +83,7 @@ The library is home and everything else is one level deep, with predictive back.
   - **year** (default ↓): newest first by sort date (LIB-9), headed by each year that has albums; ↑ is oldest first. Undated albums come last either way, under `no year`. A year header opens a decade jump list.
   - **A–Z** (default ↑, A to Z; ↓ is Z to A): by title, case and accents ignored, headed by the title's first letter, with `#` (first in A to Z, last in Z to A) for every title starting with a digit or symbol. A letter header opens a letter jump list.
   - **artist** (default ↑, A to Z): grouped by album artist sort name (LIB-13), each group headed by the artist's name as tagged, compilations under `Various Artists`, and albums with no artist tag at all last under `unknown artist`; within a group, albums oldest first (a discography). The arrow flips the artists' order only. An artist header opens a letter jump list.
-  The list head shows only the current sort, on the right. Tapping its name steps to the next (year → A–Z → artist → year), in that sort's default direction; tapping the arrow flips the direction. The list head also holds both shuffles. Section headers are 34 sp Light.
+  The list head shows only the current sort, on the right. Tapping its name steps to the next (year → A–Z → artist → year), in that sort's default direction; tapping the arrow flips the direction. Both shuffles are in `⋮` at the top right, beside `search`, on every library page. Section headers are 34 sp Light.
 - **artists.** Album artists in alphabetical order by sort name, with letter headers that open a letter jump list. Artists who only appear on tracks are left out here; they are reachable from a track’s artist line.
 - **playlists.** Each playlist as a row: a 2×2 mosaic of its first four covers, its name, and “N items · length”. `new playlist` sits 40 dp below the list.
 
@@ -96,7 +96,7 @@ A `search` icon, pinned at the top left of the library, opens a search line fiel
 The artist’s name as a ghost title over an `albums · about` pivot. The page shows no artist image: the album covers carry it.
 
 - **Artist image** (in the `artists` list). In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
-- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists) and both shuffles, which apply to this artist only. Each album is a row: its 140 dp cover, the title at 24 sp (up to two lines), and “year · N tracks · length”. The order toggle sits on the right, as in `albums`.
+- **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists); both shuffles, which apply to this artist only, are in `⋮` at the top right. Each album is a row: its 140 dp cover, the title at 24 sp (up to two lines), and “year · N tracks · length”. The order toggle sits on the right, as in `albums`.
 - **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the bio, related artists and official links (see Online features).
 
 ### Album
@@ -122,7 +122,7 @@ The second page of the now playing sheet, a pivot with small headers `now playin
 
 A playlist holds entries of two kinds: whole albums and single tracks, in the order the user set. An album entry follows the album, so later tag fixes or added tracks show up in the playlist.
 
-- Opening a playlist shows its entries, a list head with both shuffles, and `play`. Editing uses the long-press selection, with `move up`, `move down` and `remove`.
+- Opening a playlist shows its entries, both shuffles in `⋮` at the top right, and `play`. Editing uses the long-press selection, with `move up`, `move down` and `remove`.
 - `shuffle albums` on a playlist shuffles its entries: album entries play whole and in order, track entries play alone.
 
 ### Details
@@ -365,7 +365,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Offline by default, online features opt-in and per action | No data collection; a library crawl would leak the library |
 | Tour dates as a link, not a feed | No open tour-date source meets the privacy and official-link rules |
 | Artist album counts in grey, not the accent | The accent marks things to act on; a total isn’t one |
-| A 19 sp list head for sort and shuffle | Long lists put bottom actions out of reach; it follows podist’s `select all` line |
+| A 19 sp list head for the sort; the shuffles in `⋮` at the top right (the user's choice, 2026-12-22: the list head was crowded) | Long lists put bottom actions out of reach; it follows podist’s `select all` line |
 | Staggered two-column album grid with reflections | Requested look; gives depth without shadows or cards |
 | Covers in the grid and lists get an edge light and bevel instead of a reflection; reflections stay on the album page and now playing | The user’s choice (2026-12-21) after trying reflection, bevel, scroll parallax, press tilt alone, a gyroscope lean, a light that followed the phone, and combinations on their phone: the reflection didn’t come across at grid size, and the gyroscope effects weren’t worth including |
 | Rust decoders for every format: symphonia, ruopus for Opus, rusty_aac for AAC; no FFmpeg | The user's choice (2026-12-21), after a bake-off against libopus and ffmpeg: both within float rounding of the references and hundreds of times faster than real time, where building FFmpeg for two codecs would weigh far more |

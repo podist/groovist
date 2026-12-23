@@ -401,9 +401,9 @@ private fun produceTrackFormat(
     return format?.let { formatText(it.codec, it.bitDepth, it.sampleRate) }
 }
 
-/** `⋮`: more for what's playing. */
+/** `⋮`: more for what's playing, or for a page (its shuffles). */
 @Composable
-private fun MoreButton(
+internal fun MoreButton(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
@@ -428,17 +428,21 @@ private fun ShrinkButton(onClick: () -> Unit) {
     }
 }
 
-/** A short menu dropping from the top right: text actions on black. Each closes it. */
+/**
+ * A short menu dropping from the top right: text actions on black. Each closes it. [inset] keeps
+ * it in from its parent's right edge.
+ */
 @Composable
-private fun Menu(
+internal fun Menu(
     actions: List<Pair<String, () -> Unit>>,
+    inset: Dp = Space.margin / 2,
     dismiss: () -> Unit,
 ) {
     Popup(alignment = Alignment.TopEnd, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
         // As wide as its longest action.
         Column(
             Modifier
-                .padding(top = Space.touch, end = Space.margin / 2)
+                .padding(top = Space.touch, end = inset)
                 .width(IntrinsicSize.Max)
                 .widthIn(min = MENU_WIDTH)
                 .background(Palette.background)
