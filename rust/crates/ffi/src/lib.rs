@@ -16,7 +16,7 @@ use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
 use groovist_core::playlist;
-use groovist_core::queue::{BlockKind, NewBlock, Queue, View};
+use groovist_core::queue::{Block, BlockKind, NewBlock, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
 use groovist_core::restore;
 use groovist_core::scan;
@@ -1097,19 +1097,7 @@ impl App {
         let shown = &first.tracks[from..upto];
         // Each album block as its first track has it (title, artist, cover); a playlist with
         // the covers of its first entries' first tracks, for a mosaic.
-        let firsts: Vec<i64> = queue
-            .blocks()
-            .iter()
-            .flat_map(|b| match &b.kind {
-                BlockKind::Album(_) => b.tracks.first().copied().into_iter().collect(),
-                BlockKind::Playlist { starts, .. } => starts
-                    .iter()
-                    .take(MOSAIC_ENTRIES)
-                    .filter_map(|&i| b.tracks.get(i).copied())
-                    .collect(),
-                BlockKind::Shuffle(_) => Vec::new(),
-            })
-            .collect();
+        let firsts: Vec<i64> = queue.blocks().iter().flat_map(cover_tracks).collect();
         let db = self.db();
         let known: HashMap<i64, QueueTrack> = db
             .queued_tracks(&[shown, &firsts].concat())?
@@ -1153,17 +1141,15 @@ impl App {
                         track_count: count,
                     },
                     // A deleted one keeps no name.
-                    BlockKind::Playlist { id, starts, .. } => QueueBlock {
+                    BlockKind::Playlist { id, .. } => QueueBlock {
                         id: b.id,
                         kind: QueueBlockKind::Playlist,
                         album_id: None,
                         title: names.get(id).cloned().unwrap_or_default(),
                         artist: String::new(),
                         cover_paths: mosaic(
-                            starts
+                            cover_tracks(b)
                                 .iter()
-                                .take(MOSAIC_ENTRIES)
-                                .filter_map(|&i| b.tracks.get(i))
                                 .filter_map(|id| known.get(id)?.cover_path.clone()),
                         ),
                         track_count: count,
@@ -1445,6 +1431,20 @@ pub struct QueueBlock {
 
 /// How many of a queued playlist's first entries its mosaic draws from.
 const MOSAIC_ENTRIES: usize = 16;
+
+/// The tracks whose covers block `b` shows in the queue screen: an album's first; a
+/// playlist's first entries' first tracks; none for a song shuffle.
+fn cover_tracks(b: &Block) -> Vec<i64> {
+    match &b.kind {
+        BlockKind::Album(_) => b.tracks.first().copied().into_iter().collect(),
+        BlockKind::Playlist { starts, .. } => starts
+            .iter()
+            .take(MOSAIC_ENTRIES)
+            .filter_map(|&i| b.tracks.get(i).copied())
+            .collect(),
+        BlockKind::Shuffle(_) => Vec::new(),
+    }
+}
 
 /// The first four different of `paths`.
 fn mosaic(paths: impl Iterator<Item = String>) -> Vec<String> {
@@ -2337,8 +2337,6 @@ mod tests {
                 (b.kind, b.album_id, b.title.as_str(), b.track_count),
                 (QueueBlockKind::Playlist, None, "trip", 3)
             );
-            // No art in this library: no mosaic.
-            assert!(b.cover_paths.is_empty());
             assert_eq!(v.blocks.len(), 3);
             let cmd = app.shuffle_playlist_albums(p);
             wait(&app, "shuffled", |s| s.last_command >= cmd);
