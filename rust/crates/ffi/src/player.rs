@@ -1708,7 +1708,8 @@ mod tests {
     #[test]
     fn held_while_files_are_written_it_lets_go_and_plays_on() {
         let (p, _events, shared) = player();
-        p.play_albums(vec![1], None);
+        // Album 5's long tracks: still on the first when held, however slow the run.
+        p.play_albums(vec![5], None);
         let cmd = p.play();
         wait(&p, "playing", |s| {
             s.last_command >= cmd && s.state == PlaybackState::Playing
@@ -1717,7 +1718,7 @@ mod tests {
         let held = p.state();
         // Nothing loaded: its decoders, and their files, are gone.
         assert_eq!(held.state, PlaybackState::Idle);
-        assert_eq!(now(&held), Some(11));
+        assert_eq!(now(&held), Some(51));
         let opens = shared.opened.lock().unwrap().len();
         // Commands wait for the write.
         let next = p.next();
@@ -1726,7 +1727,7 @@ mod tests {
         assert_eq!(shared.opened.lock().unwrap().len(), opens);
         p.unhold();
         let s = wait(&p, "on, then the next", |s| s.last_command >= next);
-        assert_ne!(now(&s), Some(11), "on past where it was");
+        assert_eq!(now(&s), Some(52), "on past where it was");
         wait(&p, "playing", |s| s.state == PlaybackState::Playing);
         // Not playing when held: it stays paused after.
         let cmd = p.pause();
