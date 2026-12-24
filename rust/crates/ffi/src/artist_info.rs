@@ -13,7 +13,6 @@ use crate::{App, AppError};
 pub enum ArtistLinkKind {
     Homepage,
     Bandcamp,
-    Store,
     Tickets,
 }
 
@@ -22,7 +21,6 @@ impl From<LinkKind> for ArtistLinkKind {
         match k {
             LinkKind::Homepage => Self::Homepage,
             LinkKind::Bandcamp => Self::Bandcamp,
-            LinkKind::Store => Self::Store,
             LinkKind::Tickets => Self::Tickets,
         }
     }

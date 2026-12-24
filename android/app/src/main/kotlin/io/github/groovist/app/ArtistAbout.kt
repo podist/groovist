@@ -183,7 +183,6 @@ private fun linkName(kind: ArtistLinkKind): String =
         when (kind) {
             ArtistLinkKind.HOMEPAGE -> R.string.artist_link_homepage
             ArtistLinkKind.BANDCAMP -> R.string.artist_link_bandcamp
-            ArtistLinkKind.STORE -> R.string.artist_link_store
             ArtistLinkKind.TICKETS -> R.string.artist_link_tickets
         },
     )
