@@ -200,7 +200,7 @@ The post-1.0 work centres on audiophile output, then broader format and metadata
 4. **More formats (LTR-4).** WavPack, APE and Musepack through FFmpeg.
 5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
 6. **AcoustID fallback (LTR-5)** for albums `update album info` can’t match, per album and opt-in.
-7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
+7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful. The user asked (2026-12-24) for an artist's concerts *near you, soon*; revisit if an open, keyless tour-date source appears. Checked 2026-12-24: MusicBrainz had no upcoming event for any of three artists (volunteers enter them after the fact); Bandsintown issues personal, approved keys and forbids passing its data on; Songkick and Ticketmaster need paid or commercial keys. “Near you” would also need a location, kept on the phone.
 8. **A sleep timer (the user's idea, 2026-12-22).** Set on a built-up queue, it slowly lowers the volume to silence, then pauses. Not yet scheduled: when, and whether it ends after a time or at the end of a track or block, are open.
 9. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
 
