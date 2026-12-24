@@ -11,7 +11,8 @@ use crate::net::NetError;
 use crate::{App, AppError, now_secs};
 
 /// The most candidates with the album's track count looked up to compare titles and
-/// lengths; it stops at the first sure one.
+/// lengths; it stops at the first that fits on both (more can't fit better). The one the
+/// album is tagged with is looked up too, wherever it is.
 const LOOKED_UP: usize = 8;
 
 /// A release that might be the album.
@@ -111,9 +112,11 @@ impl App {
         }
         let mut out = Vec::new();
         let mut looked_up = 0;
-        let mut sure = false;
+        let mut perfect = false;
+        let tagged = identity.mb_release_id.as_deref();
         for c in found {
-            let matched = if c.track_count == count && looked_up < LOOKED_UP && !sure {
+            let wanted = (looked_up < LOOKED_UP && !perfect) || tagged == Some(c.id.as_str());
+            let matched = if c.track_count == count && wanted {
                 looked_up += 1;
                 // One that can't be looked up is listed without its fit.
                 self.get(
@@ -127,7 +130,10 @@ impl App {
             } else {
                 None
             };
-            sure = sure || matched.as_ref().is_some_and(|m| m.sure);
+            perfect = perfect
+                || matched.as_ref().is_some_and(|m| {
+                    m.titles_matched == count && m.most_off_ms.is_some_and(|ms| ms <= mb::SURE_MS)
+                });
             out.push(FixCandidate {
                 id: c.id,
                 title: c.title,
@@ -333,6 +339,44 @@ pub(crate) mod tests {
             mtime_ms: 1,
         };
         app.db().store_track("f", &entry, &track).unwrap();
+    }
+
+    #[test]
+    fn lengths_choose_between_releases_whose_titles_all_match() {
+        let app = app_named("fix-lengths");
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://t".into(),
+        })
+        .unwrap();
+        store(&app, "A/1.flac", "one", "1");
+        store(&app, "A/2.flac", "two", "2");
+        app.regroup().unwrap();
+        let id = app
+            .albums(AlbumSort::Title, true)
+            .unwrap()
+            .into_iter()
+            .flat_map(|s| s.albums)
+            .next()
+            .unwrap()
+            .id;
+        // "far" is first and its titles match, but a later one fits on lengths too.
+        let f = fake(vec![
+            ok(SEARCH),
+            ok(&release("far", [190_000, 100_000])),
+            ok(&release("r1", [100_000, 100_000])),
+        ]);
+        app.set_fetcher(f.clone());
+        all_on(&app, "");
+        let c = app.fix_candidates(id, false).unwrap();
+        assert_eq!(c[0].id, "r1", "fits on both");
+        assert!(c[0].sure && c[1].sure, "both sure on titles");
+        assert_eq!(c[1].id, "far");
+        assert_eq!(
+            f.asked.lock().unwrap().len(),
+            3,
+            "searched, then both looked up"
+        );
     }
 
     #[test]
