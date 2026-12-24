@@ -198,7 +198,7 @@ impl App {
         if !proxy_ok(proxy) {
             return Ok(false);
         }
-        let db = self.db();
+        let mut db = self.db();
         let flag = |b: bool| if b { "1" } else { "0" };
         db.set_setting(net::ONLINE, flag(settings.online))?;
         db.set_setting(Feature::AlbumLookups.key(), flag(settings.album_lookups))?;

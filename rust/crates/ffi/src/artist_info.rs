@@ -108,18 +108,25 @@ impl App {
             (None, None) => None,
         };
         let Some(mbid) = mbid else {
+            self.keep_photo(&lookup.name, Photo::None)?;
             return Ok(Some(ArtistInfo::unknown()));
         };
         let body = self.get(Feature::ArtistInfo, &ai::artist_url(host, &mbid), refresh)?;
         let mb = ai::artist(&body)?;
-        let item = mb.wikidata.as_deref().and_then(|q| {
-            let body = self
+        // Wikidata's answer: none if it has no item; an error if it couldn't be had.
+        let item: Result<Option<ai::WikidataItem>, ()> = match mb.wikidata.as_deref() {
+            None => Ok(None),
+            Some(q) => self
                 .get(Feature::ArtistInfo, &ai::wikidata_url(q, &lang), refresh)
-                .ok()?;
-            ai::wikidata(&body, q, &lang).ok()
-        });
+                .ok()
+                .and_then(|body| ai::wikidata(&body, q, &lang).ok())
+                .map(Some)
+                .ok_or(()),
+        };
         let summary = item
             .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
             .and_then(|i| i.article.as_ref())
             .and_then(|(l, title)| {
                 let body = self
@@ -127,23 +134,19 @@ impl App {
                     .ok()?;
                 ai::summary(&body).ok().flatten()
             });
-        let photo = item
-            .as_ref()
-            .and_then(|i| i.image.as_deref())
-            .and_then(|file| self.photo(file, refresh));
-        // Kept for the artists list (ONL-5), where there's no local image: what was found,
-        // or none once Commons has no photo for it.
-        if let Some(p) = &photo {
-            if let Ok(hash) = self.art.store(&p.image) {
-                self.db()
-                    .set_artist_photo(&lookup.name, Some(&hash))
-                    .map_err(AppError::from)?;
-            }
-        } else if item.as_ref().is_some_and(|i| i.image.is_none()) {
-            self.db()
-                .set_artist_photo(&lookup.name, None)
-                .map_err(AppError::from)?;
-        }
+        let photo = match &item {
+            Err(()) => Photo::Failed,
+            Ok(item) => match item.as_ref().and_then(|i| i.image.as_deref()) {
+                None => Photo::None,
+                Some(file) => self.photo(file, refresh),
+            },
+        };
+        self.keep_photo(&lookup.name, photo.clone())?;
+        let item = item.ok().flatten();
+        let photo = match photo {
+            Photo::Found(p) => Some(p),
+            Photo::None | Photo::Failed => None,
+        };
         let links = ai::links(&mb, item.as_ref().and_then(|i| i.website.as_deref()));
         Ok(Some(ArtistInfo {
             found: true,
@@ -163,23 +166,58 @@ impl App {
     }
 }
 
+/// What artist photos found for an artist.
+#[derive(Clone)]
+enum Photo {
+    Found(ArtistPhoto),
+    /// It has none: no Wikidata item or image, or Commons has no such file.
+    None,
+    /// It couldn't be had (no answer, artist photos off): what's kept stays.
+    Failed,
+}
+
 impl App {
-    /// Commons file `file`'s thumbnail and credit, if artist photos are on and it can be
-    /// had.
-    fn photo(&self, file: &str, refresh: bool) -> Option<ArtistPhoto> {
-        let body = self
-            .get(Feature::ArtistPhotos, &ai::commons_url(file), refresh)
-            .ok()?;
-        let found = ai::commons(&body).ok()??;
-        let image = self
-            .get(Feature::ArtistPhotos, &found.thumb_url, refresh)
-            .ok()?;
-        Some(ArtistPhoto {
+    /// Commons file `file`'s thumbnail and credit.
+    fn photo(&self, file: &str, refresh: bool) -> Photo {
+        let Ok(body) = self.get(Feature::ArtistPhotos, &ai::commons_url(file), refresh) else {
+            return Photo::Failed;
+        };
+        let found = match ai::commons(&body) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Photo::None,
+            Err(_) => return Photo::Failed,
+        };
+        let Ok(image) = self.get(Feature::ArtistPhotos, &found.thumb_url, refresh) else {
+            return Photo::Failed;
+        };
+        Photo::Found(ArtistPhoto {
             image,
             author: found.author,
             licence: found.licence,
             page_url: found.page_url,
         })
+    }
+
+    /// Keeps, for the artists list (ONL-5), the photo found for the artist called `name`,
+    /// or forgets it if it has none. Done under one hold of the library: a regroup's prune
+    /// can't delete the thumbnail between its writing and its row, and artist photos
+    /// turned off meanwhile keep nothing.
+    fn keep_photo(&self, name: &str, photo: Photo) -> Result<(), AppError> {
+        let mut db = self.db();
+        let on = |key| -> Result<bool, AppError> { Ok(db.setting(key)?.as_deref() == Some("1")) };
+        let photos_on = on(groovist_core::net::ONLINE)?
+            && on(Feature::ArtistInfo.key())?
+            && on(Feature::ArtistPhotos.key())?;
+        match photo {
+            Photo::Found(p) if photos_on => {
+                if let Ok(hash) = self.art.store(&p.image) {
+                    db.set_artist_photo(name, Some(&hash))?;
+                }
+            }
+            Photo::None => db.set_artist_photo(name, None)?,
+            Photo::Found(_) | Photo::Failed => {}
+        }
+        Ok(())
     }
 }
 
@@ -300,6 +338,47 @@ mod tests {
         // photos go off.
         let shown = app.artists().unwrap()[0].image_path.clone().unwrap();
         assert!(std::path::Path::new(&shown).exists());
+        // Asked again: Commons not answering keeps it; Commons having no such file
+        // forgets it.
+        let again = |commons: Fetched| {
+            app.set_fetcher(fake(vec![
+                ok(&found()),
+                ok(&data("artist.json")),
+                ok(&data("wikidata.json")),
+                ok(&data("summary.json")),
+                commons,
+            ]));
+            app.artist_info(id, "en".into(), true).unwrap().unwrap()
+        };
+        let unreachable = Fetched {
+            status: 0,
+            location: None,
+            body: Vec::new(),
+        };
+        assert_eq!(again(unreachable).photo, None);
+        assert_eq!(
+            app.artists().unwrap()[0].image_path.as_deref(),
+            Some(shown.as_str())
+        );
+        assert_eq!(
+            again(ok(r#"{"query":{"pages":{"-1":{"missing":""}}}}"#)).photo,
+            None
+        );
+        assert_eq!(app.artists().unwrap()[0].image_path, None);
+        // Found again, then artist photos go off.
+        app.set_fetcher(fake(vec![
+            ok(&found()),
+            ok(&data("artist.json")),
+            ok(&data("wikidata.json")),
+            ok(&data("summary.json")),
+            ok(&data("commons.json")),
+            image(),
+        ]));
+        app.artist_info(id, "en".into(), true).unwrap().unwrap();
+        assert_eq!(
+            app.artists().unwrap()[0].image_path.as_deref(),
+            Some(shown.as_str())
+        );
         let mut s = app.online_settings().unwrap();
         s.artist_photos = false;
         assert!(app.set_online_settings(s).unwrap());
@@ -323,6 +402,23 @@ mod tests {
         assert_eq!((info.bio, info.photo), (None, None));
         assert_eq!(info.links.len(), 2);
         assert_eq!(f.asked.lock().unwrap().len(), 3, "nothing asked of Commons");
+    }
+
+    #[test]
+    fn photos_turned_off_meanwhile_keep_nothing() {
+        let (app, _) = library("artist-info-off-meanwhile");
+        all_on(&app, "");
+        let photo = ArtistPhoto {
+            image: picture(),
+            author: String::new(),
+            licence: String::new(),
+            page_url: String::new(),
+        };
+        let mut s = app.online_settings().unwrap();
+        s.artist_photos = false;
+        assert!(app.set_online_settings(s).unwrap());
+        app.keep_photo("band", Photo::Found(photo)).unwrap();
+        assert_eq!(app.artists().unwrap()[0].image_path, None);
     }
 
     #[test]
