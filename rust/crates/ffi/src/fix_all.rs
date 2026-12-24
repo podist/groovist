@@ -252,7 +252,7 @@ mod tests {
         store(&app, "A/2.flac", "two", "2");
         app.regroup().unwrap();
         let search = r#"{"releases":[
-          {"id":"r1","score":100,"title":"Hits","track-count":2,"artist-credit":[],"media":[]}
+          {"id":"r1","score":100,"title":"Hits","track-count":2,"artist-credit":[{"name":"band","joinphrase":"","artist":{"id":"a1","sort-name":"band"}}],"media":[]}
         ]}"#;
         app.set_fetcher(fake(vec![
             ok(search),
@@ -300,7 +300,7 @@ mod tests {
         store(&app, "A/2.flac", "two", "2");
         app.regroup().unwrap();
         let search = r#"{"releases":[
-          {"id":"r1","score":100,"title":"Hits","track-count":2,"artist-credit":[],"media":[]}
+          {"id":"r1","score":100,"title":"Hits","track-count":2,"artist-credit":[{"name":"band","joinphrase":"","artist":{"id":"a1","sort-name":"band"}}],"media":[]}
         ]}"#;
         // The cover: no answer (the app in the background).
         app.set_fetcher(fake(vec![

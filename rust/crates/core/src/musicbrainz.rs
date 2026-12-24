@@ -354,6 +354,51 @@ impl LocalTrack {
             .get(field)
             .map_or_else(String::new, |v| v.join("; "))
     }
+
+    /// Its title as matching sees it: its TITLE, else its file name as the library shows
+    /// it, less a leading track number (`01 - `, `1. `).
+    fn title(&self) -> String {
+        let title = crate::library::title_or_file_name(
+            self.tags.get("TITLE").and_then(|v| v.first()).cloned(),
+            &self.path,
+        );
+        if self.tags.contains_key("TITLE") {
+            return title;
+        }
+        let rest = title.trim_start_matches(|c: char| c.is_ascii_digit());
+        if rest.len() < title.len() {
+            rest.trim_start_matches(|c: char| c.is_whitespace() || "-._)".contains(c))
+                .to_owned()
+        } else {
+            title
+        }
+    }
+}
+
+/// The artists to search for an album by, in turn while no release fits: its album
+/// artist, then its tracks' most common artist if that's another (an album artist tag can
+/// be wrong), then none (the title alone).
+#[must_use]
+pub fn search_artists(album_artist: &str, tracks: &[LocalTrack]) -> Vec<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for t in tracks {
+        let artist = t.value("ARTIST");
+        if !artist.trim().is_empty() {
+            *counts.entry(artist).or_default() += 1;
+        }
+    }
+    let mut out = vec![album_artist.to_owned()];
+    if let Some((artist, _)) = counts
+        .into_iter()
+        .max_by_key(|(a, n)| (*n, std::cmp::Reverse(a.clone())))
+        && !artist.eq_ignore_ascii_case(album_artist)
+    {
+        out.push(artist);
+    }
+    if !album_artist.trim().is_empty() {
+        out.push(String::new());
+    }
+    out
 }
 
 /// One field of the album's, now and after the match.
@@ -401,17 +446,21 @@ pub const SURE_MS: u32 = 2000;
 /// a slip apart (one letter in five: "Reckless Abadon" is "Reckless Abandon").
 #[must_use]
 pub fn same_title(a: &str, b: &str) -> bool {
-    let plain = |s: &str| -> Vec<char> {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     let (a, b) = (plain(a), plain(b));
     if a.is_empty() || b.is_empty() {
         return a == b;
     }
     distance(&a, &b) <= a.len().max(b.len()) / 5
+}
+
+/// A title with only its letters and digits, lower case, less the word "version" (so
+/// "(Instrumental Version)" is "(instrumental)").
+fn plain(s: &str) -> Vec<char> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| *word != "version")
+        .flat_map(str::chars)
+        .collect()
 }
 
 /// The fewest single-letter changes that make `a` into `b` (Levenshtein).
@@ -440,7 +489,7 @@ fn fit(
     let titles = mine
         .iter()
         .zip(theirs)
-        .filter(|(t, (_, _, r))| same_title(&t.value("TITLE"), &r.title))
+        .filter(|(t, (_, _, r))| same_title(&t.title(), &r.title))
         .count();
     let most_off = mine
         .iter()
@@ -452,6 +501,79 @@ fn fit(
         u32::try_from(titles).unwrap_or(u32::MAX),
         std::cmp::Reverse(most_off),
     )
+}
+
+/// Tracks `mine` in the release's order by title: each of its tracks takes the one with
+/// its title (the same first, then a close one), and those left fill the rest in order.
+fn by_titles<'a>(
+    mine: &[&'a LocalTrack],
+    theirs: &[(u32, u32, &ReleaseTrack)],
+) -> Vec<&'a LocalTrack> {
+    let titles: Vec<String> = mine.iter().map(|t| t.title()).collect();
+    let mut taken = vec![false; mine.len()];
+    let mut slots: Vec<Option<usize>> = vec![None; theirs.len()];
+    for close in [false, true] {
+        let same = |a: &str, b: &str| {
+            if close {
+                same_title(a, b)
+            } else {
+                plain(a) == plain(b)
+            }
+        };
+        for (slot, (_, _, r)) in slots.iter_mut().zip(theirs) {
+            if slot.is_some() {
+                continue;
+            }
+            let found = titles
+                .iter()
+                .enumerate()
+                .find(|&(i, t)| !taken[i] && same(t, &r.title));
+            if let Some((i, _)) = found {
+                taken[i] = true;
+                *slot = Some(i);
+            }
+        }
+    }
+    let mut left = (0..mine.len()).filter(|&i| !taken[i]);
+    slots
+        .into_iter()
+        .filter_map(|slot| slot.or_else(|| left.next()))
+        .map(|i| mine[i])
+        .collect()
+}
+
+/// Tracks `mine` in the release's order by length, for files whose titles and numbers
+/// are both wrong: the closest pair of lengths first, and so on; those left (a release
+/// track with no length) fill the rest in order.
+fn by_lengths<'a>(
+    mine: &[&'a LocalTrack],
+    theirs: &[(u32, u32, &ReleaseTrack)],
+) -> Vec<&'a LocalTrack> {
+    let mut pairs: Vec<(u32, usize, usize)> = theirs
+        .iter()
+        .enumerate()
+        .filter_map(|(k, (_, _, r))| r.length_ms.map(|l| (k, l)))
+        .flat_map(|(k, l)| {
+            mine.iter()
+                .enumerate()
+                .map(move |(i, t)| (l.abs_diff(t.duration_ms), k, i))
+        })
+        .collect();
+    pairs.sort_unstable();
+    let mut taken = vec![false; mine.len()];
+    let mut slots: Vec<Option<usize>> = vec![None; theirs.len()];
+    for (_, k, i) in pairs {
+        if slots[k].is_none() && !taken[i] {
+            taken[i] = true;
+            slots[k] = Some(i);
+        }
+    }
+    let mut left = (0..mine.len()).filter(|&i| !taken[i]);
+    slots
+        .into_iter()
+        .filter_map(|slot| slot.or_else(|| left.next()))
+        .map(|i| mine[i])
+        .collect()
 }
 
 /// `s` as a field's values: none if it's empty.
@@ -506,6 +628,20 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
         if fit(&numbered, &theirs) >= fit(&mine, &theirs) {
             mine = numbered;
         }
+    }
+    // Or by title, if that fits better still: numbers and names can disagree with the
+    // release's order. Tracks whose titles don't match keep the order chosen so far.
+    let titled = by_titles(&mine, &theirs);
+    if fit(&titled, &theirs) > fit(&mine, &theirs) {
+        mine = titled;
+    }
+    // Or by length, when titles and numbers are no help: only if that makes every length
+    // fit and the order so far doesn't, so near-equal lengths can't swap right numbers.
+    let timed = by_lengths(&mine, &theirs);
+    let lengths_fit = |o: &[&LocalTrack]| fit(o, &theirs).1.0 <= SURE_MS;
+    if lengths_fit(&timed) && !lengths_fit(&mine) && fit(&timed, &theirs).0 >= fit(&mine, &theirs).0
+    {
+        mine = timed;
     }
     let (titles_matched, _) = fit(&mine, &theirs);
     let ids: Vec<i64> = mine.iter().map(|t| t.id).collect();
@@ -737,6 +873,97 @@ mod tests {
     }
 
     #[test]
+    fn tracks_pair_by_title_when_their_order_differs_from_the_release() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Numbered and named the other way round from the release.
+        let mut two = local(1, 1, 200_000, "Two");
+        two.path = "01 Two.flac".into();
+        let mut one = local(2, 2, 180_000, "One");
+        one.path = "02 One.flac".into();
+        let m = match_release(&[two, one], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 2, "One first, as the release has it");
+        assert_eq!(
+            (m.titles_matched, m.most_off_ms, m.sure),
+            (2, Some(0), true)
+        );
+    }
+
+    #[test]
+    fn tracks_with_wrong_titles_and_numbers_pair_by_length() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Titled and numbered as nothing on the release, in the wrong order.
+        let mut a = local(1, 1, 200_500, "Track 1");
+        a.path = "a.flac".into();
+        let mut b = local(2, 2, 179_000, "Track 2");
+        b.path = "b.flac".into();
+        let m = match_release(&[a, b], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 2, "the 3:00 file is the 3:00 track");
+        assert_eq!(
+            (m.titles_matched, m.most_off_ms, m.sure),
+            (0, Some(1000), true)
+        );
+    }
+
+    #[test]
+    fn lengths_dont_swap_right_numbers_for_a_hair() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Titles in another script; numbers right; lengths 2.5 s off at most.
+        let a = local(1, 1, 182_500, "ワン");
+        let b = local(2, 2, 199_000, "ツー");
+        let m = match_release(&[a.clone(), b.clone()], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 1, "numbers kept");
+        assert!(!m.sure);
+        // Only when lengths make it fit does their order win.
+        let m = match_release(
+            &[local(1, 1, 200_000, "ワン"), local(2, 2, 180_000, "ツー")],
+            &r,
+        )
+        .unwrap();
+        assert_eq!((m.tracks[0].track, m.sure), (2, true));
+    }
+
+    #[test]
+    fn a_track_with_no_title_is_matched_by_its_file_name() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        let mut one = local(1, 0, 150_000, "x");
+        one.tags.remove("TITLE");
+        one.path = "Hits/1. One.mp3".into();
+        let mut two = local(2, 0, 150_000, "x");
+        two.tags.remove("TITLE");
+        two.path = "Hits/02 - Two.mp3".into();
+        assert_eq!(
+            (one.title(), two.title()),
+            ("One".to_owned(), "Two".to_owned())
+        );
+        let m = match_release(&[two, one], &r).unwrap();
+        assert_eq!(
+            (m.titles_matched, m.sure),
+            (2, true),
+            "lengths are off, titles aren't"
+        );
+        assert_eq!(
+            m.tracks[0].title.0, "",
+            "the preview shows it has no title tag"
+        );
+    }
+
+    #[test]
+    fn a_wrong_album_artist_is_searched_past() {
+        let mut t = local(1, 1, 1, "x");
+        t.tags
+            .insert("ARTIST".into(), vec!["Third Eye Blind".into()]);
+        assert_eq!(
+            search_artists("Dopamine", &[t.clone()]),
+            ["Dopamine", "Third Eye Blind", ""]
+        );
+        assert_eq!(
+            search_artists("third eye blind", &[t]),
+            ["third eye blind", ""]
+        );
+        assert_eq!(search_artists("", &[]), [""]);
+    }
+
+    #[test]
     fn titles_match_through_spacing_punctuation_and_slips() {
         assert!(same_title("Rollercoaster", "Roller Coaster"));
         assert!(same_title(
@@ -752,6 +979,12 @@ mod tests {
         assert!(!same_title("One", "Two"));
         assert!(!same_title("", "One"));
         assert!(same_title("", "!"));
+        assert!(same_title(
+            "Tidal (Instrumental Version)",
+            "Tidal (instrumental)"
+        ));
+        assert!(!same_title("Diversion", "Di"), "only the word");
+        assert!(!same_title("Conversion", "Con"));
     }
 
     fn local(id: i64, number: u32, duration_ms: u32, title: &str) -> LocalTrack {
