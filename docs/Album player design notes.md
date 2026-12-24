@@ -346,7 +346,7 @@ An artist's `about`, with artist info on (ONL-5, OSS-3; provisional, 2026-12-24)
 
 ### Official links
 
-Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, purchase for mail-order, ticketing; ended ones left out) and Wikidata’s official website, each once, as `official site`, `Bandcamp`, `store` and `tickets`. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces (Amazon, eBay, Discogs, StubHub, Viagogo and others, matched on any part of the host), because the data is community-edited. Links open in the user’s browser.
+Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, ticketing; ended ones left out) and Wikidata’s official website, each once, as `official site`, `Bandcamp` and `tickets`. Not “purchase for mail-order”: it names any shop that sells the records by post (CDJapan for many artists), not the artist's own, and nothing tells them apart (the user's report, 2026-12-24); the official site and Bandcamp lead to the artist's own store. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces (Amazon, eBay, Discogs, StubHub, Viagogo and others, matched on any part of the host), because the data is community-edited. Links open in the user’s browser.
 
 ### Tour dates
 

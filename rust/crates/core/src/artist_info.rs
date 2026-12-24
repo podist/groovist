@@ -211,7 +211,6 @@ pub fn artist_url(host: &str, id: &str) -> String {
 pub enum LinkKind {
     Homepage,
     Bandcamp,
-    Store,
     Tickets,
 }
 
@@ -273,7 +272,8 @@ pub fn artist(body: &[u8]) -> Result<MbArtist, ParseError> {
             }
             "official homepage" => LinkKind::Homepage,
             "bandcamp" => LinkKind::Bandcamp,
-            "purchase for mail-order" => LinkKind::Store,
+            // Not "purchase for mail-order": it names any shop selling the records (CDJapan,
+            // HMV), not the artist's own, and MusicBrainz can't tell which is.
             "ticketing" => LinkKind::Tickets,
             _ => continue,
         };
@@ -766,12 +766,8 @@ mod tests {
                     "https://thirdeyeblind.bandcamp.com/".into()
                 ),
                 (LinkKind::Homepage, "http://thirdeyeblind.com/".into()),
-                (
-                    LinkKind::Store,
-                    "https://www.amazon.com/-/e/B000APXN9U".into()
-                ),
             ],
-            "ended links and other kinds left out"
+            "ended links, shops and other kinds left out"
         );
         let shown = links(&mb, Some("https://www.thirdeyeblind.com/"));
         let rows: Vec<(LinkKind, &str)> =
@@ -782,7 +778,7 @@ mod tests {
                 (LinkKind::Homepage, "thirdeyeblind.com"),
                 (LinkKind::Bandcamp, "thirdeyeblind.bandcamp.com"),
             ],
-            "Amazon blocked; Wikidata's website the homepage again"
+            "Wikidata's website the homepage again"
         );
         assert_eq!(tour_dates(&shown).unwrap().url, "http://thirdeyeblind.com/");
     }
