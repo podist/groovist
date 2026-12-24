@@ -360,7 +360,7 @@ fn load_albums(tx: &Transaction) -> Result<Vec<AlbumArt>, DbError> {
                 (SELECT unhex(value) FROM library.tag
                  WHERE track_id = t.id AND field = '~COVER' AND ord = 0)
          FROM library.album a JOIN library.track t ON t.album_id = a.id
-         ORDER BY a.id, t.disc, t.number IS NULL, t.number, t.rel_path",
+         ORDER BY a.id, t.disc, t.number IS NULL, t.number, t.rel_path COLLATE natural_order, t.rel_path",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {

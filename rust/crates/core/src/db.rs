@@ -79,6 +79,7 @@ impl Db {
     /// If `userdata.db` can't be opened or migrated, or `library.db` can't be created.
     pub fn open(userdata_dir: &Path, library_dir: &Path) -> Result<Self, DbError> {
         let conn = Connection::open(userdata_dir.join("userdata.db"))?;
+        natural_collation(&conn)?;
         // Set every time: the mode is stored in the file, and a file restored from another
         // build could be in WAL mode. Switching also folds any log into the file.
         conn.pragma_update(None, "journal_mode", "DELETE")?;
@@ -112,6 +113,7 @@ impl Db {
     /// Only if SQLite itself fails.
     pub fn open_in_memory() -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
+        natural_collation(&conn)?;
         conn.pragma_update(None, "foreign_keys", true)?;
         migrate(&conn, "main", USERDATA)?;
         conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
@@ -154,6 +156,13 @@ impl Db {
 }
 
 /// Attaches `library.db` at `path` as `library`, in WAL mode, and migrates it.
+/// `COLLATE natural_order`: numbers in names compare as numbers (`2 Song` before `10 Song`), so
+/// unnumbered tracks named by number play in order.
+fn natural_collation(conn: &Connection) -> Result<(), DbError> {
+    conn.create_collation("natural_order", crate::health::natural)?;
+    Ok(())
+}
+
 fn attach_library(conn: &Connection, path: &Path) -> Result<(), DbError> {
     conn.execute("ATTACH DATABASE ?1 AS library", [path.to_string_lossy()])?;
     // WAL: the scanner's writes don't block readers. Also the first read of the file, so a
