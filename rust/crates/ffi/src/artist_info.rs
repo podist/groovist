@@ -131,6 +131,19 @@ impl App {
             .as_ref()
             .and_then(|i| i.image.as_deref())
             .and_then(|file| self.photo(file, refresh));
+        // Kept for the artists list (ONL-5), where there's no local image: what was found,
+        // or none once Commons has no photo for it.
+        if let Some(p) = &photo {
+            if let Ok(hash) = self.art.store(&p.image) {
+                self.db()
+                    .set_artist_photo(&lookup.name, Some(&hash))
+                    .map_err(AppError::from)?;
+            }
+        } else if item.as_ref().is_some_and(|i| i.image.is_none()) {
+            self.db()
+                .set_artist_photo(&lookup.name, None)
+                .map_err(AppError::from)?;
+        }
         let links = ai::links(&mb, item.as_ref().and_then(|i| i.website.as_deref()));
         Ok(Some(ArtistInfo {
             found: true,
@@ -209,11 +222,19 @@ mod tests {
             .to_owned()
     }
 
+    /// A real picture: the photo is thumbnailed for the artists list.
+    fn picture() -> Vec<u8> {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
+        )
+        .unwrap()
+    }
+
     fn image() -> Fetched {
         Fetched {
             status: 200,
             location: None,
-            body: vec![0xff, 0xd8, 0xff],
+            body: picture(),
         }
     }
 
@@ -243,7 +264,7 @@ mod tests {
             Some("https://en.wikipedia.org/wiki/Third_Eye_Blind")
         );
         let photo = info.photo.as_ref().unwrap();
-        assert_eq!(photo.image, [0xff, 0xd8, 0xff]);
+        assert_eq!(photo.image, picture());
         assert_eq!(photo.licence, "CC BY-SA 4.0");
         let domains: Vec<&str> = info.links.iter().map(|l| l.domain.as_str()).collect();
         assert_eq!(domains, ["thirdeyeblind.com", "thirdeyeblind.bandcamp.com"]);
@@ -274,6 +295,15 @@ mod tests {
             "no answers left"
         );
         assert_eq!(app.artist_info(id + 100, "en".into(), false).unwrap(), None);
+
+        // The artists list shows the photo, having no image of its own, until artist
+        // photos go off.
+        let shown = app.artists().unwrap()[0].image_path.clone().unwrap();
+        assert!(std::path::Path::new(&shown).exists());
+        let mut s = app.online_settings().unwrap();
+        s.artist_photos = false;
+        assert!(app.set_online_settings(s).unwrap());
+        assert_eq!(app.artists().unwrap()[0].image_path, None);
     }
 
     #[test]

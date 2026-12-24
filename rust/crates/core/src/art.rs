@@ -268,7 +268,8 @@ impl Db {
             "SELECT cover FROM library.track WHERE cover IS NOT NULL
              UNION SELECT hash FROM library.image WHERE hash IS NOT NULL
              UNION SELECT unhex(value) FROM library.tag
-               WHERE field = '~COVER' AND unhex(value) IS NOT NULL",
+               WHERE field = '~COVER' AND unhex(value) IS NOT NULL
+             UNION SELECT hash FROM library.artist_photo",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)

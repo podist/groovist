@@ -59,6 +59,33 @@ fn is_mbid(s: &str) -> bool {
 }
 
 impl Db {
+    /// Keeps `hash`, the thumbnail of the photo artist info found for the artist called
+    /// `name`, for the artists list; none forgets it.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn set_artist_photo(&self, name: &str, hash: Option<&[u8]>) -> Result<(), DbError> {
+        match hash {
+            Some(h) => self.conn.execute(
+                "INSERT OR REPLACE INTO library.artist_photo (name, hash) VALUES (?1, ?2)",
+                rusqlite::params![name, h],
+            )?,
+            None => self
+                .conn
+                .execute("DELETE FROM library.artist_photo WHERE name = ?1", [name])?,
+        };
+        Ok(())
+    }
+
+    /// Forgets every artist photo (artist photos turned off).
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn forget_artist_photos(&self) -> Result<(), DbError> {
+        self.conn.execute("DELETE FROM library.artist_photo", [])?;
+        Ok(())
+    }
+
     /// What the library knows to find album artist `id` with; none if there's no such
     /// artist.
     ///

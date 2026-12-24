@@ -36,6 +36,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+/** Bumped when artist photos change, so the artists list shows them (ONL-5). */
+internal val artistPhotos = kotlinx.coroutines.flow.MutableStateFlow(0)
+
 private sealed interface Online {
     /** Artist info is off, or this build can't go online: only library facts (ONL-5). */
     data object Off : Online
@@ -87,6 +90,8 @@ internal fun ArtistOnline(
                 }
             }
     }
+    // A photo found (or gone) changes the artists list's picture.
+    LaunchedEffect(state) { if (state is Online.Found) artistPhotos.value++ }
     val context = LocalContext.current
     Column(Modifier.padding(top = Space.sectionGap)) {
         when (val s = state) {
