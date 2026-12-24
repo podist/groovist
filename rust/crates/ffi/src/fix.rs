@@ -86,9 +86,10 @@ impl App {
             return Ok(Vec::new());
         };
         let count = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
+        let host = self.musicbrainz_host()?;
         let body = self.get(
             Feature::AlbumLookups,
-            &mb::search_url(&identity.artist, &identity.title),
+            &mb::search_url(host, &identity.artist, &identity.title),
             refresh,
         )?;
         let found: Vec<Candidate> = mb::candidates(&body, count)?;
@@ -96,7 +97,7 @@ impl App {
             // Asked again: so is every release listed, and its cover, once opened.
             let db = self.db();
             for c in &found {
-                db.forget_cached(&mb::release_url(&c.id))
+                db.forget_cached(&mb::release_url(host, &c.id))
                     .map_err(AppError::from)?;
                 db.forget_cached(&mb::front_cover_url(&c.id))
                     .map_err(AppError::from)?;
@@ -106,11 +107,15 @@ impl App {
         for (i, c) in found.into_iter().enumerate() {
             let most_off_ms = if i < LOOKED_UP && c.track_count == count {
                 // One that can't be looked up is listed without its lengths.
-                self.get(Feature::AlbumLookups, &mb::release_url(&c.id), refresh)
-                    .ok()
-                    .and_then(|body| mb::release(&body).ok())
-                    .and_then(|release| mb::match_release(&tracks, &release))
-                    .and_then(|m| m.most_off_ms)
+                self.get(
+                    Feature::AlbumLookups,
+                    &mb::release_url(host, &c.id),
+                    refresh,
+                )
+                .ok()
+                .and_then(|body| mb::release(&body).ok())
+                .and_then(|release| mb::match_release(&tracks, &release))
+                .and_then(|m| m.most_off_ms)
             } else {
                 None
             };
@@ -224,7 +229,8 @@ impl App {
     /// Album `album` matched against release `release` (its kept answer, if any), and
     /// whether the release has a front cover.
     fn fix_match(&self, album: i64, release: &str) -> Result<Option<(Match, bool)>, NetError> {
-        let body = self.get(Feature::AlbumLookups, &mb::release_url(release), false)?;
+        let url = mb::release_url(self.musicbrainz_host()?, release);
+        let body = self.get(Feature::AlbumLookups, &url, false)?;
         let release = mb::release(&body)?;
         let tracks = self.db().local_tracks(album).map_err(AppError::from)?;
         Ok(mb::match_release(&tracks, &release).map(|m| (m, release.front)))

@@ -11,9 +11,6 @@ use serde::Deserialize;
 use crate::db::{Db, DbError};
 use crate::group::number;
 
-/// The web service's root.
-const ROOT: &str = "https://musicbrainz.org/ws/2/release";
-
 /// MusicBrainz's Various Artists, whose releases are compilations.
 const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
 
@@ -202,22 +199,26 @@ fn phrase(s: &str) -> String {
     out
 }
 
-/// The search for releases called `title` by `artist` (empty: any artist). It sends only
-/// those two (PRV-3).
+/// The search, at `MusicBrainz` server `host`, for releases called `title` by `artist`
+/// (empty: any artist). It sends only those two (PRV-3).
 #[must_use]
-pub fn search_url(artist: &str, title: &str) -> String {
+pub fn search_url(host: &str, artist: &str, title: &str) -> String {
     let mut query = format!("release:{}", phrase(title));
     if !artist.trim().is_empty() {
         let _ = write!(query, " AND artist:{}", phrase(artist));
     }
-    format!("{ROOT}/?query={}&limit=25&fmt=json", encode(&query))
+    format!(
+        "https://{host}/ws/2/release/?query={}&limit=25&fmt=json",
+        encode(&query)
+    )
 }
 
-/// Release `id`'s lookup, with its tracks, credits and release group.
+/// Release `id`'s lookup at `MusicBrainz` server `host`, with its tracks, credits and
+/// release group.
 #[must_use]
-pub fn release_url(id: &str) -> String {
+pub fn release_url(host: &str, id: &str) -> String {
     format!(
-        "{ROOT}/{}?inc=recordings+artist-credits+release-groups&fmt=json",
+        "https://{host}/ws/2/release/{}?inc=recordings+artist-credits+release-groups&fmt=json",
         encode(id)
     )
 }
@@ -591,12 +592,12 @@ mod tests {
     #[test]
     fn searches_send_only_the_artist_and_title() {
         assert_eq!(
-            search_url("AC/DC", "Back \"in\" Black"),
+            search_url("musicbrainz.org", "AC/DC", "Back \"in\" Black"),
             "https://musicbrainz.org/ws/2/release/?query=release%3A%22Back%20%5C%22in%5C%22%20Black%22%20AND%20artist%3A%22AC%2FDC%22&limit=25&fmt=json"
         );
-        assert!(!search_url(" ", "X").contains("artist"));
+        assert!(!search_url("musicbrainz.org", " ", "X").contains("artist"));
         assert_eq!(
-            release_url("r1"),
+            release_url("musicbrainz.org", "r1"),
             "https://musicbrainz.org/ws/2/release/r1?inc=recordings+artist-credits+release-groups&fmt=json"
         );
     }

@@ -72,6 +72,10 @@ internal fun OnlineSection(
             stringResource(R.string.online_feature_value, onOff(s.albumLookups), stringResource(R.string.online_albums_sends)),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
         if (s.albumLookups) {
+            SettingRow(
+                stringResource(R.string.online_server),
+                stringResource(if (s.mirror) R.string.online_server_mirror else R.string.online_server_musicbrainz),
+            ) { store(s.copy(mirror = !s.mirror)) }
             SettingRow(stringResource(R.string.fix_all), stringResource(R.string.fix_all_value), onClick = openFixAll)
         }
         SettingRow(

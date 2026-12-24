@@ -13,6 +13,15 @@ pub const ONLINE: &str = "online";
 /// Where requests go through, if anywhere: `socks://host:port` or `http://host:port` (PRV-7).
 pub const PROXY: &str = "proxy";
 
+/// `MusicBrainz` itself.
+pub const MUSICBRAINZ: &str = "musicbrainz.org";
+
+/// `VideoLAN`'s `MusicBrainz` mirror, used instead if [`MIRROR`] is `"1"` (decisions table).
+pub const VIDEOLAN_MIRROR: &str = "mb.videolan.org";
+
+/// Whether album lookups go to [`VIDEOLAN_MIRROR`] rather than [`MUSICBRAINZ`].
+pub const MIRROR: &str = "musicbrainz_mirror";
+
 /// How many requests the log keeps.
 const LOG_KEPT: i64 = 1000;
 
@@ -40,7 +49,7 @@ impl Feature {
     #[must_use]
     pub fn allows(self, host: &str) -> bool {
         match self {
-            Self::AlbumLookups => host == "musicbrainz.org",
+            Self::AlbumLookups => host == MUSICBRAINZ || host == VIDEOLAN_MIRROR,
             Self::Covers => {
                 host == "coverartarchive.org"
                     || host == "archive.org"
@@ -175,6 +184,8 @@ mod tests {
     fn each_feature_asks_only_its_hosts() {
         use Feature::{AlbumLookups, Covers};
         assert!(AlbumLookups.allows("musicbrainz.org"));
+        assert!(AlbumLookups.allows("mb.videolan.org"));
+        assert!(!Covers.allows("mb.videolan.org"));
         assert!(!AlbumLookups.allows("coverartarchive.org"));
         assert!(Covers.allows("coverartarchive.org"));
         assert!(Covers.allows("ia800503.us.archive.org"));
