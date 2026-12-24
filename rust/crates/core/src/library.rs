@@ -264,8 +264,10 @@ fn shared<T: PartialEq + Clone>(mut items: impl Iterator<Item = Option<T>>) -> O
 }
 
 /// An album's play order, for `ORDER BY` over `library.track t`: by disc, then track
-/// number (unnumbered last), then path. The album page and the queue share it.
-pub(crate) const ALBUM_ORDER: &str = "coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path";
+/// number (unnumbered last), then path, numbers in it as numbers (`2 …` before `10 …`).
+/// The album page and the queue share it.
+pub(crate) const ALBUM_ORDER: &str =
+    "coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path COLLATE natural_order";
 
 impl Db {
     /// An album's page, or none if there's no such album (a rescan removed it).
@@ -1111,6 +1113,23 @@ mod tests {
         // An untitled track is found by its file name.
         assert_eq!(db.search("3").unwrap().tracks[0].title, "3");
         assert_eq!(db.search("  ").unwrap(), SearchResults::default());
+    }
+
+    #[test]
+    fn unnumbered_tracks_play_in_their_names_number_order() {
+        let mut db = Db::open_in_memory().unwrap();
+        for name in ["10. Ten", "2. Two", "1. One"] {
+            album(
+                &mut db,
+                &format!("Band - Record/{name}.mp3"),
+                &[("ARTIST", "Band"), ("ALBUM", "Record")],
+            );
+        }
+        db.regroup().unwrap();
+        let id = db.albums(AlbumSort::Title, true).unwrap()[0].albums[0].id;
+        let page = db.album_page(id).unwrap().unwrap();
+        let titles: Vec<&str> = page.tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["1. One", "2. Two", "10. Ten"], "not 1, 10, 2");
     }
 
     #[test]
