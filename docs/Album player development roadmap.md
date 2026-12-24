@@ -159,8 +159,8 @@ Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL
 **Exit criteria**
 
 - [x] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original. (2026-12-23: one file of each format in the unit tests, and all 177 files of a copy of the test library, whose audio decodes the same afterwards; values that don't read back put the file back byte for byte. On the emulator, a FLAC took a genre and its revert through the document provider.)
-- [ ] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log.
-- [ ] `update album info` matches at least 9 of 10 albums from a sample of the user’s own library (target).
+- [x] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log. (2026-12-23, emulator: the app's sockets, sampled every second from `/proc/net` by its uid, over a pass with online off (browsing, `update album info` twice, playback, a rescan, library health): none, and the request log unchanged; `update all album info` isn't offered. With it on, each lookup added its requests to the log and the app's one connection went to the host they name. The only network code is the standard flavour's `Network.kt`, reached only through `App::get`, which logs every request; netstats was no witness, as it didn't count even the logged lookups.)
+- [x] `update album info` matches at least 9 of 10 albums from a sample of the user’s own library (target). (2026-12-23: 50 of the user's 54 albums match surely, all of those MusicBrainz has; the other four aren't in it (The Danger O's, Heaven's Gate 3-16) or are partial (two August Burns Red albums of one and two tracks). The user then updated the whole library.)
 
 ## M7 Artist info
 
