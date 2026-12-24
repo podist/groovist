@@ -174,7 +174,7 @@ fn credit(parts: &[CreditJson]) -> Credit {
 }
 
 /// `s` percent-encoded for a query string.
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -187,7 +187,7 @@ fn encode(s: &str) -> String {
 }
 
 /// `s` as a quoted search phrase.
-fn phrase(s: &str) -> String {
+pub(crate) fn phrase(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         if c == '"' || c == '\\' {

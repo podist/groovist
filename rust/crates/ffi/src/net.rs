@@ -91,6 +91,10 @@ pub struct OnlineSettings {
     pub online: bool,
     pub album_lookups: bool,
     pub covers: bool,
+    /// An artist's `about`: bio and links (ONL-5, ONL-7).
+    pub artist_info: bool,
+    /// An artist's photo (ONL-5).
+    pub artist_photos: bool,
     /// `socks://host:port` or `http://host:port`; empty: none.
     pub proxy: String,
     /// Album lookups go to `VideoLAN`'s `MusicBrainz` mirror, not `MusicBrainz` itself.
@@ -173,6 +177,8 @@ impl App {
             online: on(net::ONLINE)?,
             album_lookups: on(Feature::AlbumLookups.key())?,
             covers: on(Feature::Covers.key())?,
+            artist_info: on(Feature::ArtistInfo.key())?,
+            artist_photos: on(Feature::ArtistPhotos.key())?,
             proxy: db.setting(net::PROXY)?.unwrap_or_default(),
             mirror: on(net::MIRROR)?,
         })
@@ -197,6 +203,8 @@ impl App {
         db.set_setting(net::ONLINE, flag(settings.online))?;
         db.set_setting(Feature::AlbumLookups.key(), flag(settings.album_lookups))?;
         db.set_setting(Feature::Covers.key(), flag(settings.covers))?;
+        db.set_setting(Feature::ArtistInfo.key(), flag(settings.artist_info))?;
+        db.set_setting(Feature::ArtistPhotos.key(), flag(settings.artist_photos))?;
         db.set_setting(net::PROXY, proxy)?;
         db.set_setting(net::MIRROR, flag(settings.mirror))?;
         Ok(true)
@@ -234,6 +242,8 @@ impl App {
         let on = match feature {
             Feature::AlbumLookups => settings.album_lookups,
             Feature::Covers => settings.covers,
+            Feature::ArtistInfo => settings.artist_info,
+            Feature::ArtistPhotos => settings.artist_photos,
         };
         if !(settings.online && on) {
             return Err(NetError::Off);
@@ -369,6 +379,8 @@ pub(crate) mod tests {
             online: true,
             album_lookups: true,
             covers: true,
+            artist_info: true,
+            artist_photos: true,
             proxy: proxy.to_owned(),
             mirror: false,
         };

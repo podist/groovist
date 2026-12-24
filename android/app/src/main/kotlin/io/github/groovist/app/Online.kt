@@ -76,16 +76,33 @@ internal fun OnlineSection(
             ),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
         if (s.albumLookups) {
-            SettingRow(
-                stringResource(R.string.online_server),
-                stringResource(if (s.mirror) R.string.online_server_mirror else R.string.online_server_musicbrainz),
-            ) { store(s.copy(mirror = !s.mirror)) }
             SettingRow(stringResource(R.string.fix_all), stringResource(R.string.fix_all_value), onClick = openFixAll)
         }
         SettingRow(
             stringResource(R.string.online_covers),
             stringResource(R.string.online_feature_value, onOff(s.covers), stringResource(R.string.online_covers_sends)),
         ) { store(s.copy(covers = !s.covers)) }
+        SettingRow(
+            stringResource(R.string.online_artists),
+            stringResource(
+                R.string.online_feature_value,
+                onOff(s.artistInfo),
+                stringResource(R.string.online_artists_sends, server(s.mirror)),
+            ),
+        ) { store(s.copy(artistInfo = !s.artistInfo)) }
+        if (s.artistInfo) {
+            SettingRow(
+                stringResource(R.string.online_photos),
+                stringResource(R.string.online_feature_value, onOff(s.artistPhotos), stringResource(R.string.online_photos_sends)),
+            ) { store(s.copy(artistPhotos = !s.artistPhotos)) }
+        }
+        // Album lookups and artist info both ask it.
+        if (s.albumLookups || s.artistInfo) {
+            SettingRow(
+                stringResource(R.string.online_server),
+                stringResource(if (s.mirror) R.string.online_server_mirror else R.string.online_server_musicbrainz),
+            ) { store(s.copy(mirror = !s.mirror)) }
+        }
         SettingRow(
             stringResource(R.string.online_proxy),
             s.proxy.ifEmpty { stringResource(R.string.online_proxy_none) },

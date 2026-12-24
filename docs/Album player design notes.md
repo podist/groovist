@@ -97,7 +97,7 @@ The artist’s name as a ghost title over an `albums · about` pivot. The page s
 
 - **Artist image** (in the `artists` list). In order: an `artist.jpg` (or `artist.png`) in a folder at or above the artist’s album folders, up to the picked folder, whose albums all share that album artist; then, only with online artist info turned on, the Wikidata image from Wikimedia Commons with its credit; otherwise a 2×2 mosaic of the artist’s four newest covers, or its one cover when it has fewer than four, or the no-cover placeholder with the artist’s name.
 - **albums.** Releases grouped by type with lowercase section headers (`albums`, `eps`, `singles`, `live`, `compilations`, `appears on`), each in the chosen order. The list head carries the order toggle (`oldest first ↑`, the default, or `newest first ↓`, remembered across artists); both shuffles, which apply to this artist only, are in `⋮` at the top right. Each album is a row: its 140 dp cover, the title at 24 sp (up to two lines), and “year · N tracks · length”. The order toggle sits on the right, as in `albums`.
-- **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the bio, related artists and official links (see Online features).
+- **about.** Offline, it shows what the library knows: album count, years active in the library, total length, counting the artist's own albums and not the compilations it appears on. With online artist info on, it adds the photo, the bio and official links (see Artist info).
 
 ### Album
 
@@ -304,7 +304,7 @@ Every online feature is off until the user turns it on, and even then a request 
 - **Rust decides, Android fetches.** The core checks every rule (the switches, the hosts, MusicBrainz's one request a second, redirects, the cache, the log) and hands Kotlin one checked URL at a time; Kotlin fetches it with the platform's own HTTP, TLS and certificates, follows no redirect and returns the answer. Any failure there is "no answer". The offline flavour (PRV-8) has no fetcher, so it can't ask at all, and settings show no online section.
 - **Cached.** Answers are kept in `library.db` until the user taps `search again`, so each item is looked up once. A busy answer from MusicBrainz (503: its limits, or its search overloaded) is asked again up to four times, after 1, 2, 4 and 8 seconds.
 - **Visible.** Settings → online → request log lists every request the app has made: time, host, what it asked for and the answer (the last 1,000). It lives in `library.db`, which isn't backed up, so it never leaves the phone. (Provisional: in settings → online until the about page is built, last.)
-- **MusicBrainz server.** Album lookups go to musicbrainz.org, one request a second as it asks, or, if the user picks it in settings › online, to VideoLAN's mirror of it (mb.videolan.org, the same web service, kept up to date by VideoLAN), at four a second: it states no limit, and four is polite. Only the server picked is asked, redirects included, and settings name it as where the artist and title go. Answers are kept per server, so switching asks again.
+- **MusicBrainz server.** Album lookups and artist info go to musicbrainz.org, one request a second as it asks, or, if the user picks it in settings › online, to VideoLAN's mirror of it (mb.videolan.org, the same web service, kept up to date by VideoLAN), at four a second: it states no limit, and four is polite. Only the server picked is asked, redirects included, and settings name it as where the artist and title go. Answers are kept per server, so switching asks again.
 - **Routable.** An optional proxy setting (`socks://host:port` or `http://host:port`) sends every request through Orbot or another local proxy; with SOCKS the proxy looks the host up too.
 
 ### Features
@@ -313,9 +313,8 @@ Every online feature is off until the user turns it on, and even then a request 
 | --- | --- | --- |
 | Album lookups | MusicBrainz search and release lookups | Album artist, album title, then a release ID |
 | Cover art | Cover Art Archive, whose images the Internet Archive serves | A MusicBrainz release ID |
-| Artist info | MusicBrainz artist, then Wikidata, then the Wikipedia summary | Artist name or ID, then a Wikidata ID and article title |
+| Artist info | MusicBrainz artist (from the server picked), then Wikidata, then the Wikipedia summary | The artist's MusicBrainz ID, or its name and an album title; then a Wikidata ID and an article title |
 | Artist images | Wikimedia Commons (the Wikidata image) | A file name |
-| Related artists | MusicBrainz relationships, ListenBrainz similar artists | A MusicBrainz artist ID |
 
 The bio shows its source and CC BY-SA licence. Artist images show their Commons credit.
 
@@ -337,13 +336,17 @@ The bio shows its source and CC BY-SA licence. Artist images show their Commons 
 - **Review:** the screen shows progress (`looking up albums: 12 of 140`) and the list: matches, the sure ones checked and the rest not (tap to change), then albums with no match. Albums MusicBrainz couldn't be asked about are counted; looking up again redoes them, the rest come from kept answers.
 - **Apply** fixes the checked albums one by one, each with the release's front cover if it has one; an album whose cover can't be had now (Android cuts the network of an app in the background) isn't applied and stays listed, to apply again (the user's choice: every match's cover replaces the album's), written to the files if that's on; applied ones leave the list.
 
-### Related artists
+### Artist info
 
-Two lists, labelled differently. **related** comes from MusicBrainz relationships: members, groups, side projects and collaborators. **similar** comes from ListenBrainz and is based on listening data. An artist in the library opens its library page; one that isn’t opens an `about` view with its links. ListenBrainz’s similar-artist endpoint is experimental, so the list is hidden when it fails.
+An artist's `about`, with artist info on (ONL-5, OSS-3; provisional, 2026-12-24), asks when the page is first shown, once, and keeps the answers until `search again`:
+
+- **Which artist:** the MusicBrainz artist ID most of its albums carry (`update album info` writes it), counting only albums it alone is the album artist of; else a MusicBrainz search for its newest album by title and its name, taking the artist credited on a release group of that title, so a common name can't find someone else. MusicBrainz knowing neither: "MusicBrainz doesn't know this artist".
+- **Then** the artist with its links from MusicBrainz, its Wikidata item (Wikipedia article, image, official website), the Wikipedia summary in the phone's language (English if there's no article in it), and, with artist photos on (a switch of its own, under artist info), the Commons image's 640 px thumbnail and its author and licence. Commons' tracking parameters are taken off the thumbnail's address. Only MusicBrainz failing fails the page; the bio, photo and links each come if they can.
+- **Shown:** the library facts, then the photo with “photo: author · licence” under it (a tap opens its Commons page), the summary with “from Wikipedia · CC BY-SA 4.0 · tap to read the article”, the links, `tour dates`, and `search again`.
 
 ### Official links
 
-Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, purchase for mail-order, ticketing) and Wikidata’s official website. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces, because the data is community-edited. Links open in the user’s browser.
+Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, purchase for mail-order, ticketing; ended ones left out) and Wikidata’s official website, each once, as `official site`, `Bandcamp`, `store` and `tickets`. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces (Amazon, eBay, Discogs, StubHub, Viagogo and others, matched on any part of the host), because the data is community-edited. Links open in the user’s browser.
 
 ### Tour dates
 
@@ -439,6 +442,8 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | `update all album info` in settings: albums with gaps looked up in the background into a review list, the one batch lookup PRV-3 allows, started by the user, sure matches checked, every applied match with its release's cover (2026-12-23) | The user's request and choices; `update album info` alone is too slow for a whole library |
 | VideoLAN's MusicBrainz mirror (mb.videolan.org) as an optional server for album lookups, at four requests a second (PRV-5, 2026-12-23) | The user's call: MusicBrainz's one a second, and its overloaded search, make `update all album info` slow; the mirror answered every request in about 0.6 s. Off by default; it isn't advertised as a public service, so it stays a choice |
 | `update album info` and `update all album info`, not “fix” (2026-12-23) | The user's call: it never touches the audio, only the info about it, and most people don't know “tags” or “metadata”, so the labels say album info |
+| No related or similar artists on the `about` page (ONL-6 dropped, 2026-12-24) | The user's choice: the bio, photo and official links were wanted; the related lists came from the web-chat draft |
+| An artist is found by its tagged MusicBrainz ID, else through one of its albums (provisional, 2026-12-24) | A name search alone finds the wrong artist for common names; the album search credits the right one, and `update album info` writes the ID for next time |
 | A written edit can be reverted for a limited time (30 days, provisional): revert writes the old values back; after that the file's values stand (MET-4, MET-5) (2026-12-23) | The user's choice: reverting a write, such as a wrong cover, matters soon after it, not forever. The old text values are the edit's stored original; a written cover's old image will be kept for the same window. The safety copy for the re-read check is temporary (the whole file, deleted after each write), also the user's choice |
 
 ## Sources

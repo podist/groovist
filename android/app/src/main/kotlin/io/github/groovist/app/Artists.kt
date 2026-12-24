@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -236,7 +238,7 @@ fun ArtistScreen(
             )
         is LoadedArtist.Page ->
             ArtworkAccent(core, newestCover(l.page)) {
-                Artist(l.page, asc, queueing, shown, openAlbum) {
+                Artist(core, l.page, asc, queueing, shown, openAlbum) {
                     ascending = !asc
                     // As the albums sort: the last write saves what's current.
                     scope.launch(Dispatchers.IO) {
@@ -260,6 +262,7 @@ internal fun newestCover(page: ArtistPage): String? =
 
 @Composable
 private fun Artist(
+    core: App,
     page: ArtistPage,
     ascending: Boolean,
     queueing: Queueing,
@@ -289,7 +292,7 @@ private fun Artist(
             if (p.mod(ARTIST_PAGES) == 0) {
                 ArtistAlbums(page, ascending, queueing, shown && pivot.pivotPage(ARTIST_PAGES) == 0, openAlbum, flip)
             } else {
-                About(page)
+                About(core, page, shown && pivot.pivotPage(ARTIST_PAGES) == 1)
             }
         }
     }
@@ -429,9 +432,16 @@ private fun AlbumRow(
     }
 }
 
-/** Offline: album count, the years in the library, total length. */
+/**
+ * Offline: album count, the years in the library, total length. With artist info on, what
+ * it found online, asked for once [shown] (only on an action, PRV-3).
+ */
 @Composable
-private fun About(page: ArtistPage) {
+private fun About(
+    core: App,
+    page: ArtistPage,
+    shown: Boolean,
+) {
     val first = page.firstYear
     val last = page.lastYear
     val years =
@@ -440,12 +450,18 @@ private fun About(page: ArtistPage) {
             first == last -> first.toString()
             else -> stringResource(R.string.artist_years, first.toInt(), last.toInt())
         }
-    Column(Modifier.padding(horizontal = Space.margin)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = Space.margin, end = Space.margin, bottom = Space.sectionGap),
+    ) {
         BasicText(
             pluralStringResource(R.plurals.artist_albums, page.albumCount.toInt(), page.albumCount.toInt()),
             style = Type.item,
         )
         years?.let { BasicText(it, style = Type.item, modifier = Modifier.padding(top = 8.dp)) }
         BasicText(length(page.durationMs), style = Type.item, modifier = Modifier.padding(top = 8.dp))
+        ArtistOnline(core, page.id, shown)
     }
 }
