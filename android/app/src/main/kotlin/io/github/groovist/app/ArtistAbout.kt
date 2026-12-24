@@ -171,10 +171,6 @@ private fun Found(
             SettingRow(linkName(link.kind), link.domain) { open(link.url) }
         }
     }
-    info.tourDates?.let { url ->
-        val domain = info.links.firstOrNull { it.url == url }?.domain ?: url
-        SettingRow(stringResource(R.string.artist_tour_dates), domain) { open(url) }
-    }
 }
 
 @Composable
@@ -183,7 +179,7 @@ private fun linkName(kind: ArtistLinkKind): String =
         when (kind) {
             ArtistLinkKind.HOMEPAGE -> R.string.artist_link_homepage
             ArtistLinkKind.BANDCAMP -> R.string.artist_link_bandcamp
-            ArtistLinkKind.TICKETS -> R.string.artist_link_tickets
+            ArtistLinkKind.TICKETS -> R.string.artist_tour_dates
         },
     )
 

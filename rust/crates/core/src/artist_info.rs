@@ -603,16 +603,6 @@ pub fn links(mb: &MbArtist, website: Option<&str>) -> Vec<Link> {
     out
 }
 
-/// Where `tour dates` goes (ONL-9): the ticketing link if there is one, else the
-/// homepage.
-#[must_use]
-pub fn tour_dates(links: &[Link]) -> Option<&Link> {
-    links
-        .iter()
-        .find(|l| l.kind == LinkKind::Tickets)
-        .or_else(|| links.iter().find(|l| l.kind == LinkKind::Homepage))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,11 +770,10 @@ mod tests {
             ],
             "Wikidata's website the homepage again"
         );
-        assert_eq!(tour_dates(&shown).unwrap().url, "http://thirdeyeblind.com/");
     }
 
     #[test]
-    fn tickets_are_the_tour_dates_unless_a_reseller_sells_them() {
+    fn a_ticketing_link_shows_unless_a_reseller_sells_them() {
         let mb = MbArtist {
             wikidata: None,
             links: vec![
@@ -800,8 +789,7 @@ mod tests {
             1,
             "a reseller, a non-web link and a bare host dropped"
         );
-        assert_eq!(tour_dates(&shown).unwrap().domain, "tickets.band.com");
-        assert_eq!(tour_dates(&[]), None);
+        assert_eq!(shown[0].domain, "tickets.band.com");
         assert_eq!(
             domain("https://Shop.Band.com:8443/x"),
             Some("shop.band.com".into())

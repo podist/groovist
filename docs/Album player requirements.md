@@ -181,7 +181,7 @@ All online features are off by default and run only on a user action, under the 
 | ONL-6 | ~~Related artists show MusicBrainz relationships (`related`) and ListenBrainz similar artists (`similar`) as separate lists.~~ Dropped (the user's choice, 2026-12-24: only the bio, photo and links were wanted). | — |
 | ONL-7 | Official links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, ticketing) and Wikidata’s official website. Not mail-order: those name any shop selling the records, not the artist's own (the user's report, 2026-12-24). | Should |
 | ONL-8 | Every link shows its domain, and links on a built-in reseller and marketplace blocklist are never shown. | Must |
-| ONL-9 | `tour dates` opens the MusicBrainz ticketing link if present, otherwise the official homepage. No tour-date feed. | Should |
+| ONL-9 | `tour dates` opens the MusicBrainz ticketing link, shown only when there is one (not the homepage again: the user's report, 2026-12-24). No tour-date feed. | Should |
 | ONL-10 | Links open in the user’s default browser, not an in-app web view. | Must |
 
 ## Accessibility and performance

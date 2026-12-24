@@ -422,7 +422,6 @@
     <string name="artist_links">links</string>
     <string name="artist_link_homepage">official site</string>
     <string name="artist_link_bandcamp">Bandcamp</string>
-    <string name="artist_link_tickets">tickets</string>
     <string name="artist_tour_dates">tour dates</string>
     <string name="online_proxy">proxy</string>
     <string name="online_proxy_none">none: requests go straight to the sites</string>
