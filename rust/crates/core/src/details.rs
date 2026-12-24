@@ -128,7 +128,7 @@ impl Db {
                     (SELECT value FROM library.tag WHERE track_id = t.id AND field = 'TITLE'
                      ORDER BY ord LIMIT 1)
              FROM library.track t WHERE t.album_id = ?1
-             ORDER BY coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path COLLATE natural_order",
+             ORDER BY coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path COLLATE natural_order, t.rel_path",
         )?;
         let tracks = stmt
             .query_map([id], |r| {

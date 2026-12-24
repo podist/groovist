@@ -267,7 +267,7 @@ fn shared<T: PartialEq + Clone>(mut items: impl Iterator<Item = Option<T>>) -> O
 /// number (unnumbered last), then path, numbers in it as numbers (`2 …` before `10 …`).
 /// The album page and the queue share it.
 pub(crate) const ALBUM_ORDER: &str =
-    "coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path COLLATE natural_order";
+    "coalesce(t.disc, 1), t.number IS NULL, t.number, t.rel_path COLLATE natural_order, t.rel_path";
 
 impl Db {
     /// An album's page, or none if there's no such album (a rescan removed it).
