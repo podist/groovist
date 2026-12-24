@@ -506,18 +506,28 @@ fn plain_text(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A link's host less `www.`, if it's an http(s) link.
+/// A link's host less `www.`, if it's a plain http(s) link: a host of letters, digits,
+/// dots and hyphens, then an optional port, then nothing or `/`, `?` or `#`. Anything else
+/// (`@`, `\\`, spaces, control characters) and a browser could open another host than the
+/// one shown (ONL-8), so the link isn't shown.
 fn domain(url: &str) -> Option<String> {
-    let rest = url
+    let lower = url.to_lowercase();
+    let rest = lower
         .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
-    let host = host.rsplit_once('@').map_or(host.as_str(), |(_, h)| h);
-    let host = host.split(':').next()?;
-    if host.is_empty() || !host.contains('.') {
-        return None;
-    }
-    Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
+        .or_else(|| lower.strip_prefix("http://"))?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    let plain = !host.is_empty()
+        && host.contains('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && port.bytes().all(|b| b.is_ascii_digit());
+    let whole = url
+        .chars()
+        .all(|c| !c.is_whitespace() && !c.is_control() && c != '\\');
+    (plain && whole).then(|| host.strip_prefix("www.").unwrap_or(host).to_owned())
 }
 
 /// Whether `domain` is a marketplace's or a ticket reseller's (ONL-8).
@@ -758,9 +768,19 @@ mod tests {
         assert_eq!(tour_dates(&shown).unwrap().domain, "tickets.band.com");
         assert_eq!(tour_dates(&[]), None);
         assert_eq!(
-            domain("https://user@Shop.Band.com:8443/x"),
+            domain("https://Shop.Band.com:8443/x"),
             Some("shop.band.com".into())
         );
+        // A host a browser would read otherwise than shown: not a link to show.
+        for odd in [
+            "https://amazon.com\\@band.com/",
+            "https://user@band.com/",
+            "https://ama\tzon.com/",
+            "https://band.com/a b",
+            "https://band.com:x/",
+        ] {
+            assert_eq!(domain(odd), None, "{odd:?}");
+        }
     }
 
     #[test]

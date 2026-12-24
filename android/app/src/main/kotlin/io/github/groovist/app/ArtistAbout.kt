@@ -69,6 +69,8 @@ internal fun ArtistOnline(
     var searches by remember(id) { mutableIntStateOf(0) }
     var state by remember(id) { mutableStateOf<Online>(Online.Asking) }
     LaunchedEffect(id, searches) {
+        // Said at once, so `search again` shows it's asking.
+        state = Online.Asking
         state =
             withContext(Dispatchers.IO) {
                 val on =
@@ -79,7 +81,7 @@ internal fun ArtistOnline(
                     }
                 if (!on) return@withContext Online.Off
                 try {
-                    core.artistInfo(id, Locale.getDefault().language, searches > 0)?.let { Online.Found(it) } ?: Online.Off
+                    core.artistInfo(id, wikipediaLanguage(), searches > 0)?.let { Online.Found(it) } ?: Online.Off
                 } catch (e: NetException) {
                     if (e is NetException.Off) Online.Off else Online.Failed(e)
                 }
@@ -102,6 +104,18 @@ internal fun ArtistOnline(
         }
     }
 }
+
+/**
+ * The phone's language as Wikipedia names it: the modern code (`he`, not Java's old `iw`),
+ * and Norwegian Bokmål's Wikipedia is `no`.
+ */
+private fun wikipediaLanguage(): String =
+    Locale
+        .getDefault()
+        .toLanguageTag()
+        .substringBefore('-')
+        .lowercase(Locale.ROOT)
+        .let { if (it == "nb") "no" else it }
 
 @Composable
 private fun Found(
