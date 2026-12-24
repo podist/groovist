@@ -97,10 +97,16 @@ impl App {
         let host = self.musicbrainz_host()?;
         let tagged = identity.mb_release_id.as_deref();
         let mut out: Vec<FixCandidate> = Vec::new();
-        for (n, artist) in mb::search_artists(&identity.artist, &tracks)
-            .iter()
-            .enumerate()
-        {
+        let artists = mb::search_artists(&identity.artist, &tracks);
+        // A release by none of the album's artists (one the title alone found) can't be
+        // sure, however its titles match.
+        let known: Vec<&String> = artists.iter().filter(|a| !a.trim().is_empty()).collect();
+        let by_ours =
+            |c: &Candidate| known.is_empty() || known.iter().any(|a| mb::same_title(a, &c.artist));
+        // Up to LOOKED_UP lookups in all, over every search.
+        let mut looked_up = 0;
+        let mut perfect = false;
+        for (n, artist) in artists.iter().enumerate() {
             if out.iter().any(|c| c.sure) {
                 break;
             }
@@ -114,7 +120,12 @@ impl App {
                 Err(e) if n == 0 => return Err(e),
                 Err(_) => break,
             };
-            let found: Vec<Candidate> = mb::candidates(&body, count)?
+            let found = match mb::candidates(&body, count) {
+                Ok(found) => found,
+                Err(e) if n == 0 => return Err(e.into()),
+                Err(_) => break,
+            };
+            let found: Vec<Candidate> = found
                 .into_iter()
                 .filter(|c| out.iter().all(|o| o.id != c.id))
                 .collect();
@@ -128,8 +139,6 @@ impl App {
                         .map_err(AppError::from)?;
                 }
             }
-            let mut looked_up = 0;
-            let mut perfect = false;
             for c in found {
                 let wanted = (looked_up < LOOKED_UP && !perfect) || tagged == Some(c.id.as_str());
                 let matched = if c.track_count == count && wanted {
@@ -146,9 +155,15 @@ impl App {
                 } else {
                     None
                 };
+                let ours = by_ours(&c);
+                let matched = matched.map(|mut m| {
+                    m.sure = m.sure && ours;
+                    m
+                });
                 perfect = perfect
                     || matched.as_ref().is_some_and(|m| {
-                        m.titles_matched == count
+                        m.sure
+                            && m.titles_matched == count
                             && m.most_off_ms.is_some_and(|ms| ms <= mb::SURE_MS)
                     });
                 out.push(FixCandidate {
@@ -309,9 +324,9 @@ pub(crate) mod tests {
     use crate::{AlbumSort, App, MusicFolder};
 
     const SEARCH: &str = r#"{"releases":[
-      {"id":"far","score":100,"title":"Hits","track-count":2,"artist-credit":[],"media":[]},
-      {"id":"r1","score":95,"title":"Hits","track-count":2,"artist-credit":[],"media":[]},
-      {"id":"big","score":99,"title":"Hits","track-count":9,"artist-credit":[],"media":[]}
+      {"id":"far","score":100,"title":"Hits","track-count":2,"artist-credit":[{"name":"band","joinphrase":"","artist":{"id":"a1","sort-name":"band"}}],"media":[]},
+      {"id":"r1","score":95,"title":"Hits","track-count":2,"artist-credit":[{"name":"band","joinphrase":"","artist":{"id":"a1","sort-name":"band"}}],"media":[]},
+      {"id":"big","score":99,"title":"Hits","track-count":9,"artist-credit":[{"name":"band","joinphrase":"","artist":{"id":"a1","sort-name":"band"}}],"media":[]}
     ]}"#;
 
     pub(crate) fn release(id: &str, lengths: [u32; 2]) -> String {
@@ -395,6 +410,39 @@ pub(crate) mod tests {
             3,
             "searched, then both looked up"
         );
+    }
+
+    #[test]
+    fn a_release_by_another_artist_is_never_sure() {
+        let app = app_named("fix-other-artist");
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://t".into(),
+        })
+        .unwrap();
+        store(&app, "A/1.flac", "one", "1");
+        store(&app, "A/2.flac", "two", "2");
+        app.regroup().unwrap();
+        let id = app
+            .albums(AlbumSort::Title, true)
+            .unwrap()
+            .into_iter()
+            .flat_map(|s| s.albums)
+            .next()
+            .unwrap()
+            .id;
+        // Nothing by the band; the title alone finds someone else's, a perfect fit.
+        let other = r#"{"releases":[{"id":"x","score":100,"title":"hits","track-count":2,
+          "artist-credit":[{"name":"Someone Else","joinphrase":"","artist":{"id":"z","sort-name":"Else"}}],"media":[]}]}"#;
+        app.set_fetcher(fake(vec![
+            ok(r#"{"releases":[]}"#),
+            ok(other),
+            ok(&release("x", [100_000, 100_000])),
+        ]));
+        all_on(&app, "");
+        let c = app.fix_candidates(id, false).unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].titles_matched, c[0].sure), (Some(2), false));
     }
 
     #[test]

@@ -457,9 +457,9 @@ pub fn same_title(a: &str, b: &str) -> bool {
 /// "(Instrumental Version)" is "(instrumental)").
 fn plain(s: &str) -> Vec<char> {
     s.to_lowercase()
-        .replace("version", "")
-        .chars()
-        .filter(|c| c.is_alphanumeric())
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| *word != "version")
+        .flat_map(str::chars)
         .collect()
 }
 
@@ -619,9 +619,6 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
     // whichever fits the release better, as numbers can be wrong.
     let mut mine: Vec<&LocalTrack> = tracks.iter().collect();
     mine.sort_by(|a, b| crate::health::natural(&a.path, &b.path));
-    // Or by title, if that fits better still: numbers and names can disagree with the
-    // release's order.
-    let titled = by_titles(&mine, &theirs);
     let mut pairs: Vec<(u32, u32)> = mine.iter().map(|t| (t.disc, t.number)).collect();
     pairs.sort_unstable();
     pairs.dedup();
@@ -632,12 +629,18 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
             mine = numbered;
         }
     }
+    // Or by title, if that fits better still: numbers and names can disagree with the
+    // release's order. Tracks whose titles don't match keep the order chosen so far.
+    let titled = by_titles(&mine, &theirs);
     if fit(&titled, &theirs) > fit(&mine, &theirs) {
         mine = titled;
     }
-    // Or by length, if titles and numbers are no help.
+    // Or by length, when titles and numbers are no help: only if that makes every length
+    // fit and the order so far doesn't, so near-equal lengths can't swap right numbers.
     let timed = by_lengths(&mine, &theirs);
-    if fit(&timed, &theirs) > fit(&mine, &theirs) {
+    let lengths_fit = |o: &[&LocalTrack]| fit(o, &theirs).1.0 <= SURE_MS;
+    if lengths_fit(&timed) && !lengths_fit(&mine) && fit(&timed, &theirs).0 >= fit(&mine, &theirs).0
+    {
         mine = timed;
     }
     let (titles_matched, _) = fit(&mine, &theirs);
@@ -902,6 +905,24 @@ mod tests {
     }
 
     #[test]
+    fn lengths_dont_swap_right_numbers_for_a_hair() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Titles in another script; numbers right; lengths 2.5 s off at most.
+        let a = local(1, 1, 182_500, "ワン");
+        let b = local(2, 2, 199_000, "ツー");
+        let m = match_release(&[a.clone(), b.clone()], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 1, "numbers kept");
+        assert!(!m.sure);
+        // Only when lengths make it fit does their order win.
+        let m = match_release(
+            &[local(1, 1, 200_000, "ワン"), local(2, 2, 180_000, "ツー")],
+            &r,
+        )
+        .unwrap();
+        assert_eq!((m.tracks[0].track, m.sure), (2, true));
+    }
+
+    #[test]
     fn a_track_with_no_title_is_matched_by_its_file_name() {
         let r = release(RELEASE.as_bytes()).unwrap();
         let mut one = local(1, 0, 150_000, "x");
@@ -962,6 +983,8 @@ mod tests {
             "Tidal (Instrumental Version)",
             "Tidal (instrumental)"
         ));
+        assert!(!same_title("Diversion", "Di"), "only the word");
+        assert!(!same_title("Conversion", "Con"));
     }
 
     fn local(id: i64, number: u32, duration_ms: u32, title: &str) -> LocalTrack {
