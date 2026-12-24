@@ -61,6 +61,7 @@ fun SettingsScreen(
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
     openFixAll: () -> Unit,
+    openLicences: () -> Unit,
 ) {
     // A list picker covers the settings while open.
     var picker by remember { mutableStateOf<Picker?>(null) }
@@ -87,6 +88,9 @@ fun SettingsScreen(
             }
             OnlineSection(core, openRequestLog, openFixAll)
             AndroidAutoSection { autoHelp = true }
+            Spacer(Modifier.height(Space.sectionGap))
+            SectionTitle(stringResource(R.string.settings_about))
+            SettingRow(stringResource(R.string.licences), stringResource(R.string.licences_value), onClick = openLicences)
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
         }

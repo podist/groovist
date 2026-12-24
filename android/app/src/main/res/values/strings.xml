@@ -515,4 +515,23 @@
     </plurals>
     <string name="action_back">back</string>
     <string name="action_done">done</string>
+    <string name="settings_about">about</string>
+    <string name="licences">licences</string>
+    <string name="licences_value">the data, typeface and libraries groovist uses, and their licences</string>
+    <string name="licences_intro">groovist is free software under the MIT licence. It uses this data, and it\'s built with this typeface and these libraries, each under its own licence. Tap the typeface or a library to read its licence.</string>
+    <string name="licences_data">data</string>
+    <string name="licences_typeface">typeface</string>
+    <string name="licences_libraries">libraries</string>
+    <!-- A library's version, then its licence (an SPDX expression, such as MIT OR Apache-2.0). -->
+    <string name="licence_line">%1$s · %2$s</string>
+    <string name="data_musicbrainz">MusicBrainz</string>
+    <string name="data_musicbrainz_value">album, track and artist info · CC0 1.0 (public domain)</string>
+    <string name="data_cover_art_archive">Cover Art Archive</string>
+    <string name="data_cover_art_archive_value">album covers · each belongs to its copyright holder</string>
+    <string name="data_wikidata">Wikidata</string>
+    <string name="data_wikidata_value">an artist\'s links and photo · CC0 1.0 (public domain)</string>
+    <string name="data_wikipedia">Wikipedia</string>
+    <string name="data_wikipedia_value">artist bios · CC BY-SA 4.0, named with each bio</string>
+    <string name="data_commons">Wikimedia Commons</string>
+    <string name="data_commons_value">artist photos · each photo\'s own licence, named under it</string>
 </resources>

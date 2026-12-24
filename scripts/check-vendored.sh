@@ -10,3 +10,10 @@ if ! (cd "$fonts" && shasum -a 256 -c --quiet SHA256SUMS); then
   echo "the Selawik fonts differ from upstream $(cat "$fonts/VERSION"); see $fonts/README.md"
   exit 1
 fi
+
+# The standard licence texts: SPDX's license-list-data, unmodified.
+texts=android/third_party/spdx
+if ! (cd "$texts" && shasum -a 256 -c --quiet SHA256SUMS); then
+  echo "the licence texts differ from SPDX's; see $texts/README.md"
+  exit 1
+fi

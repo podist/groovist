@@ -3,6 +3,7 @@
 // Nothing generated is committed.
 
 import org.gradle.process.ExecOperations
+import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 
 plugins {
@@ -166,6 +167,137 @@ abstract class UniffiBindgenTask : DefaultTask() {
     }
 }
 
+/**
+ * The licences screen's Rust half (OSS-1): every crate libgroovist_ffi.so is built from, with
+ * its licence and the licence files it ships, as assets/licences/rust.json. A crate without
+ * one gets the standard text of each licence it names that `standardTexts` has.
+ */
+abstract class RustLicencesTask : DefaultTask() {
+    @get:Inject abstract val exec: ExecOperations
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val standardTexts: DirectoryProperty
+
+    @get:Input abstract val triples: ListProperty<String>
+
+    @get:Internal abstract val rustDir: DirectoryProperty
+
+    @get:Internal abstract val searchPath: Property<String>
+
+    @get:Internal abstract val cargo: Property<String>
+
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    private fun cargo(vararg args: String): String {
+        val out = ByteArrayOutputStream()
+        exec.exec {
+            workingDir = rustDir.get().asFile
+            environment("PATH", searchPath.get())
+            commandLine(listOf(cargo.get()) + args)
+            standardOutput = out
+        }
+        return out.toString(Charsets.UTF_8)
+    }
+
+    @TaskAction
+    fun generate() {
+        // Normal edges without proc macros: what's linked into the library on each ABI, not
+        // what only runs while building it.
+        val linked =
+            triples
+                .get()
+                .flatMap { triple ->
+                    cargo(
+                        "tree",
+                        "-p",
+                        "groovist-ffi",
+                        "--target",
+                        triple,
+                        "-e",
+                        "normal,no-proc-macro",
+                        "--prefix",
+                        "none",
+                        "-f",
+                        "{p}",
+                        "--locked",
+                    ).lines()
+                }.filter { it.isNotBlank() }
+                .map { line -> line.split(" ").let { it[0] to it[1].removePrefix("v") } }
+                .toSet()
+        // Only these targets' packages: cargo needn't fetch other platforms' crates for it.
+        val metadata =
+            cargo(
+                *(
+                    listOf(
+                        "metadata",
+                        "--format-version",
+                        "1",
+                        "--locked",
+                    ) + triples.get().flatMap { listOf("--filter-platform", it) }
+                ).toTypedArray(),
+            )
+
+        @Suppress("UNCHECKED_CAST")
+        val packages = (groovy.json.JsonSlurper().parseText(metadata) as Map<String, Any?>)["packages"] as List<Map<String, Any?>>
+        val texts = mutableListOf<String>()
+
+        fun textIndex(text: String): Int = texts.indexOf(text).takeIf { it >= 0 } ?: texts.size.also { texts += text }
+        val licenceFile = Regex("(?i)^(licen[cs]e|copying|copyright|notice|unlicense)([-_.].*)?$")
+        val crates =
+            packages
+                .filter { (it["name"] as String) to (it["version"] as String) in linked }
+                .sortedWith(compareBy({ it["name"] as String }, { it["version"] as String }))
+                .map { pkg ->
+                    val name = pkg["name"] as String
+                    val licence =
+                        pkg["license"] as String?
+                            ?: throw GradleException("crate $name names no licence: list it by hand or drop it")
+                    var dir: File? = File(pkg["manifest_path"] as String).parentFile
+                    var files = emptyList<File>()
+                    while (dir != null) {
+                        files =
+                            dir
+                                .listFiles()
+                                .orEmpty()
+                                .filter { it.isFile && licenceFile.matches(it.name) }
+                                .sortedBy { it.name }
+                        // A crate in this repository has its licence at the top of it.
+                        if (files.isNotEmpty() || pkg["source"] != null || File(dir, ".git").exists()) break
+                        dir = dir.parentFile
+                    }
+                    val own = files.map { it.readText().trimEnd() }
+                    val found = own.ifEmpty { standardTexts(licence) }
+                    if (found.isEmpty()) throw GradleException("crate $name ($licence) has no licence file and no standard text here")
+                    mapOf("name" to name, "version" to pkg["version"], "licence" to licence, "texts" to found.map(::textIndex))
+                }
+        val out = outputDir.get().asFile.resolve("licences")
+        out.deleteRecursively()
+        out.mkdirs()
+        out.resolve("rust.json").writeText(groovy.json.JsonOutput.toJson(mapOf("libraries" to crates, "texts" to texts)))
+    }
+
+    /** The standard texts of the licences an SPDX expression names, those there are. */
+    private fun standardTexts(expression: String): List<String> =
+        expression
+            .split(' ', '/', '(', ')')
+            .filter { it.isNotEmpty() && it !in setOf("OR", "AND", "WITH") }
+            .distinct()
+            .mapNotNull { id ->
+                standardTexts
+                    .get()
+                    .asFile
+                    .resolve("$id.txt")
+                    .takeIf { it.isFile }
+                    ?.readText()
+                    ?.trimEnd()
+            }
+}
+
 val cargoNdk =
     tasks.register<CargoNdkTask>("cargoNdk") {
         sources.from(rustSources)
@@ -187,6 +319,17 @@ val uniffiBindgen =
         searchPath.set(pathWithCargo())
         cargo.set(cargoExecutable())
         outputDir.set(layout.buildDirectory.dir("generated/uniffi"))
+    }
+
+val rustLicences =
+    tasks.register<RustLicencesTask>("rustLicences") {
+        sources.from(rustSources)
+        standardTexts.set(layout.projectDirectory.dir("../third_party/spdx"))
+        triples.set(CargoNdkTask.ABI_TRIPLES.values.toList())
+        rustDir.set(rustRoot)
+        searchPath.set(pathWithCargo())
+        cargo.set(cargoExecutable())
+        outputDir.set(layout.buildDirectory.dir("generated/licences"))
     }
 
 android {
@@ -214,6 +357,7 @@ androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdkTask::outputDir)
         variant.sources.kotlin?.addGeneratedSourceDirectory(uniffiBindgen, UniffiBindgenTask::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(rustLicences, RustLicencesTask::outputDir)
     }
 }
 

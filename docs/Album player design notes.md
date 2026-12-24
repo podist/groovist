@@ -157,7 +157,7 @@ Settings → library health (`core/src/health.rs`, `Health.kt`), a screen over t
 
 ### Settings
 
-Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent; accent from artwork), **android auto** (setup help), **about** (licenses and the request log), **crash reports** (export to a file, clear; at the top level of settings, not under about).
+Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent; accent from artwork), **android auto** (setup help), **about** (licences: the data groovist uses, its typeface and every library, each with its licence text; the request log is under online, beside the switches it records), **crash reports** (export to a file, clear; at the top level of settings, not under about).
 
 ### First run and restore
 
