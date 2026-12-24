@@ -98,6 +98,10 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] Back in `artists`, those with no `artist.jpg` show their photo; turning `artist photos` off puts their covers back.
 - [ ] With `artist info` off, an artist's `about` shows only the album count, years and length, and settings › online › request log gains nothing.
 
+## 1.0 accessibility
+
+- [ ] With TalkBack on, every screen added since M1 (now playing, queue, playlists, details, settings and its pages, update album info, an artist's `about`, search, selection) reads each control as what it is, and each text field by its heading ("search, edit box"). The emulator has no TalkBack; its accessibility tree passed on 2026-12-24 (ACC-1).
+
 ## ReplayGain test plan (PLY-6)
 
 `scripts/test-album.sh` makes three albums, "groovist test: ReplayGain 1 to 3": the same

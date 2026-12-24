@@ -164,6 +164,7 @@ private fun ProxyDialog(
                     proxy = it
                     wrong = false
                 },
+                stringResource(R.string.online_proxy),
                 Modifier.focusRequester(focus),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { done() }),

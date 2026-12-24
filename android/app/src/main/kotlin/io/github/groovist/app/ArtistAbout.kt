@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,7 +27,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
@@ -150,7 +151,12 @@ private fun Found(
             BasicText(
                 credit,
                 style = Type.meta,
-                modifier = Modifier.padding(top = 4.dp, bottom = Space.rowGap).tiltPressable { open(photo.pageUrl) },
+                modifier =
+                    Modifier
+                        .padding(bottom = Space.rowGap)
+                        .tiltPressable { open(photo.pageUrl) }
+                        .heightIn(min = Space.touch)
+                        .wrapContentHeight(),
             )
         }
     }
@@ -160,7 +166,12 @@ private fun Found(
             BasicText(
                 stringResource(R.string.artist_bio_source),
                 style = Type.meta,
-                modifier = Modifier.padding(top = 4.dp, bottom = Space.rowGap).tiltPressable { open(url) },
+                modifier =
+                    Modifier
+                        .padding(bottom = Space.rowGap)
+                        .tiltPressable { open(url) }
+                        .heightIn(min = Space.touch)
+                        .wrapContentHeight(),
             )
         }
     }

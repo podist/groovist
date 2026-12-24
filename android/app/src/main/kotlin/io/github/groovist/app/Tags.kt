@@ -294,6 +294,7 @@ internal fun TagEditor(
                 LineField(
                     text,
                     { text = it },
+                    name,
                     Modifier.focusRequester(focus),
                     maxLines = if (multiline) EDITOR_LINES else 1,
                     keyboardOptions = KeyboardOptions(imeAction = if (multiline) ImeAction.Default else ImeAction.Done),

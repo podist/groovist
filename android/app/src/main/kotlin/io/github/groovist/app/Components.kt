@@ -100,11 +100,13 @@ fun SettingRow(
 /**
  * A text field as a line: no box, a 2 dp line under the text, grey while idle and
  * the accent color while typing. One line, or up to [maxLines], scrolling past them.
+ * [label] is what TalkBack calls it (ACC-1): the heading shown above it.
  */
 @Composable
 fun LineField(
     value: String,
     onValueChange: (String) -> Unit,
+    label: String,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
@@ -125,6 +127,7 @@ fun LineField(
             modifier
                 .fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label }
                 .drawBehind {
                     val w = LINE.toPx()
                     drawRect(line, topLeft = Offset(0f, size.height - w), size = Size(size.width, w))

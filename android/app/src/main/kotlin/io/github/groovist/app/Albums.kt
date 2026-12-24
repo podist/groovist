@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -249,12 +250,13 @@ private fun ListHead(
             style = Type.item,
             modifier =
                 Modifier
-                    .heightIn(min = Space.touch)
-                    .padding(horizontal = 4.dp, vertical = 11.dp)
                     .semantics {
                         role = Role.Button
                         contentDescription = sortedBy
-                    }.tiltPressable(onClickLabel = nextLabel, onClick = next),
+                    }.tiltPressable(onClickLabel = nextLabel, onClick = next)
+                    // Inside the pressable node, so the whole 48 dp is the target (ACC-2).
+                    .sizeIn(minWidth = Space.touch, minHeight = Space.touch)
+                    .padding(horizontal = 4.dp, vertical = 11.dp),
         )
         Box(
             Modifier
