@@ -250,12 +250,13 @@ private fun ListHead(
             style = Type.item,
             modifier =
                 Modifier
-                    .sizeIn(minWidth = Space.touch, minHeight = Space.touch)
-                    .padding(horizontal = 4.dp, vertical = 11.dp)
                     .semantics {
                         role = Role.Button
                         contentDescription = sortedBy
-                    }.tiltPressable(onClickLabel = nextLabel, onClick = next),
+                    }.tiltPressable(onClickLabel = nextLabel, onClick = next)
+                    // Inside the pressable node, so the whole 48 dp is the target (ACC-2).
+                    .sizeIn(minWidth = Space.touch, minHeight = Space.touch)
+                    .padding(horizontal = 4.dp, vertical = 11.dp),
         )
         Box(
             Modifier
