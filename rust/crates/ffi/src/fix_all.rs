@@ -13,9 +13,6 @@ use crate::fix::FixCandidate;
 use crate::net::NetError;
 use crate::{App, AppError};
 
-/// The furthest a match's track lengths may be from the files' for it to be sure.
-const SURE_MS: u32 = 2000;
-
 /// One album looked at: the release that best matches it, if any.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FixAllItem {
@@ -25,7 +22,7 @@ pub struct FixAllItem {
     pub artist: String,
     /// The release, if one has as many tracks.
     pub release: Option<FixCandidate>,
-    /// Its lengths are all within two seconds of the files': checked to apply.
+    /// Every title matches, or every length is within two seconds: checked to apply.
     pub sure: bool,
 }
 
@@ -104,7 +101,9 @@ impl App {
     }
 
     /// Applies the releases listed for the albums of `tracks` (items' `track`), each as
-    /// `fix this album` would with its front cover, if any; applied items leave the list.
+    /// `fix this album` would with its front cover, if any. Applied items leave the list,
+    /// and those that no longer fit; those MusicBrainz or the Cover Art Archive couldn't
+    /// be asked about stay, to apply again.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -129,14 +128,24 @@ impl App {
         for (track, release) in chosen {
             // Albums regroup as others are fixed: the track finds this one.
             let album = self.db().album_of_track(track)?;
-            match album.map(|album| self.fix_with_cover(album, &release)) {
+            let gone = match album.map(|album| self.fix_with_cover(album, &release)) {
                 Some(Ok(Some(writes))) => {
                     done.fixed += 1;
                     done.writes.add(&writes);
+                    true
                 }
-                _ => done.skipped += 1,
+                Some(Err(_)) => {
+                    done.skipped += 1;
+                    false
+                }
+                None | Some(Ok(None)) => {
+                    done.skipped += 1;
+                    true
+                }
+            };
+            if gone {
+                self.fix_all.state().items.retain(|i| i.track != track);
             }
-            self.fix_all.state().items.retain(|i| i.track != track);
         }
         Ok(done)
     }
@@ -181,12 +190,18 @@ impl App {
             (id, tagged, count)
         };
         let candidates = self.fix_candidates(id, false)?;
-        let compared = |c: &&FixCandidate| c.most_off_ms.is_some();
-        let release = candidates
+        // Looked up, best first (see `fix_candidates`); the one it's tagged with if it's
+        // as good as the best.
+        let compared: Vec<&FixCandidate> = candidates
             .iter()
-            .filter(compared)
-            .find(|c| tagged.as_deref() == Some(c.id.as_str()))
-            .or_else(|| candidates.iter().find(compared))
+            .filter(|c| c.titles_matched.is_some())
+            .collect();
+        let rank = |c: &FixCandidate| (c.sure, c.titles_matched);
+        let release = compared
+            .iter()
+            .find(|c| tagged.as_deref() == Some(c.id.as_str()) && rank(c) == rank(compared[0]))
+            .or_else(|| compared.first())
+            .copied()
             .or_else(|| {
                 candidates
                     .iter()
@@ -197,10 +212,7 @@ impl App {
             track: album.track,
             title: album.title.clone(),
             artist: album.artist.clone(),
-            sure: release
-                .as_ref()
-                .and_then(|r| r.most_off_ms)
-                .is_some_and(|ms| ms <= SURE_MS),
+            sure: release.as_ref().is_some_and(|r| r.sure),
             release,
         }))
     }
@@ -274,6 +286,46 @@ mod tests {
         // kept answers, and applying it again changes nothing more.
         assert!(Arc::clone(&app).fix_all_start().unwrap());
         assert_eq!(wait(&app).looked_at, 1);
+    }
+
+    #[test]
+    fn an_album_whose_cover_cant_be_had_stays_to_apply_again() {
+        let app = Arc::new(app_named("fix-all-cover"));
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://t".into(),
+        })
+        .unwrap();
+        store(&app, "A/1.flac", "one", "1");
+        store(&app, "A/2.flac", "two", "2");
+        app.regroup().unwrap();
+        let search = r#"{"releases":[
+          {"id":"r1","score":100,"title":"Hits","track-count":2,"artist-credit":[],"media":[]}
+        ]}"#;
+        // The cover: no answer (the app in the background).
+        app.set_fetcher(fake(vec![
+            ok(search),
+            ok(&release("r1", [100_000, 100_000])),
+        ]));
+        all_on(&app, "");
+        assert!(Arc::clone(&app).fix_all_start().unwrap());
+        let item = wait(&app).items[0].clone();
+        let applied = app.fix_all_apply(vec![item.track]).unwrap();
+        assert_eq!((applied.fixed, applied.skipped), (0, 1));
+        assert_eq!(
+            app.fix_all_state().items,
+            std::slice::from_ref(&item),
+            "still listed"
+        );
+        // Back: it applies, without a cover the archive doesn't have.
+        app.set_fetcher(fake(vec![crate::net::Fetched {
+            status: 404,
+            location: None,
+            body: Vec::new(),
+        }]));
+        let applied = app.fix_all_apply(vec![item.track]).unwrap();
+        assert_eq!((applied.fixed, applied.skipped), (1, 0));
+        assert_eq!(app.fix_all_state().items, []);
     }
 
     #[test]
