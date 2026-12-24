@@ -51,14 +51,15 @@ internal fun FixAllScreen(
     val decided = remember { mutableStateMapOf<Long, Boolean>() }
     val checked = { item: FixAllItem -> item.release != null && (decided[item.track] ?: item.sure) }
     val scope = rememberCoroutineScope()
-    val canAsk =
+    val settings =
         remember {
             try {
-                core.onlineSettings().let { it.online && it.albumLookups }
+                core.onlineSettings()
             } catch (_: AppException) {
-                false
+                null
             }
         }
+    val canAsk = settings != null && settings.online && settings.albumLookups
     LaunchedEffect(state.running, started) {
         while (state.running || started) {
             started = false
@@ -103,7 +104,7 @@ internal fun FixAllScreen(
     ) {
         BasicText(stringResource(R.string.fix_all), style = Type.title)
         Spacer(Modifier.height(Space.rowGap))
-        Status(state, canAsk, ran)
+        Status(state, canAsk, ran, server(settings?.mirror == true))
         applied?.let { Applied(it) }
         when {
             applying -> Note(stringResource(R.string.fix_all_applying))
@@ -149,13 +150,14 @@ private fun Status(
     s: FixAllState,
     canAsk: Boolean,
     ran: Boolean,
+    server: String,
 ) {
     val looked = s.lookedAt.toInt()
     val total = s.total.toInt()
     when {
         !canAsk -> Note(stringResource(R.string.fix_off), accent)
         s.running -> Note(pluralStringResource(R.plurals.fix_all_running, total, looked, total))
-        !ran -> Note(stringResource(R.string.fix_all_about))
+        !ran -> Note(stringResource(R.string.fix_all_about, server))
         total == 0 -> Note(stringResource(R.string.fix_all_no_gaps))
         else -> Note(pluralStringResource(R.plurals.fix_all_done, looked, looked))
     }

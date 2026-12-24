@@ -87,6 +87,7 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] With writing on, the fixed album's tags and cover show in another app; reverting the cover in its details puts the old one back.
 - [ ] Settings › online › request log lists every request, MusicBrainz at most one a second, and the cover's hops to archive.org (PRV-6).
 - [ ] Try `fix this album` on ten albums from your library and note how many match (target: 9 of 10).
+- [ ] Settings › online › MusicBrainz server: switch to mb.videolan.org; `fix all albums` runs several times faster, and the request log shows mb.videolan.org.
 - [ ] Settings › online › `fix all albums`: start it, leave the screen and come back (it goes on); review the list, untick one, apply; the fixed albums show their new tags and covers.
 - [ ] If you use Orbot: proxy `socks://127.0.0.1:9050`, then a fix still works (PRV-7).
 

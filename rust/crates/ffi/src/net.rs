@@ -20,6 +20,10 @@ const USER_AGENT: &str = concat!(
 /// MusicBrainz's rate limit: one request a second (ONL-2).
 const MUSICBRAINZ_GAP: Duration = Duration::from_secs(1);
 
+/// The least time between requests to `VideoLAN`'s mirror: it states no limit, so a polite
+/// four a second.
+const MIRROR_GAP: Duration = Duration::from_millis(250);
+
 /// The most redirects one request follows.
 const REDIRECTS: usize = 5;
 
@@ -78,6 +82,10 @@ impl From<AppError> for NetError {
 
 /// The online settings (ONL-1, PRV-7).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of its own in settings › online"
+)]
 pub struct OnlineSettings {
     /// The master switch.
     pub online: bool,
@@ -85,6 +93,8 @@ pub struct OnlineSettings {
     pub covers: bool,
     /// `socks://host:port` or `http://host:port`; empty: none.
     pub proxy: String,
+    /// Album lookups go to `VideoLAN`'s `MusicBrainz` mirror, not `MusicBrainz` itself.
+    pub mirror: bool,
 }
 
 /// One logged request (PRV-6).
@@ -164,6 +174,7 @@ impl App {
             album_lookups: on(Feature::AlbumLookups.key())?,
             covers: on(Feature::Covers.key())?,
             proxy: db.setting(net::PROXY)?.unwrap_or_default(),
+            mirror: on(net::MIRROR)?,
         })
     }
 
@@ -187,6 +198,7 @@ impl App {
         db.set_setting(Feature::AlbumLookups.key(), flag(settings.album_lookups))?;
         db.set_setting(Feature::Covers.key(), flag(settings.covers))?;
         db.set_setting(net::PROXY, proxy)?;
+        db.set_setting(net::MIRROR, flag(settings.mirror))?;
         Ok(true)
     }
 
@@ -242,16 +254,21 @@ impl App {
         let mut hops = 0;
         while hops <= REDIRECTS {
             let (host, what) = net::split_url(&at).ok_or(NetError::NotAllowed)?;
-            if !feature.allows(host) {
+            if !feature.allows(host, settings.mirror) {
                 return Err(NetError::NotAllowed);
             }
-            let answer = if host == "musicbrainz.org" {
+            let gap = match host {
+                net::MUSICBRAINZ => Some(MUSICBRAINZ_GAP),
+                net::VIDEOLAN_MIRROR => Some(MIRROR_GAP),
+                _ => None,
+            };
+            let answer = if let Some(gap) = gap {
                 let mut last = self
                     .net
                     .musicbrainz
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                if let Some(wait) = last.and_then(|t| MUSICBRAINZ_GAP.checked_sub(t.elapsed())) {
+                if let Some(wait) = last.and_then(|t| gap.checked_sub(t.elapsed())) {
                     std::thread::sleep(wait);
                 }
                 let answer = fetcher.fetch(at.clone(), USER_AGENT.to_owned(), proxy.clone());
@@ -283,6 +300,17 @@ impl App {
             }
         }
         Err(NetError::NotAllowed)
+    }
+}
+
+impl App {
+    /// The `MusicBrainz` server album lookups go to.
+    pub(crate) fn musicbrainz_host(&self) -> Result<&'static str, AppError> {
+        Ok(if self.db().setting(net::MIRROR)?.as_deref() == Some("1") {
+            net::VIDEOLAN_MIRROR
+        } else {
+            net::MUSICBRAINZ
+        })
     }
 }
 
@@ -342,11 +370,35 @@ pub(crate) mod tests {
             album_lookups: true,
             covers: true,
             proxy: proxy.to_owned(),
+            mirror: false,
         };
         assert!(app.set_online_settings(s).unwrap());
     }
 
     const MB: &str = "https://musicbrainz.org/ws/2/release/x?fmt=json";
+
+    #[test]
+    fn album_lookups_can_go_to_videolans_mirror() {
+        let app = app_named("net-mirror");
+        app.set_fetcher(fake(Vec::new()));
+        all_on(&app, "");
+        assert_eq!(app.musicbrainz_host().unwrap(), "musicbrainz.org");
+        let mut s = app.online_settings().unwrap();
+        s.mirror = true;
+        assert!(app.set_online_settings(s).unwrap());
+        assert!(app.online_settings().unwrap().mirror);
+        assert_eq!(app.musicbrainz_host().unwrap(), "mb.videolan.org");
+        let f = fake(vec![ok("a"), ok("b")]);
+        app.set_fetcher(f.clone());
+        let start = Instant::now();
+        for path in ["x", "y"] {
+            let url = format!("https://mb.videolan.org/ws/2/release/{path}?fmt=json");
+            app.get(Feature::AlbumLookups, &url, false).unwrap();
+        }
+        let took = start.elapsed();
+        assert!(took >= MIRROR_GAP && took < MUSICBRAINZ_GAP, "{took:?}");
+        assert_eq!(f.asked.lock().unwrap().len(), 2);
+    }
 
     #[test]
     fn nothing_is_asked_until_online_and_the_feature_are_on() {

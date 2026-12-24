@@ -13,6 +13,15 @@ pub const ONLINE: &str = "online";
 /// Where requests go through, if anywhere: `socks://host:port` or `http://host:port` (PRV-7).
 pub const PROXY: &str = "proxy";
 
+/// `MusicBrainz` itself.
+pub const MUSICBRAINZ: &str = "musicbrainz.org";
+
+/// `VideoLAN`'s `MusicBrainz` mirror, used instead if [`MIRROR`] is `"1"` (decisions table).
+pub const VIDEOLAN_MIRROR: &str = "mb.videolan.org";
+
+/// Whether album lookups go to [`VIDEOLAN_MIRROR`] rather than [`MUSICBRAINZ`].
+pub const MIRROR: &str = "musicbrainz_mirror";
+
 /// How many requests the log keeps.
 const LOG_KEPT: i64 = 1000;
 
@@ -35,12 +44,13 @@ impl Feature {
         }
     }
 
-    /// Whether it may ask `host` (PRV-5). Cover Art Archive's images live at the Internet
-    /// Archive, which it redirects to (decisions table).
+    /// Whether it may ask `host` (PRV-5), with `mirror` the [`MIRROR`] setting: album
+    /// lookups go only to the server picked. Cover Art Archive's images live at the
+    /// Internet Archive, which it redirects to (decisions table).
     #[must_use]
-    pub fn allows(self, host: &str) -> bool {
+    pub fn allows(self, host: &str, mirror: bool) -> bool {
         match self {
-            Self::AlbumLookups => host == "musicbrainz.org",
+            Self::AlbumLookups => host == if mirror { VIDEOLAN_MIRROR } else { MUSICBRAINZ },
             Self::Covers => {
                 host == "coverartarchive.org"
                     || host == "archive.org"
@@ -174,12 +184,19 @@ mod tests {
     #[test]
     fn each_feature_asks_only_its_hosts() {
         use Feature::{AlbumLookups, Covers};
-        assert!(AlbumLookups.allows("musicbrainz.org"));
-        assert!(!AlbumLookups.allows("coverartarchive.org"));
-        assert!(Covers.allows("coverartarchive.org"));
-        assert!(Covers.allows("ia800503.us.archive.org"));
-        assert!(!Covers.allows("evilarchive.org"));
-        assert!(!Covers.allows("musicbrainz.org"));
+        assert!(AlbumLookups.allows("musicbrainz.org", false));
+        assert!(!AlbumLookups.allows("mb.videolan.org", false), "not picked");
+        assert!(AlbumLookups.allows("mb.videolan.org", true));
+        assert!(
+            !AlbumLookups.allows("musicbrainz.org", true),
+            "the mirror picked"
+        );
+        assert!(!Covers.allows("mb.videolan.org", true));
+        assert!(!AlbumLookups.allows("coverartarchive.org", false));
+        assert!(Covers.allows("coverartarchive.org", false));
+        assert!(Covers.allows("ia800503.us.archive.org", true));
+        assert!(!Covers.allows("evilarchive.org", false));
+        assert!(!Covers.allows("musicbrainz.org", false));
         assert_ne!(AlbumLookups.key(), Covers.key());
     }
 

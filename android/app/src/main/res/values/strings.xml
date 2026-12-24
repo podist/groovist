@@ -404,7 +404,7 @@
     <string name="online_switch_off">off</string>
     <string name="online_feature_value">%1$s · %2$s</string>
     <string name="online_albums">album lookups</string>
-    <string name="online_albums_sends">for fix this album: sends the album artist and title, then a release ID, to MusicBrainz</string>
+    <string name="online_albums_sends">for fix this album and fix all albums: sends the album artist and title, then a release ID, to %1$s</string>
     <string name="online_covers">cover art</string>
     <string name="online_covers_sends">for fix this album: sends a release ID to the Cover Art Archive, whose images the Internet Archive serves</string>
     <string name="fix_cover">front cover from the Cover Art Archive</string>
@@ -435,9 +435,12 @@
     <string name="tag_mb_recording">MusicBrainz recording</string>
     <string name="tag_mb_track">MusicBrainz track</string>
     <string name="fix_album">fix this album</string>
+    <string name="online_server">MusicBrainz server</string>
+    <string name="online_server_musicbrainz">musicbrainz.org: one request a second</string>
+    <string name="online_server_mirror">mb.videolan.org: VideoLAN\'s mirror, four requests a second</string>
     <string name="fix_all">fix all albums</string>
     <string name="fix_all_value">look up every album missing tags or a cover, then review the matches</string>
-    <string name="fix_all_about">Looks up, on MusicBrainz, every album missing its MusicBrainz ID, album artist, date, track numbers or cover: each one\'s artist and title go to MusicBrainz. One request a second, so it takes a few seconds an album. It goes on if you leave this screen. Nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
+    <string name="fix_all_about">Looks up, on MusicBrainz, every album missing its MusicBrainz ID, album artist, date, track numbers or cover: each one\'s artist and title go to %1$s. That takes a few seconds an album with musicbrainz.org, under a second with VideoLAN\'s mirror (settings › online › MusicBrainz server). It goes on if you leave this screen. Nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
     <string name="fix_all_start">start</string>
     <string name="fix_all_again">look up again</string>
     <string name="fix_all_stop">stop</string>
