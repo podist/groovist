@@ -74,7 +74,8 @@ fun ArtistsPage(
 ) {
     val scan by scanner.state.collectAsState()
     val done = scan as? ScanState.Done
-    val artists by produceState<List<ArtistRow>?>(null, done) {
+    val photos by artistPhotos.collectAsState()
+    val artists by produceState<List<ArtistRow>?>(null, done, photos) {
         value =
             withContext(Dispatchers.IO) {
                 try {

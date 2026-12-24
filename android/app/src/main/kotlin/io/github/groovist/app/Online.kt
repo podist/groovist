@@ -58,6 +58,8 @@ internal fun OnlineSection(
                 false
             }
         if (stored) settings = new
+        // Artist photos off forgets them: the artists list goes back to covers.
+        if (stored) artistPhotos.value++
         stored
     }
     Spacer(Modifier.height(Space.sectionGap))

@@ -438,7 +438,9 @@ impl Db {
             }
         }
         let mut stmt = self.conn.prepare(
-            "SELECT r.id, r.name, r.sort_name, r.image,
+            // A local image first, then a photo artist info found (ONL-5).
+            "SELECT r.id, r.name, r.sort_name,
+                    coalesce(r.image, (SELECT hash FROM library.artist_photo p WHERE p.name = r.name)),
                     (SELECT count(*) FROM library.album_artist WHERE artist_id = r.id)
              FROM library.artist r",
         )?;

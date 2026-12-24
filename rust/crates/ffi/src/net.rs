@@ -198,7 +198,7 @@ impl App {
         if !proxy_ok(proxy) {
             return Ok(false);
         }
-        let db = self.db();
+        let mut db = self.db();
         let flag = |b: bool| if b { "1" } else { "0" };
         db.set_setting(net::ONLINE, flag(settings.online))?;
         db.set_setting(Feature::AlbumLookups.key(), flag(settings.album_lookups))?;
@@ -207,6 +207,10 @@ impl App {
         db.set_setting(Feature::ArtistPhotos.key(), flag(settings.artist_photos))?;
         db.set_setting(net::PROXY, proxy)?;
         db.set_setting(net::MIRROR, flag(settings.mirror))?;
+        // The artists list shows Commons photos only while artist photos are on (ONL-5).
+        if !(settings.online && settings.artist_info && settings.artist_photos) {
+            db.forget_artist_photos()?;
+        }
         Ok(true)
     }
 
