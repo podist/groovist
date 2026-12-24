@@ -203,7 +203,7 @@ private fun lengthsText(offMs: UInt): String {
 }
 
 @Composable
-private fun failure(e: NetException?): String =
+internal fun failure(e: NetException?): String =
     stringResource(
         when (e) {
             is NetException.Off -> R.string.fix_off

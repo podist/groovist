@@ -22,6 +22,7 @@ use groovist_core::restore;
 use groovist_core::scan;
 use groovist_core::waveform::Levels;
 
+mod artist_info;
 mod details;
 mod edit;
 mod fix;

@@ -32,6 +32,11 @@ pub enum Feature {
     AlbumLookups,
     /// Cover Art Archive front images for a matched release (ONL-4).
     Covers,
+    /// An artist's `about`: `MusicBrainz`, Wikidata and the Wikipedia summary (ONL-5,
+    /// ONL-7).
+    ArtistInfo,
+    /// An artist's photo from Wikimedia Commons (ONL-5).
+    ArtistPhotos,
 }
 
 impl Feature {
@@ -41,11 +46,13 @@ impl Feature {
         match self {
             Self::AlbumLookups => "online_albums",
             Self::Covers => "online_covers",
+            Self::ArtistInfo => "online_artists",
+            Self::ArtistPhotos => "online_photos",
         }
     }
 
     /// Whether it may ask `host` (PRV-5), with `mirror` the [`MIRROR`] setting: album
-    /// lookups go only to the server picked. Cover Art Archive's images live at the
+    /// lookups and artist info go only to the `MusicBrainz` server picked. Cover Art Archive's images live at the
     /// Internet Archive, which it redirects to (decisions table).
     #[must_use]
     pub fn allows(self, host: &str, mirror: bool) -> bool {
@@ -56,6 +63,17 @@ impl Feature {
                     || host == "archive.org"
                     || host.ends_with(".archive.org")
             }
+            Self::ArtistInfo => {
+                host == if mirror { VIDEOLAN_MIRROR } else { MUSICBRAINZ }
+                    || host == "www.wikidata.org"
+                    || host.strip_suffix(".wikipedia.org").is_some_and(|lang| {
+                        !lang.is_empty() && lang.bytes().all(|b| b.is_ascii_lowercase())
+                    })
+            }
+            Self::ArtistPhotos => matches!(
+                host,
+                "commons.wikimedia.org" | "upload.wikimedia.org" | "thumb.wikimedia.org"
+            ),
         }
     }
 }
@@ -183,7 +201,7 @@ mod tests {
 
     #[test]
     fn each_feature_asks_only_its_hosts() {
-        use Feature::{AlbumLookups, Covers};
+        use Feature::{AlbumLookups, ArtistInfo, ArtistPhotos, Covers};
         assert!(AlbumLookups.allows("musicbrainz.org", false));
         assert!(!AlbumLookups.allows("mb.videolan.org", false), "not picked");
         assert!(AlbumLookups.allows("mb.videolan.org", true));
@@ -197,7 +215,20 @@ mod tests {
         assert!(Covers.allows("ia800503.us.archive.org", true));
         assert!(!Covers.allows("evilarchive.org", false));
         assert!(!Covers.allows("musicbrainz.org", false));
-        assert_ne!(AlbumLookups.key(), Covers.key());
+        assert!(ArtistInfo.allows("musicbrainz.org", false));
+        assert!(ArtistInfo.allows("mb.videolan.org", true));
+        assert!(!ArtistInfo.allows("mb.videolan.org", false));
+        assert!(ArtistInfo.allows("www.wikidata.org", false));
+        assert!(ArtistInfo.allows("de.wikipedia.org", false));
+        assert!(!ArtistInfo.allows("wikipedia.org", false));
+        assert!(!ArtistInfo.allows("evil.com.wikipedia.org", false));
+        assert!(!ArtistInfo.allows("commons.wikimedia.org", false));
+        assert!(ArtistPhotos.allows("commons.wikimedia.org", false));
+        assert!(ArtistPhotos.allows("thumb.wikimedia.org", false));
+        assert!(ArtistPhotos.allows("upload.wikimedia.org", false));
+        assert!(!ArtistPhotos.allows("en.wikipedia.org", false));
+        let keys = [AlbumLookups, Covers, ArtistInfo, ArtistPhotos].map(Feature::key);
+        assert!(keys.iter().enumerate().all(|(i, k)| !keys[..i].contains(k)));
     }
 
     #[test]

@@ -21,7 +21,7 @@ The app collects nothing, sends nothing without a user action, and is built only
 | PRV-2 | With online features off (the default), the app makes no network requests at all. Verified by a network capture over a full test pass. | Must |
 | PRV-3 | With an online feature on, a request is made only in response to a user action on one album or artist, or to the user starting `update all album info` in settings, which looks up the albums with gaps and nothing else (the user's request, 2026-12-23). No other background or batch lookups. | Must |
 | PRV-4 | Requests carry no account, API key, device ID or user identifier. MusicBrainz requests carry only the app’s User-Agent. | Must |
-| PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts, plus the Internet Archive (archive.org) for the cover images the Cover Art Archive redirects to, and VideoLAN's MusicBrainz mirror (mb.videolan.org) if the user picks it for album lookups. | Must |
+| PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts, plus the Internet Archive (archive.org) for the cover images the Cover Art Archive redirects to, and VideoLAN's MusicBrainz mirror (mb.videolan.org) if the user picks it for MusicBrainz requests (album lookups and artist info). | Must |
 | PRV-6 | A request log on the phone lists every request: time, host and what was asked. It is never sent anywhere. | Must |
 | PRV-7 | An optional proxy setting routes all requests through a local proxy such as Orbot. | Should |
 | PRV-8 | A build flavour without the INTERNET permission is published alongside the standard one. | Should |
@@ -178,7 +178,7 @@ All online features are off by default and run only on a user action, under the 
 | ONL-3 | Every result is cached until the user taps `refresh`. | Must |
 | ONL-4 | Cover lookups fetch the Cover Art Archive front image for a matched release, at the user’s request. | Should |
 | ONL-5 | Artist info shows the Wikipedia summary (via MusicBrainz and Wikidata) and the Wikidata image, each with its attribution. | Should |
-| ONL-6 | Related artists show MusicBrainz relationships (`related`) and ListenBrainz similar artists (`similar`) as separate lists. `similar` is hidden when its endpoint fails. | Should |
+| ONL-6 | ~~Related artists show MusicBrainz relationships (`related`) and ListenBrainz similar artists (`similar`) as separate lists.~~ Dropped (the user's choice, 2026-12-24: only the bio, photo and links were wanted). | — |
 | ONL-7 | Official links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, mail-order, ticketing) and Wikidata’s official website. | Should |
 | ONL-8 | Every link shows its domain, and links on a built-in reseller and marketplace blocklist are never shown. | Must |
 | ONL-9 | `tour dates` opens the MusicBrainz ticketing link if present, otherwise the official homepage. No tour-date feed. | Should |

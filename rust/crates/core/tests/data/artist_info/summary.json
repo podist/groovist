@@ -1,0 +1,38 @@
+{
+ "type": "standard",
+ "title": "Third Eye Blind",
+ "displaytitle": "<span lang=\"en\" dir=\"ltr\"><span class=\"mw-page-title-main\">Third Eye Blind</span></span>",
+ "namespace": {
+  "id": 0,
+  "text": ""
+ },
+ "wikibase_item": "Q1155385",
+ "titles": {
+  "canonical": "Third_Eye_Blind",
+  "normalized": "Third Eye Blind",
+  "display": "<span lang=\"en\" dir=\"ltr\"><span class=\"mw-page-title-main\">Third Eye Blind</span></span>"
+ },
+ "pageid": 489387,
+ "lang": "en",
+ "dir": "ltr",
+ "revision": "1387437877",
+ "tid": "8dc67d0b-e793-11f1-a7f7-384f25ba8fbd",
+ "timestamp": "2026-11-23T23:13:55Z",
+ "description_source": "local",
+ "content_urls": {
+  "desktop": {
+   "page": "https://en.wikipedia.org/wiki/Third_Eye_Blind",
+   "revisions": "https://en.wikipedia.org/wiki/Third_Eye_Blind?action=history",
+   "edit": "https://en.wikipedia.org/wiki/Third_Eye_Blind?action=edit",
+   "talk": "https://en.wikipedia.org/wiki/Talk:Third_Eye_Blind"
+  },
+  "mobile": {
+   "page": "https://en.wikipedia.org/wiki/Third_Eye_Blind",
+   "revisions": "https://en.wikipedia.org/wiki/Special:History/Third_Eye_Blind",
+   "edit": "https://en.wikipedia.org/wiki/Third_Eye_Blind?action=edit",
+   "talk": "https://en.wikipedia.org/wiki/Talk:Third_Eye_Blind"
+  }
+ },
+ "extract": "A placeholder summary of a band, standing in for the article's text.\nIts second paragraph.",
+ "extract_html": "<p>A placeholder summary.</p>"
+}

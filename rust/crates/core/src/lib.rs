@@ -4,6 +4,7 @@
 
 pub mod accent;
 pub mod art;
+pub mod artist_info;
 pub mod crash;
 pub mod db;
 pub mod details;

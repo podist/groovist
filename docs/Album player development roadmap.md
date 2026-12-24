@@ -164,15 +164,14 @@ Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL
 
 ## M7 Artist info
 
-M7 fills the artist `about` page with opt-in online info: bio, image, related artists and official links.
+M7 fills the artist `about` page with opt-in online info: bio, image and official links (related and similar artists dropped, the user's choice, 2026-12-24).
 
-- Bio from Wikipedia via MusicBrainz and Wikidata, with CC BY-SA attribution.
-- Artist images from the Wikidata image on Commons, with credit, after any local `artist.jpg`.
-- `related` from MusicBrainz relationships and `similar` from ListenBrainz, hidden when the endpoint fails.
-- Official links from MusicBrainz URL relationships and Wikidata, each showing its domain, filtered through the reseller blocklist, opening in the browser.
-- `tour dates` as a link to the ticketing page or official homepage.
+- Bio from Wikipedia via MusicBrainz and Wikidata, with CC BY-SA attribution. Done 2026-12-24 (`core/src/artist_info.rs`, `ffi/src/artist_info.rs`, `ArtistAbout.kt`).
+- Artist images from the Wikidata image on Commons, with credit, after any local `artist.jpg`. On the `about` page done 2026-12-24; in the `artists` list still to do.
+- Official links from MusicBrainz URL relationships and Wikidata, each showing its domain, filtered through the reseller blocklist, opening in the browser. Done 2026-12-24.
+- `tour dates` as a link to the ticketing page or official homepage. Done 2026-12-24.
 
-Closes: ONL-5 to ONL-10, OSS-3.
+Closes: ONL-5, ONL-7 to ONL-10, OSS-3.
 
 **Exit criteria**
 
