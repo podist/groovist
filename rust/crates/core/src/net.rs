@@ -28,7 +28,7 @@ const LOG_KEPT: i64 = 1000;
 /// An online feature, with its own switch (ONL-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feature {
-    /// `MusicBrainz` searches and release lookups, for `fix this album` (MET-6).
+    /// `MusicBrainz` searches and release lookups, for `update album info` (MET-6).
     AlbumLookups,
     /// Cover Art Archive front images for a matched release (ONL-4).
     Covers,

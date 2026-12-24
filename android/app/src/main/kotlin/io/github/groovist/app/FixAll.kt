@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * `fix all albums` (MET-6), from settings › online: looks up every album with a gap in the
+ * `update all album info` (MET-6), from settings › online: looks up every album with a gap in the
  * background (the run goes on if the screen closes) into a list to review, the sure matches
  * checked; `apply` fixes the checked ones, each with the release's front cover.
  */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! `fix this album` (MET-6, MET-7): search MusicBrainz for one album, preview a release's
+//! `update album info` (MET-6, MET-7): search MusicBrainz for one album, preview a release's
 //! tags against it field by field, and apply them as edits once confirmed.
 
 use groovist_core::musicbrainz::{self as mb, Candidate, Match};
@@ -31,7 +31,7 @@ pub struct FixCandidate {
     /// How many of its tracks' titles are the album's, if it was looked up and has as
     /// many tracks.
     pub titles_matched: Option<u32>,
-    /// Looked up, and sure enough to apply unasked (see `fix all albums`).
+    /// Looked up, and sure enough to apply unasked (see `update all album info`).
     pub sure: bool,
 }
 

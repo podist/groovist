@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * `fix this album` (MET-6): MusicBrainz's releases that might be the album, best first; one
+ * `update album info` (MET-6): MusicBrainz's releases that might be the album, best first; one
  * tapped shows what it would change, field by field; `apply` makes the edits and goes back.
  */
 @Composable
