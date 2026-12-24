@@ -169,7 +169,7 @@ M7 fills the artist `about` page with opt-in online info: bio, image and officia
 - Bio from Wikipedia via MusicBrainz and Wikidata, with CC BY-SA attribution. Done 2026-12-24 (`core/src/artist_info.rs`, `ffi/src/artist_info.rs`, `ArtistAbout.kt`).
 - Artist images from the Wikidata image on Commons, with credit, after any local `artist.jpg`. Done 2026-12-24: on the `about` page, and in the `artists` list once its `about` has found one (kept by artist name in `library.artist_photo`, forgotten when artist photos go off).
 - Official links from MusicBrainz URL relationships and Wikidata, each showing its domain, filtered through the reseller blocklist, opening in the browser. Done 2026-12-24.
-- `tour dates` as a link to the ticketing page or official homepage. Done 2026-12-24.
+- `tour dates` as a link to the ticketing page, when there is one. Done 2026-12-24.
 
 Closes: ONL-5, ONL-7 to ONL-10, OSS-3.
 

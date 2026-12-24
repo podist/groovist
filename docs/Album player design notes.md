@@ -342,15 +342,15 @@ An artist's `about`, with artist info on (ONL-5, OSS-3; provisional, 2026-12-24)
 
 - **Which artist:** the MusicBrainz artist ID most of its albums carry (`update album info` writes it), counting only albums it alone is the album artist of; else a MusicBrainz search for its newest album by title and its name, taking the artist credited on a release group of that title, so a common name can't find someone else. MusicBrainz knowing neither: "MusicBrainz doesn't know this artist".
 - **Then** the artist with its links from MusicBrainz, its Wikidata item (Wikipedia article, image, official website), the Wikipedia summary in the phone's language (English if there's no article in it), and, with artist photos on (a switch of its own, under artist info), the Commons image's 640 px thumbnail and its author and licence. Commons' tracking parameters are taken off the thumbnail's address. Only MusicBrainz failing fails the page; the bio, photo and links each come if they can.
-- **Shown:** the library facts, then the photo with “photo: author · licence” under it (a tap opens its Commons page), the summary with “from Wikipedia · CC BY-SA 4.0 · tap to read the article”, the links, `tour dates`, and `search again`.
+- **Shown:** the library facts, then the photo with “photo: author · licence” under it (a tap opens its Commons page), the summary with “from Wikipedia · CC BY-SA 4.0 · tap to read the article”, the links, and `search again`.
 
 ### Official links
 
-Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, ticketing; ended ones left out) and Wikidata’s official website, each once, as `official site`, `Bandcamp` and `tickets`. Not “purchase for mail-order”: it names any shop that sells the records by post (CDJapan for many artists), not the artist's own, and nothing tells them apart (the user's report, 2026-12-24); the official site and Bandcamp lead to the artist's own store. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces (Amazon, eBay, Discogs, StubHub, Viagogo and others, matched on any part of the host), because the data is community-edited. Links open in the user’s browser.
+Links come from MusicBrainz artist URL relationships (official homepage, Bandcamp, ticketing; ended ones left out) and Wikidata’s official website, each once, as `official site`, `Bandcamp` and `tour dates` (the ticketing link). Not “purchase for mail-order”: it names any shop that sells the records by post (CDJapan for many artists), not the artist's own, and nothing tells them apart (the user's report, 2026-12-24); the official site and Bandcamp lead to the artist's own store. Every link row shows its domain. A built-in blocklist drops known ticket resellers and marketplaces (Amazon, eBay, Discogs, StubHub, Viagogo and others, matched on any part of the host), because the data is community-edited. Links open in the user’s browser.
 
 ### Tour dates
 
-There is no open source for tour dates that meets the rules: Bandsintown’s API is for artists’ own sites and sends ticket buyers through tracking redirects, and Songkick licenses its API for a fee. So `tour dates` is a link: the MusicBrainz ticketing link if there is one, otherwise the official homepage.
+There is no open source for tour dates that meets the rules: Bandsintown’s API is for artists’ own sites and sends ticket buyers through tracking redirects, and Songkick licenses its API for a fee. So `tour dates` is a link: the MusicBrainz ticketing link, shown only when there is one (the homepage again added nothing: the user's report, 2026-12-24). MusicBrainz's own events are entered after the fact: none of three artists checked on 2026-12-24 had an upcoming one.
 
 ## System surfaces
 

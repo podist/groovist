@@ -55,9 +55,8 @@ pub struct ArtistInfo {
     pub bio_url: Option<String>,
     /// With artist photos on.
     pub photo: Option<ArtistPhoto>,
+    /// Its official links; a ticketing one shows as `tour dates` (ONL-9).
     pub links: Vec<ArtistLink>,
-    /// Where `tour dates` goes (ONL-9).
-    pub tour_dates: Option<String>,
 }
 
 impl ArtistInfo {
@@ -68,7 +67,6 @@ impl ArtistInfo {
             bio_url: None,
             photo: None,
             links: Vec::new(),
-            tour_dates: None,
         }
     }
 }
@@ -151,7 +149,6 @@ impl App {
             bio: summary.as_ref().map(|s| s.text.clone()),
             bio_url: summary.map(|s| s.article_url),
             photo,
-            tour_dates: ai::tour_dates(&links).map(|l| l.url.clone()),
             links: links
                 .into_iter()
                 .map(|l| ArtistLink {
@@ -305,10 +302,6 @@ mod tests {
         let domains: Vec<&str> = info.links.iter().map(|l| l.domain.as_str()).collect();
         assert_eq!(domains, ["thirdeyeblind.com", "thirdeyeblind.bandcamp.com"]);
         assert_eq!(info.links[0].kind, ArtistLinkKind::Homepage);
-        assert_eq!(
-            info.tour_dates.as_deref(),
-            Some("http://thirdeyeblind.com/")
-        );
         let asked: Vec<String> = f
             .asked
             .lock()
