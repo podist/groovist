@@ -7,7 +7,9 @@ import org.junit.Test
 class LicencesTest {
     @Test
     fun lines_join_within_a_paragraph_and_paragraphs_stay_apart() {
-        val text = "Permission is hereby granted, free of charge, to any person\n  obtaining a copy\r\n\n   \nTHE SOFTWARE IS PROVIDED\n\"AS IS\".\n"
+        val text =
+            "Permission is hereby granted, free of charge, to any person\n  obtaining a copy\r\n\n   \n" +
+                "THE SOFTWARE IS PROVIDED\n\"AS IS\".\n"
         assertEquals(
             "Permission is hereby granted, free of charge, to any person obtaining a copy\n\nTHE SOFTWARE IS PROVIDED \"AS IS\".",
             reflow(text),
