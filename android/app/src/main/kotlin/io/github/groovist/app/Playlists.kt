@@ -557,6 +557,7 @@ private fun NameDialog(
             LineField(
                 name,
                 { name = it },
+                title,
                 Modifier.focusRequester(focus),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { done() }),

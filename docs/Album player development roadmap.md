@@ -183,6 +183,7 @@ Closes: ONL-5, ONL-7 to ONL-10, OSS-3.
 1.0 ships when every Must requirement passes and the app has carried a month of daily use without a regression.
 
 - [ ] Every Must requirement passes; any Should that slipped is listed in the release notes for 1.1.
+  - Accessibility (ACC-1 to ACC-5), checked on every screen on the emulator 2026-12-24: each clickable node's label and size read from its accessibility tree, and every screen at the largest font size (1.3 on Android 12), which all held. Fixed: the four text fields had no label; the player's pivot labels, the album sort label and the `about` page's credit lines were under 48 dp. Every animation already checks "remove animations". TalkBack itself is on the device checklist.
 - [ ] A full test pass on at least two phones from different makers, plus the Desktop Head Unit and a real car.
 - [ ] A network capture with online features off shows no traffic; the no-INTERNET build is published beside the standard one.
 - [ ] Backup and restore pass on a fresh phone with the user’s real library, and `scripts/test-backup.sh` passes (BAK-7: on every release).
