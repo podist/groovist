@@ -384,7 +384,74 @@ pub struct Match {
     pub tracks: Vec<TrackChange>,
     /// The furthest any track's length is from the release's.
     pub most_off_ms: Option<u32>,
+    /// How many tracks' titles are the release's (see [`same_title`]).
+    pub titles_matched: u32,
+    /// Sure enough to apply unasked (`fix all albums`): every title matches, or every
+    /// length is within [`SURE_MS`].
+    pub sure: bool,
     pub edits: Vec<(Vec<i64>, String, Vec<String>)>,
+}
+
+/// The furthest every track's length may be from the release's for a match to be sure on
+/// lengths alone.
+pub const SURE_MS: u32 = 2000;
+
+/// Whether two track titles name the same song: the same once only letters and digits
+/// count (case, spaces and punctuation aside, so "Roller Coaster" is "Rollercoaster"), or
+/// a slip apart (one letter in five: "Reckless Abadon" is "Reckless Abandon").
+#[must_use]
+pub fn same_title(a: &str, b: &str) -> bool {
+    let plain = |s: &str| -> Vec<char> {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (a, b) = (plain(a), plain(b));
+    if a.is_empty() || b.is_empty() {
+        return a == b;
+    }
+    distance(&a, &b) <= a.len().max(b.len()) / 5
+}
+
+/// The fewest single-letter changes that make `a` into `b` (Levenshtein).
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(ca != cb));
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+/// How well tracks in order `mine` fit the release's `theirs`: titles matched, then (less
+/// is better) the furthest length off, with an unknown length the worst.
+fn fit(
+    mine: &[&LocalTrack],
+    theirs: &[(u32, u32, &ReleaseTrack)],
+) -> (u32, std::cmp::Reverse<u32>) {
+    let titles = mine
+        .iter()
+        .zip(theirs)
+        .filter(|(t, (_, _, r))| same_title(&t.value("TITLE"), &r.title))
+        .count();
+    let most_off = mine
+        .iter()
+        .zip(theirs)
+        .map(|(t, (_, _, r))| r.length_ms.map_or(u32::MAX, |l| l.abs_diff(t.duration_ms)))
+        .max()
+        .unwrap_or(u32::MAX);
+    (
+        u32::try_from(titles).unwrap_or(u32::MAX),
+        std::cmp::Reverse(most_off),
+    )
 }
 
 /// `s` as a field's values: none if it's empty.
@@ -425,17 +492,22 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
     if theirs.len() != tracks.len() || tracks.is_empty() {
         return None;
     }
-    // In disc and track order if every track has its own pair of numbers; else (numbers
-    // missing, or starting again on each disc with no disc number) in path order.
+    // In path order, or in disc and track order if every track has its own pair of
+    // numbers (not missing, nor starting again on each disc with no disc number):
+    // whichever fits the release better, as numbers can be wrong.
     let mut mine: Vec<&LocalTrack> = tracks.iter().collect();
+    mine.sort_by(|a, b| crate::health::natural(&a.path, &b.path));
     let mut pairs: Vec<(u32, u32)> = mine.iter().map(|t| (t.disc, t.number)).collect();
     pairs.sort_unstable();
     pairs.dedup();
     if pairs.len() == mine.len() && mine.iter().all(|t| t.number > 0) {
-        mine.sort_by_key(|a| (a.disc, a.number));
-    } else {
-        mine.sort_by(|a, b| crate::health::natural(&a.path, &b.path));
+        let mut numbered = mine.clone();
+        numbered.sort_by_key(|a| (a.disc, a.number));
+        if fit(&numbered, &theirs) >= fit(&mine, &theirs) {
+            mine = numbered;
+        }
     }
+    let (titles_matched, _) = fit(&mine, &theirs);
     let ids: Vec<i64> = mine.iter().map(|t| t.id).collect();
     let mut edits = Vec::new();
     let mut album = Vec::new();
@@ -482,8 +554,13 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
             off_ms,
         });
     }
+    let most_off_ms = changes.iter().filter_map(|c| c.off_ms).max();
+    let all_lengths = changes.iter().all(|c| c.off_ms.is_some());
     Some(Match {
-        most_off_ms: changes.iter().filter_map(|c| c.off_ms).max(),
+        sure: titles_matched as usize == changes.len()
+            || (all_lengths && most_off_ms.is_some_and(|ms| ms <= SURE_MS)),
+        titles_matched,
+        most_off_ms,
         album,
         tracks: changes,
         edits,
@@ -623,6 +700,58 @@ mod tests {
         let m = match_release(&[b, a], &r).unwrap();
         assert_eq!(m.tracks[0].track, 2, "CD1 first");
         assert_eq!(m.most_off_ms, Some(0));
+    }
+
+    #[test]
+    fn wrong_track_numbers_give_way_to_paths_that_fit() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Tagged the wrong way round: "01" says track 2.
+        let mut one = local(1, 2, 180_000, "One");
+        one.path = "01 One.flac".into();
+        let mut two = local(2, 1, 200_000, "Two");
+        two.path = "02 Two.flac".into();
+        let m = match_release(&[one, two], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 1, "paths fit");
+        assert_eq!(
+            (m.titles_matched, m.most_off_ms, m.sure),
+            (2, Some(0), true)
+        );
+    }
+
+    #[test]
+    fn titles_make_a_match_sure_when_lengths_differ() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // A hidden track makes the second file a minute longer.
+        let m = match_release(
+            &[local(1, 1, 180_000, "one"), local(2, 2, 260_000, "Two!")],
+            &r,
+        )
+        .unwrap();
+        assert_eq!((m.titles_matched, m.sure), (2, true));
+        let m = match_release(
+            &[local(1, 1, 180_000, "one"), local(2, 2, 260_000, "Other")],
+            &r,
+        )
+        .unwrap();
+        assert_eq!((m.titles_matched, m.sure), (1, false));
+    }
+
+    #[test]
+    fn titles_match_through_spacing_punctuation_and_slips() {
+        assert!(same_title("Rollercoaster", "Roller Coaster"));
+        assert!(same_title(
+            "Happy Holidays You Bastard",
+            "Happy Holidays, You Bastard"
+        ));
+        assert!(same_title("Reckless Abadon", "Reckless Abandon"));
+        assert!(same_title(
+            "Don't Tell Me It's Over",
+            "Don’t Tell Me It’s Over"
+        ));
+        assert!(!same_title("Time to Break Up", "What Went Wrong"));
+        assert!(!same_title("One", "Two"));
+        assert!(!same_title("", "One"));
+        assert!(same_title("", "!"));
     }
 
     fn local(id: i64, number: u32, duration_ms: u32, title: &str) -> LocalTrack {

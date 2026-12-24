@@ -182,7 +182,7 @@ private fun change(
     }
 }
 
-/** “Band · 2001 · GB · CD · 11 tracks · lengths within 2 s”. */
+/** “Band · 2001 · GB · CD · 11 tracks · 11 of 11 titles match · lengths within 2 s”. */
 @Composable
 internal fun candidateLine(c: FixCandidate): String {
     val parts = mutableListOf<String>()
@@ -191,6 +191,7 @@ internal fun candidateLine(c: FixCandidate): String {
     if (c.country.isNotEmpty()) parts += c.country
     if (c.format.isNotEmpty()) parts += c.format
     parts += pluralStringResource(R.plurals.fix_tracks, c.trackCount.toInt(), c.trackCount.toInt())
+    c.titlesMatched?.let { parts += pluralStringResource(R.plurals.fix_titles, c.trackCount.toInt(), it.toInt(), c.trackCount.toInt()) }
     c.mostOffMs?.let { parts += lengthsText(it) }
     return parts.joinToString(" · ")
 }

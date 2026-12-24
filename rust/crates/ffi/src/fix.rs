@@ -10,8 +10,9 @@ use crate::edit::FileWrites;
 use crate::net::NetError;
 use crate::{App, AppError, now_secs};
 
-/// How many of the best candidates are looked up to compare track lengths.
-const LOOKED_UP: usize = 3;
+/// The most candidates with the album's track count looked up to compare titles and
+/// lengths; it stops at the first sure one.
+const LOOKED_UP: usize = 8;
 
 /// A release that might be the album.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -26,6 +27,11 @@ pub struct FixCandidate {
     /// The furthest one of its tracks' lengths is from the album's, if it was looked up and
     /// has as many tracks.
     pub most_off_ms: Option<u32>,
+    /// How many of its tracks' titles are the album's, if it was looked up and has as
+    /// many tracks.
+    pub titles_matched: Option<u32>,
+    /// Looked up, and sure enough to apply unasked (see `fix all albums`).
+    pub sure: bool,
 }
 
 /// One album-wide field: what the tracks hold now (`None`: they differ) and after.
@@ -104,9 +110,12 @@ impl App {
             }
         }
         let mut out = Vec::new();
-        for (i, c) in found.into_iter().enumerate() {
-            let most_off_ms = if i < LOOKED_UP && c.track_count == count {
-                // One that can't be looked up is listed without its lengths.
+        let mut looked_up = 0;
+        let mut sure = false;
+        for c in found {
+            let matched = if c.track_count == count && looked_up < LOOKED_UP && !sure {
+                looked_up += 1;
+                // One that can't be looked up is listed without its fit.
                 self.get(
                     Feature::AlbumLookups,
                     &mb::release_url(host, &c.id),
@@ -115,10 +124,10 @@ impl App {
                 .ok()
                 .and_then(|body| mb::release(&body).ok())
                 .and_then(|release| mb::match_release(&tracks, &release))
-                .and_then(|m| m.most_off_ms)
             } else {
                 None
             };
+            sure = sure || matched.as_ref().is_some_and(|m| m.sure);
             out.push(FixCandidate {
                 id: c.id,
                 title: c.title,
@@ -127,12 +136,20 @@ impl App {
                 country: c.country,
                 format: c.format,
                 track_count: c.track_count,
-                most_off_ms,
+                most_off_ms: matched.as_ref().and_then(|m| m.most_off_ms),
+                titles_matched: matched.as_ref().map(|m| m.titles_matched),
+                sure: matched.is_some_and(|m| m.sure),
             });
         }
-        // Among the first ones, those looked up with the closest lengths first.
-        let first = out.len().min(LOOKED_UP);
-        out[..first].sort_by_key(|c| c.most_off_ms.unwrap_or(u32::MAX));
+        // Those looked up first: sure, then the most titles, then the closest lengths.
+        out.sort_by_key(|c| {
+            (
+                c.titles_matched.is_none(),
+                !c.sure,
+                std::cmp::Reverse(c.titles_matched),
+                c.most_off_ms.unwrap_or(u32::MAX),
+            )
+        });
         Ok(out)
     }
 
@@ -237,7 +254,8 @@ impl App {
     }
 
     /// Applies release `release` to album `album` as [`App::fix_album`] does, with its
-    /// front cover if it has one that can be had.
+    /// front cover if it has one (with cover lookups on). If it has one that can't be had
+    /// now (no network: the app in the background), nothing is applied, to try again.
     pub(crate) fn fix_with_cover(
         &self,
         album: i64,
@@ -246,7 +264,11 @@ impl App {
         let Some((_, front)) = self.fix_match(album, release)? else {
             return Ok(None);
         };
-        let cover = front && self.front_cover(release).is_ok();
+        let cover = match front.then(|| self.front_cover(release)) {
+            None | Some(Err(NetError::Off | NetError::Status { code: 404 })) => false,
+            Some(Ok(_)) => true,
+            Some(Err(e)) => return Err(e),
+        };
         self.fix_album(album, release.to_owned(), cover)
     }
 
