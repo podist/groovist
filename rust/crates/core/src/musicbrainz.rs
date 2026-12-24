@@ -542,6 +542,40 @@ fn by_titles<'a>(
         .collect()
 }
 
+/// Tracks `mine` in the release's order by length, for files whose titles and numbers
+/// are both wrong: the closest pair of lengths first, and so on; those left (a release
+/// track with no length) fill the rest in order.
+fn by_lengths<'a>(
+    mine: &[&'a LocalTrack],
+    theirs: &[(u32, u32, &ReleaseTrack)],
+) -> Vec<&'a LocalTrack> {
+    let mut pairs: Vec<(u32, usize, usize)> = theirs
+        .iter()
+        .enumerate()
+        .filter_map(|(k, (_, _, r))| r.length_ms.map(|l| (k, l)))
+        .flat_map(|(k, l)| {
+            mine.iter()
+                .enumerate()
+                .map(move |(i, t)| (l.abs_diff(t.duration_ms), k, i))
+        })
+        .collect();
+    pairs.sort_unstable();
+    let mut taken = vec![false; mine.len()];
+    let mut slots: Vec<Option<usize>> = vec![None; theirs.len()];
+    for (_, k, i) in pairs {
+        if slots[k].is_none() && !taken[i] {
+            taken[i] = true;
+            slots[k] = Some(i);
+        }
+    }
+    let mut left = (0..mine.len()).filter(|&i| !taken[i]);
+    slots
+        .into_iter()
+        .filter_map(|slot| slot.or_else(|| left.next()))
+        .map(|i| mine[i])
+        .collect()
+}
+
 /// `s` as a field's values: none if it's empty.
 fn one(s: &str) -> Vec<String> {
     if s.is_empty() {
@@ -600,6 +634,11 @@ pub fn match_release(tracks: &[LocalTrack], r: &Release) -> Option<Match> {
     }
     if fit(&titled, &theirs) > fit(&mine, &theirs) {
         mine = titled;
+    }
+    // Or by length, if titles and numbers are no help.
+    let timed = by_lengths(&mine, &theirs);
+    if fit(&timed, &theirs) > fit(&mine, &theirs) {
+        mine = timed;
     }
     let (titles_matched, _) = fit(&mine, &theirs);
     let ids: Vec<i64> = mine.iter().map(|t| t.id).collect();
@@ -843,6 +882,22 @@ mod tests {
         assert_eq!(
             (m.titles_matched, m.most_off_ms, m.sure),
             (2, Some(0), true)
+        );
+    }
+
+    #[test]
+    fn tracks_with_wrong_titles_and_numbers_pair_by_length() {
+        let r = release(RELEASE.as_bytes()).unwrap();
+        // Titled and numbered as nothing on the release, in the wrong order.
+        let mut a = local(1, 1, 200_500, "Track 1");
+        a.path = "a.flac".into();
+        let mut b = local(2, 2, 179_000, "Track 2");
+        b.path = "b.flac".into();
+        let m = match_release(&[a, b], &r).unwrap();
+        assert_eq!(m.tracks[0].track, 2, "the 3:00 file is the 3:00 track");
+        assert_eq!(
+            (m.titles_matched, m.most_off_ms, m.sure),
+            (0, Some(1000), true)
         );
     }
 
