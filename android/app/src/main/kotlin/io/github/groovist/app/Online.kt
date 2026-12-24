@@ -69,7 +69,11 @@ internal fun OnlineSection(
     if (s.online) {
         SettingRow(
             stringResource(R.string.online_albums),
-            stringResource(R.string.online_feature_value, onOff(s.albumLookups), stringResource(R.string.online_albums_sends)),
+            stringResource(
+                R.string.online_feature_value,
+                onOff(s.albumLookups),
+                stringResource(R.string.online_albums_sends, server(s.mirror)),
+            ),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
         if (s.albumLookups) {
             SettingRow(
@@ -101,6 +105,9 @@ private fun load(core: App): OnlineSettings? =
     } catch (_: AppException) {
         null
     }
+
+/** The host album lookups go to (PRV-5). */
+internal fun server(mirror: Boolean): String = if (mirror) "mb.videolan.org" else "musicbrainz.org"
 
 @Composable
 private fun onOff(on: Boolean): String = stringResource(if (on) R.string.online_switch_on else R.string.online_switch_off)

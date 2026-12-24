@@ -254,7 +254,7 @@ impl App {
         let mut hops = 0;
         while hops <= REDIRECTS {
             let (host, what) = net::split_url(&at).ok_or(NetError::NotAllowed)?;
-            if !feature.allows(host) {
+            if !feature.allows(host, settings.mirror) {
                 return Err(NetError::NotAllowed);
             }
             let gap = match host {
