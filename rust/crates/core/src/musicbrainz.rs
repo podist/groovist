@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! `fix this album` (MET-6, MET-7): MusicBrainz's answers read, an album's tracks paired
+//! `update album info` (MET-6, MET-7): MusicBrainz's answers read, an album's tracks paired
 //! with a release's, and the tag edits that make the album match it. Requests are the FFI's.
 
 use std::collections::BTreeMap;
@@ -431,7 +431,7 @@ pub struct Match {
     pub most_off_ms: Option<u32>,
     /// How many tracks' titles are the release's (see [`same_title`]).
     pub titles_matched: u32,
-    /// Sure enough to apply unasked (`fix all albums`): every title matches, or every
+    /// Sure enough to apply unasked (`update all album info`): every title matches, or every
     /// length is within [`SURE_MS`].
     pub sure: bool,
     pub edits: Vec<(Vec<i64>, String, Vec<String>)>,

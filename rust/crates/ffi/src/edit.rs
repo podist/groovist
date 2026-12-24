@@ -330,7 +330,7 @@ impl App {
         Ok(writes)
     }
 
-    /// Writes a whole set of edits made together (`fix this album`) to the files, if that
+    /// Writes a whole set of edits made together (`update album info`) to the files, if that
     /// setting is on (MET-3): each file of `edited`'s tracks once, with every field `all`
     /// sets on it, so a file whose values came from its path gets all the tags that say
     /// what it is. `edited` is what [`groovist_core::db::Db::edit_all`] made of `all`.

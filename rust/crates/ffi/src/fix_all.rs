@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! `fix all` (MET-6, MET-7): `fix this album` for every album with a gap, in the background,
+//! `fix all` (MET-6, MET-7): `update album info` for every album with a gap, in the background,
 //! into a list the user reviews: the sure matches checked, the rest not. Nothing changes
 //! until they apply it.
 
@@ -101,7 +101,7 @@ impl App {
     }
 
     /// Applies the releases listed for the albums of `tracks` (items' `track`), each as
-    /// `fix this album` would with its front cover, if any. Applied items leave the list,
+    /// `update album info` would with its front cover, if any. Applied items leave the list,
     /// and those that no longer fit; those MusicBrainz or the Cover Art Archive couldn't
     /// be asked about stay, to apply again.
     ///

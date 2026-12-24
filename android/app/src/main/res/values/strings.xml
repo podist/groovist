@@ -404,9 +404,9 @@
     <string name="online_switch_off">off</string>
     <string name="online_feature_value">%1$s · %2$s</string>
     <string name="online_albums">album lookups</string>
-    <string name="online_albums_sends">for fix this album and fix all albums: sends the album artist and title, then a release ID, to %1$s</string>
+    <string name="online_albums_sends">for update album info: sends the album artist and title, then a release ID, to %1$s</string>
     <string name="online_covers">cover art</string>
-    <string name="online_covers_sends">for fix this album: sends a release ID to the Cover Art Archive, whose images the Internet Archive serves</string>
+    <string name="online_covers_sends">for update album info: sends a release ID to the Cover Art Archive, whose images the Internet Archive serves</string>
     <string name="fix_cover">front cover from the Cover Art Archive</string>
     <string name="fix_cover_on">used: it replaces the album\'s cover</string>
     <string name="fix_cover_off">not used: the album keeps its cover</string>
@@ -420,7 +420,7 @@
     <string name="request_line">%1$s · %2$s</string>
     <string name="request_no_answer">no answer</string>
 
-    <!-- Fix this album (MET-6) -->
+    <!-- Update album info (MET-6) -->
     <string name="tag_album_artist_sort">album artist, for sorting</string>
     <string name="tag_artist_sort">artist, for sorting</string>
     <string name="tag_original_date">original date</string>
@@ -434,17 +434,17 @@
     <string name="tag_mb_artist">MusicBrainz artist</string>
     <string name="tag_mb_recording">MusicBrainz recording</string>
     <string name="tag_mb_track">MusicBrainz track</string>
-    <string name="fix_album">fix this album</string>
+    <string name="fix_album">update album info</string>
     <string name="online_server">MusicBrainz server</string>
     <string name="online_server_musicbrainz">musicbrainz.org: one request a second</string>
     <string name="online_server_mirror">mb.videolan.org: VideoLAN\'s mirror, four requests a second</string>
-    <string name="fix_all">fix all albums</string>
-    <string name="fix_all_value">look up every album missing tags or a cover, then review the matches</string>
-    <string name="fix_all_about">Looks up, on MusicBrainz, every album missing its MusicBrainz ID, album artist, date, track numbers or cover: each one\'s artist and title go to %1$s. That takes a few seconds an album with musicbrainz.org, under a second with VideoLAN\'s mirror (settings › online › MusicBrainz server). It goes on if you leave this screen. Matches whose titles all agree with your files, or whose lengths are all within two seconds, are ticked. Nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
+    <string name="fix_all">update all album info</string>
+    <string name="fix_all_value">look up album info and covers online, then review the changes</string>
+    <string name="fix_all_about">Looks up, on MusicBrainz, every album whose info is incomplete (no album artist, year, track numbers or cover, or never matched on MusicBrainz): each one\'s artist and title go to %1$s. That takes a few seconds an album with musicbrainz.org, under a second with VideoLAN\'s mirror (settings › online › MusicBrainz server). It goes on if you leave this screen. Matches whose titles all agree with your files, or whose lengths are all within two seconds, are ticked. Only the info about your music changes, never the audio, and nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
     <string name="fix_all_start">start</string>
     <string name="fix_all_again">look up again</string>
     <string name="fix_all_stop">stop</string>
-    <string name="fix_all_no_gaps">no album is missing anything</string>
+    <string name="fix_all_no_gaps">every album\'s info is complete</string>
     <string name="fix_all_applying">applying…</string>
     <string name="fix_all_matches">matches</string>
     <string name="fix_all_unmatched">no match</string>
@@ -468,12 +468,12 @@
         <item quantity="other">apply %d albums</item>
     </plurals>
     <plurals name="fix_all_fixed">
-        <item quantity="one">fixed %d album</item>
-        <item quantity="other">fixed %d albums</item>
+        <item quantity="one">updated %d album</item>
+        <item quantity="other">updated %d albums</item>
     </plurals>
     <plurals name="fix_all_skipped">
-        <item quantity="one">%d album wasn\'t fixed: it changed since, or MusicBrainz couldn\'t be asked</item>
-        <item quantity="other">%d albums weren\'t fixed: they changed since, or MusicBrainz couldn\'t be asked</item>
+        <item quantity="one">%d album wasn\'t updated: it changed since, or MusicBrainz couldn\'t be asked</item>
+        <item quantity="other">%d albums weren\'t updated: they changed since, or MusicBrainz couldn\'t be asked</item>
     </plurals>
     <string name="fix_asking">asking MusicBrainz…</string>
     <string name="fix_none">MusicBrainz found no releases by that name</string>

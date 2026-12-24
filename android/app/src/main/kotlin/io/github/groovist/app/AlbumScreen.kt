@@ -99,7 +99,7 @@ private fun Album(
     queueing: Queueing,
     openArtist: (Long) -> Unit,
     openFormats: () -> Unit,
-    // `fix this album`; null in a build with no network (PRV-8).
+    // `update album info`; null in a build with no network (PRV-8).
     openFix: (() -> Unit)?,
 ) {
     val play = { track: Long? -> queueing.play(PlayRequest.Album(page.id, track)) }

@@ -186,10 +186,10 @@ private sealed interface Screen {
     /** Every request made (PRV-6), from settings. */
     data object RequestLog : Screen
 
-    /** `fix all albums` (MET-6), from settings. */
+    /** `update all album info` (MET-6), from settings. */
     data object FixAll : Screen
 
-    /** `fix this album` (MET-6). */
+    /** `update album info` (MET-6). */
     data class Fix(
         val id: Long,
     ) : Screen

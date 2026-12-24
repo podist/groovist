@@ -148,11 +148,11 @@ M6 lets the user fix their library on the phone, and brings in the network layer
 - Tag editing for tracks and whole albums, stored in the library with originals kept, and revert. Done 2026-12-23 (`core/src/edit.rs`, `Tags.kt`): `library.tag` holds the values in effect and `library.file_tag` the file's own for edited fields; every regroup lays the edits over the scan, so rescans, restores and imports keep them.
 - The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure. Done 2026-12-23 (`core/src/write.rs`): the whole file is copied aside while it's written; reverts write the old values back for 30 days.
 - The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries. Done 2026-12-23 for tracks and albums (an album's fields across its tracks).
-- Library health with its issue groups and fixes. Done 2026-12-23 (`core/src/health.rs`, `Health.kt`): six issues with counts, albums opening their pages, merges by tag edits; `fix this album` joins when it's built.
+- Library health with its issue groups and fixes. Done 2026-12-23 (`core/src/health.rs`, `Health.kt`): six issues with counts, albums opening their pages, merges by tag edits; `update album info` joins when it's built.
 - Settings → about with the licence of every dependency, generated from the build. Moved to the very end of 1.0 (the user's call, 2026-12-23), so it lists every dependency added before it.
 - The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting. Done 2026-12-23 (`core/src/net.rs`, `ffi/src/net.rs`, the standard flavour's `Network.kt`, `Online.kt`).
-- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums. Done 2026-12-23 (`core/src/musicbrainz.rs`, `ffi/src/fix.rs`, `Fix.kt`); covers are edits (`~COVER`), written as the front cover.
-- `fix all albums` in settings › online: every album with a gap looked up in the background into a review list (the user's request, 2026-12-23). Done 2026-12-23 (`ffi/src/fix_all.rs`, `FixAll.kt`).
+- `update album info` against MusicBrainz, and Cover Art Archive covers for matched albums. Done 2026-12-23 (`core/src/musicbrainz.rs`, `ffi/src/fix.rs`, `Fix.kt`); covers are edits (`~COVER`), written as the front cover.
+- `update all album info` in settings › online: every album with a gap looked up in the background into a review list (the user's request, 2026-12-23). Done 2026-12-23 (`ffi/src/fix_all.rs`, `FixAll.kt`).
 
 Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL-4, OSS-1.
 
@@ -160,7 +160,7 @@ Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL
 
 - [x] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original. (2026-12-23: one file of each format in the unit tests, and all 177 files of a copy of the test library, whose audio decodes the same afterwards; values that don't read back put the file back byte for byte. On the emulator, a FLAC took a genre and its revert through the document provider.)
 - [ ] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log.
-- [ ] `fix this album` matches at least 9 of 10 albums from a sample of the user’s own library (target).
+- [ ] `update album info` matches at least 9 of 10 albums from a sample of the user’s own library (target).
 
 ## M7 Artist info
 
@@ -200,7 +200,7 @@ The post-1.0 work centres on audiophile output, then broader format and metadata
 3. **MQA pass-through (LTR-3).** Pass-through to MQA DACs only, since the decoder is closed source.
 4. **More formats (LTR-4).** WavPack, APE and Musepack through FFmpeg.
 5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
-6. **AcoustID fallback (LTR-5)** for albums `fix this album` can’t match, per album and opt-in.
+6. **AcoustID fallback (LTR-5)** for albums `update album info` can’t match, per album and opt-in.
 7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
 8. **A sleep timer (the user's idea, 2026-12-22).** Set on a built-up queue, it slowly lowers the volume to silence, then pauses. Not yet scheduled: when, and whether it ends after a time or at the end of a track or block, are open.
 9. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.

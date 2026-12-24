@@ -19,7 +19,7 @@ The app collects nothing, sends nothing without a user action, and is built only
 | --- | --- | --- |
 | PRV-1 | The app contains no analytics, crash reporting, advertising or attribution SDK, and no code that reports usage anywhere. | Must |
 | PRV-2 | With online features off (the default), the app makes no network requests at all. Verified by a network capture over a full test pass. | Must |
-| PRV-3 | With an online feature on, a request is made only in response to a user action on one album or artist, or to the user starting `fix all albums` in settings, which looks up the albums with gaps and nothing else (the user's request, 2026-12-23). No other background or batch lookups. | Must |
+| PRV-3 | With an online feature on, a request is made only in response to a user action on one album or artist, or to the user starting `update all album info` in settings, which looks up the albums with gaps and nothing else (the user's request, 2026-12-23). No other background or batch lookups. | Must |
 | PRV-4 | Requests carry no account, API key, device ID or user identifier. MusicBrainz requests carry only the app’s User-Agent. | Must |
 | PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts, plus the Internet Archive (archive.org) for the cover images the Cover Art Archive redirects to, and VideoLAN's MusicBrainz mirror (mb.videolan.org) if the user picks it for album lookups. | Must |
 | PRV-6 | A request log on the phone lists every request: time, host and what was asked. It is never sent anywhere. | Must |
@@ -57,7 +57,7 @@ The library comes only from folders the user picks, tags are read from the files
 | MET-3 | A setting, off by default, also writes edits to the files. Turning it on asks for write access to the music folders. | Must |
 | MET-4 | Before writing to a file, the app saves its tag block; after writing, it re-reads the file. A failed check restores the saved tags and reports it. | Must |
 | MET-5 | Every edit can be reverted, including written ones. | Must |
-| MET-6 | `fix this album` matches one album against MusicBrainz by album artist, title, track count and track lengths, shows a field-by-field preview, and applies only after confirmation. | Must |
+| MET-6 | `update album info` matches one album against MusicBrainz by album artist, title, track count and track lengths, shows a field-by-field preview, and applies only after confirmation. | Must |
 | MET-7 | A match stores MusicBrainz IDs, the original date, the release type and sort names. | Must |
 
 ## Browsing
@@ -147,7 +147,7 @@ Every album and track has a details view showing its exact format, and the libra
 | DET-5 | The signal path shows only what Android reports; anything it can’t determine is shown as unknown. | Must |
 | DET-6 | A format line (“FLAC · 24-bit · 96 kHz”) appears on the album page and now playing, and opens the details. | Must |
 | HLT-1 | Library health lists albums with no year, albums split by inconsistent album artists, discs split across folders, duplicate editions, missing art and tracks with no track number, each with a count. | Should |
-| HLT-2 | Each health issue opens the affected albums with a fix: edit, merge, or `fix this album`. | Should |
+| HLT-2 | Each health issue opens the affected albums with a fix: edit, merge, or `update album info`. | Should |
 
 ## Android Auto and system surfaces
 
@@ -214,7 +214,7 @@ These are planned for after 1.0 or still need a decision; the roadmap places the
 | LTR-2 | DSD (DSF and DFF): pass-through to DACs that accept it, PCM conversion otherwise. | Needs LTR-1 for pass-through |
 | LTR-3 | MQA pass-through to MQA DACs only. No decoding: the decoder is closed source. | Needs LTR-1 |
 | LTR-4 | More formats: WavPack, APE, Musepack. | Through FFmpeg |
-| LTR-5 | AcoustID fingerprint matching as a per-album fallback for `fix this album`. | Needs a registered application key |
+| LTR-5 | AcoustID fingerprint matching as a per-album fallback for `update album info`. | Needs a registered application key |
 | LTR-6 | ReplayGain (EBU R128) analysis on the phone for untagged albums. |  |
 | LTR-7 | An events list from MusicBrainz events, filtered on the phone by a city the user types. | MusicBrainz event data is sparse |
 | LTR-8 | Optional signal-path diagnostics (stretch goal): with root, or adb-level access, the signal path (DET-4) also shows the Bluetooth codec in use, with its rate and bit depth, and the rate Android's mixer really runs at for every output, read from `dumpsys`. An advanced setting, off by default; parsing is best-effort and falls back to what Android reports publicly. | Android has no public API for the codec (`BluetoothA2dp.getCodecStatus` is a system API). Test both access routes first: root (`su`), and adb-granted `DUMP` or Shizuku |
