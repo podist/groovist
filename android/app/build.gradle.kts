@@ -156,7 +156,11 @@ fun pomLicence(
     val root =
         DocumentBuilderFactory
             .newInstance()
-            .newDocumentBuilder()
+            .apply {
+                // POMs come from the network: no DOCTYPE, so no external entities.
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                isExpandEntityReferences = false
+            }.newDocumentBuilder()
             .parse(pom(group, name, version))
             .documentElement
     val names =

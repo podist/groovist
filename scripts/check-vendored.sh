@@ -17,3 +17,10 @@ if ! (cd "$texts" && shasum -a 256 -c --quiet SHA256SUMS); then
   echo "the licence texts differ from SPDX's; see $texts/README.md"
   exit 1
 fi
+
+# Crates' licence files: each upstream's, unmodified.
+crates=android/third_party/crate-licences
+if ! (cd "$crates" && shasum -a 256 -c --quiet SHA256SUMS); then
+  echo "the crates' licence files differ from upstream; see $crates/README.md"
+  exit 1
+fi

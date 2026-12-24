@@ -170,7 +170,10 @@ abstract class UniffiBindgenTask : DefaultTask() {
 /**
  * The licences screen's Rust half (OSS-1): every crate libgroovist_ffi.so is built from, with
  * its licence and the licence files it ships, as assets/licences/rust.json. A crate without
- * one gets the standard text of each licence it names that `standardTexts` has.
+ * one gets the files vendored for it in `crateTexts` (upstream's, from its repository), else
+ * the standard text of each licence it names that `standardTexts` has; a text still holding
+ * a template's placeholders fails the build. The Rust standard library, linked in too but not
+ * a crate cargo lists, comes first, with the toolchain's version and `crateTexts`/rust-std.
  */
 abstract class RustLicencesTask : DefaultTask() {
     @get:Inject abstract val exec: ExecOperations
@@ -182,6 +185,14 @@ abstract class RustLicencesTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val standardTexts: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val crateTexts: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val toolchain: RegularFileProperty
 
     @get:Input abstract val triples: ListProperty<String>
 
@@ -270,15 +281,49 @@ abstract class RustLicencesTask : DefaultTask() {
                         if (files.isNotEmpty() || pkg["source"] != null || File(dir, ".git").exists()) break
                         dir = dir.parentFile
                     }
-                    val own = files.map { it.readText().trimEnd() }
-                    val found = own.ifEmpty { standardTexts(licence) }
+                    val found = files.ifEmpty { vendored(name) }.map { it.readText().trimEnd() }.ifEmpty { standardTexts(licence) }
                     if (found.isEmpty()) throw GradleException("crate $name ($licence) has no licence file and no standard text here")
+                    checked(name, found)
                     mapOf("name" to name, "version" to pkg["version"], "licence" to licence, "texts" to found.map(::textIndex))
                 }
         val out = outputDir.get().asFile.resolve("licences")
         out.deleteRecursively()
         out.mkdirs()
-        out.resolve("rust.json").writeText(groovy.json.JsonOutput.toJson(mapOf("libraries" to crates, "texts" to texts)))
+        val channel =
+            Regex("""channel\s*=\s*"([^"]+)"""").find(toolchain.get().asFile.readText())?.groupValues?.get(1)
+                ?: throw GradleException("rust-toolchain.toml names no channel")
+        val std = vendored("rust-std").map { it.readText().trimEnd() }
+        if (std.isEmpty()) throw GradleException("the Rust standard library's licence files aren't in ${crateTexts.get()}")
+        val rust =
+            mapOf(
+                "name" to "Rust standard library",
+                "version" to channel,
+                "licence" to "MIT OR Apache-2.0",
+                "texts" to std.map(::textIndex),
+            )
+        out.resolve("rust.json").writeText(groovy.json.JsonOutput.toJson(mapOf("libraries" to listOf(rust) + crates, "texts" to texts)))
+    }
+
+    /** The licence files vendored for a crate that ships none. */
+    private fun vendored(name: String): List<File> =
+        crateTexts
+            .get()
+            .asFile
+            .resolve(name)
+            .listFiles()
+            .orEmpty()
+            .filter { it.isFile }
+            .sortedBy { it.name }
+
+    /** Fails on a template's unfilled copyright line, as the standard MIT text has. */
+    private fun checked(
+        name: String,
+        found: List<String>,
+    ) {
+        val placeholder = Regex("<year>|<copyright holders?>|\\[yyyy]|\\[name of copyright owner]", RegexOption.IGNORE_CASE)
+        // Apache-2.0's appendix shows its placeholders as how-to, after "END OF TERMS".
+        val bad = found.any { text -> placeholder.containsMatchIn(text.substringBefore("END OF TERMS AND CONDITIONS")) }
+        if (bad) throw GradleException("crate $name's licence text is a template: vendor upstream's in third_party/crate-licences")
     }
 
     /** The standard texts of the licences an SPDX expression names, those there are. */
@@ -325,6 +370,8 @@ val rustLicences =
     tasks.register<RustLicencesTask>("rustLicences") {
         sources.from(rustSources)
         standardTexts.set(layout.projectDirectory.dir("../third_party/spdx"))
+        crateTexts.set(layout.projectDirectory.dir("../third_party/crate-licences"))
+        toolchain.set(rustRoot.file("rust-toolchain.toml"))
         triples.set(CargoNdkTask.ABI_TRIPLES.values.toList())
         rustDir.set(rustRoot)
         searchPath.set(pathWithCargo())
