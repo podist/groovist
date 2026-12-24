@@ -186,6 +186,14 @@ private sealed interface Screen {
     /** Every request made (PRV-6), from settings. */
     data object RequestLog : Screen
 
+    /** Every licence (OSS-1), from settings › about. */
+    data object Licences : Screen
+
+    /** One library's licence texts: its place in the licences list. */
+    data class Licence(
+        val index: Int,
+    ) : Screen
+
     /** `update all album info` (MET-6), from settings. */
     data object FixAll : Screen
 
@@ -209,6 +217,7 @@ private fun parseStack(saved: String): List<Screen> =
         if (s == "h0") return@mapNotNull Screen.Health
         if (s == "l0") return@mapNotNull Screen.RequestLog
         if (s == "y0") return@mapNotNull Screen.FixAll
+        if (s == "o0") return@mapNotNull Screen.Licences
         // The queue screen, before it moved into now playing.
         if (s == "q0") return@mapNotNull null
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
@@ -218,6 +227,7 @@ private fun parseStack(saved: String): List<Screen> =
             'd' -> Screen.TrackDetails(id)
             'p' -> Screen.Playlist(id)
             'x' -> Screen.Fix(id)
+            'n' -> Screen.Licence(id.toInt())
             else -> Screen.Artist(id)
         }
     }
@@ -234,6 +244,8 @@ private fun saveStack(stack: List<Screen>): String =
             Screen.Health -> "h0"
             Screen.RequestLog -> "l0"
             Screen.FixAll -> "y0"
+            Screen.Licences -> "o0"
+            is Screen.Licence -> "n${it.index}"
             is Screen.Fix -> "x${it.id}"
         }
     }
@@ -332,9 +344,13 @@ private fun Home(
                             settings = false
                             push(Screen.RequestLog)
                         },
+                        {
+                            settings = false
+                            push(Screen.FixAll)
+                        },
                     ) {
                         settings = false
-                        push(Screen.FixAll)
+                        push(Screen.Licences)
                     }
                 }
             }
@@ -426,6 +442,7 @@ private fun Screens(
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
     openFixAll: () -> Unit,
+    openLicences: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
@@ -454,12 +471,14 @@ private fun Screens(
                         Screen.Health -> HealthScreen(core, scanner, openAlbum)
                         Screen.RequestLog -> RequestLogScreen(core)
                         Screen.FixAll -> FixAllScreen(core, scanner)
+                        Screen.Licences -> LicencesScreen { push(Screen.Licence(it)) }
+                        is Screen.Licence -> LicenceScreen(screen.index)
                         is Screen.Fix -> FixScreen(core, scanner, screen.id, pop)
                     }
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog, openFixAll)
+        if (settings) SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog, openFixAll, openLicences)
     }
 }
 
