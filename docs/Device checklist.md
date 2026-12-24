@@ -91,6 +91,13 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] Settings › online › `update all album info`: start it, leave the screen and come back (it goes on); review the list, untick one, apply; the fixed albums show their new tags and covers.
 - [ ] If you use Orbot: proxy `socks://127.0.0.1:9050`, then a fix still works (PRV-7).
 
+## M7 Artist info
+
+- [ ] Settings › online: turn on `artist info` and `artist photos`. Open the `about` page of 20 of your artists. For each, every link shown (official site, Bandcamp, store, tickets, tour dates) goes to the artist's own site or an official store, never a reseller or marketplace. Note any that don't.
+- [ ] The bio is about the right artist, in your phone's language when Wikipedia has it; the photo is of them, with its credit under it; tapping the credit and the "from Wikipedia" line opens the browser.
+- [ ] Back in `artists`, those with no `artist.jpg` show their photo; turning `artist photos` off puts their covers back.
+- [ ] With `artist info` off, an artist's `about` shows only the album count, years and length, and settings › online › request log gains nothing.
+
 ## ReplayGain test plan (PLY-6)
 
 `scripts/test-album.sh` makes three albums, "groovist test: ReplayGain 1 to 3": the same
