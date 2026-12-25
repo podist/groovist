@@ -89,6 +89,7 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] Try `update album info` on ten albums from your library and note how many match (target: 9 of 10).
 - [ ] Settings › online › MusicBrainz server: switch to mb.videolan.org; `update all album info` runs several times faster, and the request log shows mb.videolan.org.
 - [ ] Settings › online › `update all album info`: start it, leave the screen and come back (it goes on); review the list, untick one, apply; the fixed albums show their new tags and covers.
+- [ ] `update all album info` with a large library: the first start asks to allow notifications; allow it. Go to the home screen: a notification shows “updating album info”, “N of M albums” and a filling bar; tapping it opens groovist. Tap `stop` (or let it finish) and the notification goes. Leave it running with the screen off for a few minutes: it keeps going.
 - [ ] If you use Orbot: proxy `socks://127.0.0.1:9050`, then a fix still works (PRV-7).
 
 ## M7 Artist info

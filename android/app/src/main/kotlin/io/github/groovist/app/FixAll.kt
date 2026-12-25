@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -67,6 +73,12 @@ internal fun FixAllScreen(
             state = withContext(Dispatchers.IO) { core.fixAllState() }
         }
     }
+    val context = LocalContext.current
+    // The run's notification needs Android 13's permission; the run goes on either way.
+    val askNotifications =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            if (state.running) showFixAllProgress(context)
+        }
     val start = {
         applied = null
         decided.clear()
@@ -83,6 +95,16 @@ internal fun FixAllScreen(
                     core.fixAllState()
                 }
             started = true
+            if (state.running) {
+                val asked = Manifest.permission.POST_NOTIFICATIONS
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    context.checkSelfPermission(asked) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    askNotifications.launch(asked)
+                } else {
+                    showFixAllProgress(context)
+                }
+            }
         }
         Unit
     }
