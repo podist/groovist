@@ -1,0 +1,1 @@
+An album-first music player for your own files, with no network access at all
