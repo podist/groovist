@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -96,14 +93,8 @@ internal fun FixAllScreen(
                 }
             started = true
             if (state.running) {
-                val asked = Manifest.permission.POST_NOTIFICATIONS
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    context.checkSelfPermission(asked) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    askNotifications.launch(asked)
-                } else {
-                    showFixAllProgress(context)
-                }
+                val ask = fixAllPermission(context)
+                if (ask != null) askNotifications.launch(ask) else showFixAllProgress(context)
             }
         }
         Unit

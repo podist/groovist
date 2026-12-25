@@ -534,11 +534,4 @@
     <string name="data_wikipedia_value">artist bios · CC BY-SA 4.0, named with each bio</string>
     <string name="data_commons">Wikimedia Commons</string>
     <string name="data_commons_value">artist photos · each photo\'s own licence, named under it</string>
-    <!-- The notification while `update all album info` runs, and its channel's name in Android's settings. -->
-    <string name="fix_all_channel">update all album info</string>
-    <string name="fix_all_notification">updating album info</string>
-    <plurals name="fix_all_notification_progress">
-        <item quantity="one">%1$d of %2$d album</item>
-        <item quantity="other">%1$d of %2$d albums</item>
-    </plurals>
 </resources>

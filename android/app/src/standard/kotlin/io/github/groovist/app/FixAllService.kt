@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 package io.github.groovist.app
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -20,6 +23,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** The permission to ask for before showing the run's notification, if it isn't granted yet. */
+internal fun fixAllPermission(context: Context): String? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+        Manifest.permission.POST_NOTIFICATIONS
+    } else {
+        null
+    }
 
 /** Shows a running `update all album info` (MET-6) as a notification with its progress. */
 internal fun showFixAllProgress(context: Context) {
