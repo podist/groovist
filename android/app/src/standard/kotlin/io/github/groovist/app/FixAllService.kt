@@ -23,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The permission to ask for before showing the run's notification, if it isn't granted yet. */
 internal fun fixAllPermission(context: Context): String? =
@@ -36,6 +37,7 @@ internal fun fixAllPermission(context: Context): String? =
 
 /** Shows a running `update all album info` (MET-6) as a notification with its progress. */
 internal fun showFixAllProgress(context: Context) {
+    if ((context.applicationContext as GroovistApplication).core == null) return
     try {
         context.startForegroundService(Intent(context, FixAllService::class.java))
     } catch (e: IllegalStateException) {
@@ -50,7 +52,8 @@ internal fun showFixAllProgress(context: Context) {
  * goes when the run ends, however it ends.
  */
 class FixAllService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Main: the end of a run is seen and acted on without a gap a new start could fall into.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watch: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -61,20 +64,32 @@ class FixAllService : Service() {
         startId: Int,
     ): Int {
         val core = (application as GroovistApplication).core
-        if (core == null) {
+        channel()
+        // Foreground first, as startForegroundService requires, even to stop at once.
+        try {
+            startForeground(ID, notification(core?.fixAllState()), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } catch (e: IllegalStateException) {
+            // Not allowed now (Android 15's data sync limit, say): the run goes on without it.
+            Log.w("groovist", "no progress notification", e)
             stopSelf()
             return START_NOT_STICKY
         }
-        channel()
-        startForeground(ID, notification(core.fixAllState()), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        if (watch?.isActive != true) watch = scope.launch { follow(core) }
+        if (core == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // A fresh watcher for each start: an old one that just read "not running" mustn't
+        // stop the service under a new run.
+        watch?.cancel()
+        watch = scope.launch { follow(core) }
         return START_NOT_STICKY
     }
 
     private suspend fun follow(core: App) {
         val manager = getSystemService(NotificationManager::class.java)
         while (true) {
-            val state = core.fixAllState()
+            val state = withContext(Dispatchers.IO) { core.fixAllState() }
             if (!state.running) break
             manager.notify(ID, notification(state))
             delay(POLL_MS)
@@ -103,9 +118,9 @@ class FixAllService : Service() {
         )
     }
 
-    private fun notification(state: FixAllState): android.app.Notification {
-        val total = state.total.toInt()
-        val looked = state.lookedAt.toInt()
+    private fun notification(state: FixAllState?): android.app.Notification {
+        val total = state?.total?.toInt() ?: 0
+        val looked = state?.lookedAt?.toInt() ?: 0
         val open =
             packageManager.getLaunchIntentForPackage(packageName)?.let {
                 PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)

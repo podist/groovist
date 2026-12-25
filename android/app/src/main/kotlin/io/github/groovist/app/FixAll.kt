@@ -24,6 +24,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
 import io.github.groovist.app.core.FixAllApplied
@@ -72,10 +75,25 @@ internal fun FixAllScreen(
     }
     val context = LocalContext.current
     // The run's notification needs Android 13's permission; the run goes on either way.
+    var askedNotifications by remember { mutableStateOf(false) }
     val askNotifications =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             if (state.running) showFixAllProgress(context)
         }
+    // Whenever the screen, in front, sees a run (started here, or before it opened), its
+    // service and notification are there: a service can only start from the foreground.
+    val lifecycle by LocalLifecycleOwner.current.lifecycle
+        .currentStateAsState()
+    LaunchedEffect(state.running, lifecycle.isAtLeast(Lifecycle.State.RESUMED)) {
+        if (!state.running || !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+        val ask = fixAllPermission(context)
+        if (ask != null && !askedNotifications) {
+            askedNotifications = true
+            askNotifications.launch(ask)
+        } else {
+            showFixAllProgress(context)
+        }
+    }
     val start = {
         applied = null
         decided.clear()
@@ -92,10 +110,6 @@ internal fun FixAllScreen(
                     core.fixAllState()
                 }
             started = true
-            if (state.running) {
-                val ask = fixAllPermission(context)
-                if (ask != null) askNotifications.launch(ask) else showFixAllProgress(context)
-            }
         }
         Unit
     }
