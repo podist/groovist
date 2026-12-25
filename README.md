@@ -16,6 +16,7 @@ The plan is in [`docs/`](docs): requirements, design notes and the development r
 - `scripts/`: the gates (`gates.sh`) and the checks they run; `fdroid-build.sh` builds a
   commit the way F-Droid does.
 - `fdroid/`: F-Droid build recipes, one per flavour.
+- `fastlane/metadata/android/`: the store listing F-Droid shows (title and descriptions).
 
 ## Building
 
