@@ -329,7 +329,7 @@ The bio shows its source and CC BY-SA licence. Artist images show their Commons 
 
 ### Update all album info
 
-`update all album info`, in settings › online with album lookups on (MET-6), runs `update album info` over the library in the background (it goes on if the screen closes, while the app runs):
+`update all album info`, in settings › online with album lookups on (MET-6), runs `update album info` over the library in the background (it goes on if the screen closes; a foreground service keeps the app running meanwhile, with a notification showing “updating album info · 12 of 340 albums” and a progress bar, gone when the run ends: the user's call, 2026-12-24. Android 13 and later ask for the notification permission when the first run starts, and the run goes on without the notification if it's refused. Only the standard flavour has the service and its permissions):
 
 - **Which albums:** those with a title where some track lacks, from its tags (a value from its path doesn't count), its MusicBrainz album ID, album artist, date, track number or cover.
 - **Each album** is searched and compared as `update album info` does; the best release is the first of those looked up (the one it's already tagged with, if that's as good), else the first with as many tracks. "Sure" is as above: every title matches, or every length is within two seconds.
