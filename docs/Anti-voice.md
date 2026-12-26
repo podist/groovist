@@ -114,6 +114,9 @@ the meeting)
 - No "please", no exclamation marks, no "we" or "our"
 - No explaining the obvious ("tap to…" on something that is
   plainly a button)
+- Shortening keeps the words that make it true: check each cut
+  against what the code does ("remove from the library", not
+  "remove"; "no title, artist or album tags", not "no tags")
 
 ## How this list grows
 
