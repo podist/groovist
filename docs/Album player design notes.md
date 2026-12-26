@@ -263,7 +263,7 @@ A block is one of four things: an album, a playlist, a shuffle mix, or a single 
 | Action | What happens to the queue |
 | --- | --- |
 | Tap an album, its art or a track | The current block is replaced by that album, starting at the tapped track. The rest of the queue stays. |
-| `play next` | The album or playlist is inserted right after the current block. |
+| `play next` | The album or playlist is inserted right after the current block. While a playlist plays, it goes right after the playing entry, and the rest of the playlist follows it. |
 | `add to queue` | It is added at the end. |
 | `play` on a playlist | Same as tapping an album: it replaces the current block. |
 | `play` on a song in search | The song alone replaces the current block; `play next` and `add to queue` put it in alone too. |
@@ -273,6 +273,8 @@ A block is one of four things: an album, a playlist, a shuffle mix, or a single 
 “Current view” means the list the shuffle was started from: the whole library, one artist, or one playlist. On an artist, `shuffle albums` plays only the artist's own albums, never a whole compilation it appears on, and `shuffle songs` plays every track of the artist's own albums plus the artist's own tracks from those compilations. The queue and position persist across app restarts, except a song shuffle, which lasts until the app closes; a restart goes on from the next queued album.
 
 Several albums selected and played, put next or added go in as one block each, in selection order: `play` replaces the current block with the first and puts the rest right after it. Removing the playing block in the queue skips to the start of the next one.
+
+`play next` during a playlist splits its block in two: the part up to and including the playing entry stays current, and the rest becomes a block of its own after what was put in, so the queue screen shows the playlist twice. The queue screen's own `play next` does the same. Each part is saved with the entry it starts at and the entry it stops before, so both come back after a restart and follow edits to the playlist. If the entry the rest starts at is removed from the playlist, the playing part runs to the playlist's end and the rest is dropped, so nothing plays twice.
 
 ### Gapless and ReplayGain
 
@@ -448,6 +450,7 @@ Each decision is recorded with its reason, so later rounds don’t reopen it wit
 | Lyrics are in 1.0 (PLY-14): the file's own, else LRCLIB's | The user's choice (2026-12-25), moving lyrics out of the post-1.0 list. LRCLIB is the one open source for them: free, with no key or account, MIT-licensed server code, and synced lyrics. It adds lrclib.net to PRV-5's hosts, behind a `lyrics` switch of its own as every online feature has (ONL-1) |
 | LRCLIB is asked when lyrics are shown, one song at a time, and its answers cached, never written to the files | The user's choice (2026-12-25), over fetching every track's lyrics during `update album info` and `update all album info`: about 0.2 s a song is fast enough on demand, and a first `update all` would have taken hours at LRCLIB's rate limit (about 90 requests a minute) |
 | Lyrics replace the art, toggled from `⋮`; synced lines follow the song but don't seek | The user's choices (2026-12-25), over a third pivot page and tap-to-seek |
+| `play next` during a playlist goes after the playing entry, not after the whole playlist (2026-12-26) | The user's bug report: an album put next while a playlist plays should come after the playlist's current album. The playlist's block is split there, and each part is saved by entry |
 | DSD, MQA and bit-perfect after 1.0 | The user’s FLAC and WAV library doesn’t need them yet |
 | A song from search can be queued alone: a fourth block kind, played with track gain (2026-12-23) | The user's choice, over acting on its album; search's song menu offers `play`, `play next` and `add to queue` on the song itself |
 | Kotlin fetches with the platform's HTTP; every online rule is in Rust (2026-12-23) | The user's choice: TLS and certificates get the phone's security updates, proxies come built in, and no crypto crates go into the Rust build |

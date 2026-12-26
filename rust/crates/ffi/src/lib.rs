@@ -16,7 +16,7 @@ use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
 use groovist_core::playlist;
-use groovist_core::queue::{Block, BlockKind, NewBlock, Queue, View};
+use groovist_core::queue::{Block, BlockKind, NewBlock, Part, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
 use groovist_core::restore;
 use groovist_core::scan;
@@ -1657,9 +1657,14 @@ impl Store for LibraryStore {
         self.db().track_now(block, track).map_err(|e| e.to_string())
     }
 
-    fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
+    fn playlist_block(
+        &self,
+        id: i64,
+        seed: Option<u64>,
+        part: Part,
+    ) -> Result<Option<NewBlock>, String> {
         self.db()
-            .playlist_block(id, seed)
+            .playlist_block(id, seed, part)
             .map_err(|e| e.to_string())
     }
 

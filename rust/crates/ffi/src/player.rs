@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use groovist_core::queue::{Block, BlockKind, NewBlock, Pos, Queue, View};
+use groovist_core::queue::{Block, BlockKind, NewBlock, Part, Pos, Queue, View};
 use tonearm::decode::Decoder;
 use tonearm::engine::{Engine, EngineConfig, EngineEvent, State, Status};
 use tonearm::pipeline::Item;
@@ -224,9 +224,14 @@ pub trait Store: Send {
     /// it now; `None` if it's gone.
     fn album_now(&self, block: u64, album: i64, tracks: &[i64])
     -> Result<Option<NewBlock>, String>;
-    /// Playlist `id` as one block, its entries in order or shuffled from `seed`; `None` if
-    /// there's no such playlist.
-    fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String>;
+    /// Playlist `id` as one block, its entries in order or shuffled from `seed`, only those
+    /// in `part`; `None` if there's no such playlist or `part`'s first entry is gone.
+    fn playlist_block(
+        &self,
+        id: i64,
+        seed: Option<u64>,
+        part: Part,
+    ) -> Result<Option<NewBlock>, String>;
     /// Track `id` alone as a block; `None` if it's gone.
     fn track_block(&self, id: i64) -> Result<Option<NewBlock>, String>;
     /// Queued song block `block` (track `track` when queued) as the library has it now;
@@ -746,8 +751,8 @@ impl Control {
             let now = match b.kind {
                 BlockKind::Album(album) => self.store.album_now(b.id, album, &b.tracks),
                 // A deleted playlist plays on as it was.
-                BlockKind::Playlist { id, seed, .. } => {
-                    self.store.playlist_block(id, seed).map(|p| {
+                BlockKind::Playlist { id, seed, part, .. } => {
+                    self.store.playlist_block(id, seed, part).map(|p| {
                         p.or(Some(NewBlock {
                             kind: b.kind,
                             tracks: b.tracks,
@@ -854,7 +859,7 @@ impl Control {
 
     /// `play` on playlist `id`, from entry `entry`.
     fn play_playlist(&mut self, id: i64, entry: Option<i64>) {
-        match self.store.playlist_block(id, None) {
+        match self.store.playlist_block(id, None, Part::default()) {
             Ok(Some(block)) if !block.tracks.is_empty() => {
                 let start = match entry.map(|e| self.store.playlist_start(id, e)) {
                     Some(Ok(Some(start))) => start,
@@ -889,7 +894,7 @@ impl Control {
             Source::Albums(albums) => self.store.album_blocks(albums),
             Source::Playlist(id) => self
                 .store
-                .playlist_block(*id, None)
+                .playlist_block(*id, None, Part::default())
                 .map(|b| b.into_iter().collect()),
             Source::Track(id) => self.store.track_block(*id).map(|b| b.into_iter().collect()),
         };
@@ -1530,26 +1535,49 @@ mod tests {
             }
             Ok(self.album_blocks(&[album])?.pop())
         }
-        /// Playlist 1: track 41, then album 3. Playlist 2 has nothing to play; 9 fails.
-        fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
+        /// Playlist 1: track 41 (entry 1), then album 3 (entry 2); edited, only album 3.
+        /// Playlist 2 has nothing to play; 9 fails.
+        fn playlist_block(
+            &self,
+            id: i64,
+            seed: Option<u64>,
+            part: Part,
+        ) -> Result<Option<NewBlock>, String> {
             if self.0.deleted.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            let (tracks, albums, starts) = match id {
-                1 if self.0.edited.load(Ordering::SeqCst) => {
-                    (vec![31, 32], vec![true, true], vec![0])
-                }
-                1 => (vec![41, 31, 32], vec![false, true, true], vec![0, 1]),
-                2 => (Vec::new(), Vec::new(), Vec::new()),
+            let entries: Vec<(i64, Vec<i64>)> = match id {
+                1 if self.0.edited.load(Ordering::SeqCst) => vec![(2, vec![31, 32])],
+                1 => vec![(1, vec![41]), (2, vec![31, 32])],
+                2 => Vec::new(),
                 9 => return Err("gone".into()),
                 _ => return Ok(None),
             };
+            let at = |e: i64| entries.iter().position(|&(x, _)| x == e);
+            let from = match part.from {
+                Some(e) => match at(e) {
+                    Some(i) => i,
+                    None => return Ok(None),
+                },
+                None => 0,
+            };
+            let until = part.until.and_then(at).unwrap_or(entries.len());
+            let (mut tracks, mut albums, mut starts, mut ids) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for (e, t) in &entries[from..until] {
+                starts.push(tracks.len());
+                ids.push(*e);
+                albums.extend(t.iter().map(|_| t.len() > 1));
+                tracks.extend(t);
+            }
             Ok(Some(NewBlock {
                 kind: BlockKind::Playlist {
                     id,
                     seed,
+                    part,
                     albums,
                     starts,
+                    entries: ids,
                 },
                 tracks,
             }))
@@ -1776,6 +1804,22 @@ mod tests {
         let cmd = p.play_playlist(3, None);
         wait(&p, "the commands", |s| s.last_command >= cmd);
         assert_eq!(events.errors.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn play_next_in_a_playlist_plays_before_its_next_entry() {
+        let (p, events, _shared) = player();
+        p.play_playlist(1, None);
+        p.add(Source::Albums(vec![5]));
+        let cmd = p.play_next(Source::Albums(vec![3]));
+        let s = wait(&p, "queued", |s| s.last_command >= cmd);
+        // After the playing entry (track 41), before the playlist's album 3 entry.
+        assert_eq!(ids(&s), [41, 31, 32, 31, 32, 51, 52]);
+        assert_eq!(now(&s), Some(41));
+        let cmd = p.playlists_changed();
+        let s = wait(&p, "renewed", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [41, 31, 32, 31, 32, 51, 52]);
+        assert!(events.errors.lock().unwrap().is_empty());
     }
 
     #[test]

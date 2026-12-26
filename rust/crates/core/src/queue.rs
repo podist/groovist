@@ -21,17 +21,30 @@ pub enum BlockKind {
     /// `shuffle songs`, of an artist or playlist (its name) or the whole library (`None`).
     Shuffle(Option<String>),
     /// A playlist (QUE-4): its entries in order, or shuffled from `seed` (`shuffle albums`
-    /// on it, QUE-6), each album entry whole. `albums[i]` is whether track `i` is from an
-    /// album entry, which plays with album gain (PLY-6); `starts` holds each entry's first
-    /// track, in order, where `next album` steps to (QUE-9).
+    /// on it, QUE-6), each album entry whole; only those in `part`. `albums[i]` is whether
+    /// track `i` is from an album entry, which plays with album gain (PLY-6); `starts` holds
+    /// each entry's first track, in order, where `next album` steps to (QUE-9), and
+    /// `entries` the id of the entry starting there.
     Playlist {
         id: i64,
         seed: Option<u64>,
+        part: Part,
         albums: Vec<bool>,
         starts: Vec<usize>,
+        entries: Vec<i64>,
     },
     /// One song alone, put in from search; it plays with track gain.
     Track,
+}
+
+/// Which of a playlist's entries (in its play order) a playlist block holds: from entry `from`
+/// (`None`: the first) up to entry `until`, not included (`None`: to the end). `play next`
+/// during a playlist splits its block after the playing entry, so what's put in plays before
+/// the rest of the playlist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Part {
+    pub from: Option<i64>,
+    pub until: Option<i64>,
 }
 
 /// One block: what it is and its tracks in play order.
@@ -188,16 +201,73 @@ impl Queue {
         self.track = start;
     }
 
-    /// `play next` (QUE-2): right after the current block. Into an empty queue, the first
+    /// `play next` (QUE-2): right after the current block; in a playlist, right after the
+    /// playing entry (the rest of the playlist follows them). Into an empty queue, the first
     /// becomes current, at its start.
     pub fn play_next(&mut self, blocks: Vec<NewBlock>) {
         let new = self.mint(blocks);
         if self.blocks.is_empty() {
             self.track = 0;
             self.blocks = new;
-        } else {
-            self.blocks.splice(1..1, new);
+        } else if !new.is_empty() {
+            self.put_next(new);
         }
+    }
+
+    /// `blocks` right after the current block, splitting a playlist after its playing entry.
+    fn put_next(&mut self, blocks: Vec<Block>) {
+        let rest = self.split_current();
+        let at = 1 + blocks.len();
+        self.blocks.splice(1..1, blocks);
+        if let Some(rest) = rest {
+            self.blocks.insert(at, rest);
+        }
+    }
+
+    /// The entries of the playing playlist after its playing one, split off into a block of
+    /// their own (the playing block keeps the entries up to it). `None` if the current block
+    /// isn't a playlist, or is on its last entry.
+    fn split_current(&mut self) -> Option<Block> {
+        let id = self.last_id + 1;
+        let Some(Block {
+            kind:
+                BlockKind::Playlist {
+                    id: playlist,
+                    seed,
+                    part,
+                    albums,
+                    starts,
+                    entries,
+                },
+            tracks,
+            ..
+        }) = self.blocks.first_mut()
+        else {
+            return None;
+        };
+        let k = starts
+            .iter()
+            .position(|&s| s > self.track && s < tracks.len())?;
+        let &boundary = entries.get(k)?;
+        let at = starts[k];
+        let rest = Block {
+            id,
+            kind: BlockKind::Playlist {
+                id: *playlist,
+                seed: *seed,
+                part: Part {
+                    from: Some(boundary),
+                    until: part.until,
+                },
+                albums: albums.split_off(at.min(albums.len())),
+                starts: starts.split_off(k).into_iter().map(|s| s - at).collect(),
+                entries: entries.split_off(k),
+            },
+            tracks: tracks.split_off(at),
+        };
+        part.until = Some(boundary);
+        self.last_id = id;
+        Some(rest)
     }
 
     /// `add to queue` (QUE-3): at the end. Into an empty queue, the first becomes current.
@@ -287,7 +357,8 @@ impl Queue {
     }
 
     /// `play next` on selected blocks in the queue screen (QUE-8): moved right after the
-    /// current block, keeping their order. The current block stays where it is.
+    /// current block, keeping their order, as [`Queue::play_next`] puts them. The current
+    /// block stays where it is.
     pub fn move_next(&mut self, ids: &[u64]) {
         if self.blocks.is_empty() {
             return;
@@ -295,8 +366,10 @@ impl Queue {
         let rest = self.blocks.split_off(1);
         let (moved, others): (Vec<Block>, Vec<Block>) =
             rest.into_iter().partition(|b| ids.contains(&b.id));
-        self.blocks.extend(moved);
         self.blocks.extend(others);
+        if !moved.is_empty() {
+            self.put_next(moved);
+        }
     }
 
     /// Block `id` as the library has it now, after a rescan: its kind and tracks replaced;
@@ -456,8 +529,12 @@ mod tests {
             kind: BlockKind::Playlist {
                 id: 1,
                 seed: None,
+                part: Part::default(),
                 albums: vec![false; tracks.len()],
                 starts: (0..tracks.len()).collect(),
+                entries: (0..tracks.len())
+                    .map(|e| i64::try_from(e).unwrap())
+                    .collect(),
             },
             tracks,
         };
@@ -477,8 +554,10 @@ mod tests {
             kind: BlockKind::Playlist {
                 id: 7,
                 seed: None,
+                part: Part::default(),
                 albums: vec![true, true, false],
                 starts: vec![0, 2],
+                entries: vec![1, 2],
             },
             tracks: vec![11, 12, 41],
         };
@@ -566,12 +645,7 @@ mod tests {
         q.play(
             vec![
                 NewBlock {
-                    kind: BlockKind::Playlist {
-                        id: 7,
-                        seed: None,
-                        albums: vec![true, true, false, true, true],
-                        starts: vec![0, 2, 3],
-                    },
+                    kind: three_entries(),
                     tracks: vec![11, 12, 41, 21, 22],
                 },
                 album(3, 1),
@@ -585,6 +659,125 @@ mod tests {
         // From its last entry: the next block.
         assert!(q.next_album());
         assert_eq!(shape(&q), (vec![3], Some(31)));
+    }
+
+    /// Playlist 7: album 11-12 (entry 1), track 41 (entry 2), album 21-22 (entry 3).
+    fn three_entries() -> BlockKind {
+        BlockKind::Playlist {
+            id: 7,
+            seed: None,
+            part: Part::default(),
+            albums: vec![true, true, false, true, true],
+            starts: vec![0, 2, 3],
+            entries: vec![1, 2, 3],
+        }
+    }
+
+    /// Each block's tracks.
+    fn tracks(q: &Queue) -> Vec<Vec<i64>> {
+        q.blocks().iter().map(|b| b.tracks.clone()).collect()
+    }
+
+    #[test]
+    fn play_next_in_a_playlist_goes_after_the_playing_entry() {
+        let mut q = Queue::default();
+        q.play(
+            vec![NewBlock {
+                kind: three_entries(),
+                tracks: vec![11, 12, 41, 21, 22],
+            }],
+            1,
+        );
+        q.add(vec![album(5, 1)]);
+        let playing = q.current().unwrap().0;
+        q.play_next(vec![album(8, 1)]);
+        // The playlist's rest follows the album put next; the playing track stays current.
+        assert_eq!(
+            tracks(&q),
+            [vec![11, 12], vec![81], vec![41, 21, 22], vec![51]]
+        );
+        assert_eq!(q.current().unwrap(), (playing, 12));
+        let rest = &q.blocks()[2];
+        assert_eq!(
+            rest.kind,
+            BlockKind::Playlist {
+                id: 7,
+                seed: None,
+                part: Part {
+                    from: Some(2),
+                    until: None
+                },
+                albums: vec![false, true, true],
+                starts: vec![0, 1],
+                entries: vec![2, 3],
+            }
+        );
+        assert!(!rest.in_album(0) && rest.in_album(1));
+        let BlockKind::Playlist { part, starts, .. } = &q.blocks()[0].kind else {
+            panic!("a playlist")
+        };
+        assert_eq!(
+            (*part, starts.as_slice()),
+            (
+                Part {
+                    from: None,
+                    until: Some(2)
+                },
+                &[0][..]
+            )
+        );
+        // Into the rest, on its first entry: split again, the rest keeping its end.
+        q.next_block();
+        q.next_block();
+        q.play_next(vec![album(9, 1)]);
+        assert_eq!(tracks(&q), [vec![41], vec![91], vec![21, 22], vec![51]]);
+        let BlockKind::Playlist { part, .. } = q.blocks()[2].kind else {
+            panic!("a playlist")
+        };
+        assert_eq!(
+            part,
+            Part {
+                from: Some(3),
+                until: None
+            }
+        );
+        // On the last entry there's nothing to split: straight after.
+        q.next_block();
+        q.next_block();
+        q.play_next(vec![album(6, 1)]);
+        assert_eq!(tracks(&q), [vec![21, 22], vec![61], vec![51]]);
+        // Nothing put in splits nothing.
+        q.play(
+            vec![NewBlock {
+                kind: three_entries(),
+                tracks: vec![11, 12, 41, 21, 22],
+            }],
+            0,
+        );
+        q.play_next(vec![album(4, 0)]);
+        assert_eq!(tracks(&q)[0], [11, 12, 41, 21, 22]);
+    }
+
+    #[test]
+    fn the_queue_screens_play_next_splits_a_playlist_too() {
+        let mut q = Queue::default();
+        q.play(
+            vec![NewBlock {
+                kind: three_entries(),
+                tracks: vec![11, 12, 41, 21, 22],
+            }],
+            2,
+        );
+        q.add(vec![album(5, 1), album(6, 1)]);
+        let six = q.blocks()[2].id;
+        q.move_next(&[six]);
+        assert_eq!(
+            tracks(&q),
+            [vec![11, 12, 41], vec![61], vec![21, 22], vec![51]]
+        );
+        // Nothing selected: nothing moves or splits.
+        q.move_next(&[]);
+        assert_eq!(tracks(&q).len(), 4);
     }
 
     #[test]
