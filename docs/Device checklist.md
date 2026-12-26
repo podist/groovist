@@ -109,7 +109,7 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 
 ## 1.0 accessibility
 
-- [ ] With TalkBack on, every screen added since M1 (now playing, queue, playlists, details, settings and its pages, update album info, an artist's `about`, search, selection) reads each control as what it is, and each text field by its heading ("search, edit box"). The emulator has no TalkBack; its accessibility tree passed on 2026-12-24 (ACC-1).
+- [ ] With TalkBack on, every screen added since M1 (now playing, queue, playlists, details, settings and its pages, update album info, an artist's `about`, search, selection) reads each control as what it is, and each text field by its heading ("search, edit box"). The emulator has no TalkBack; its accessibility tree passed on 2026-12-24 (ACC-1). Listen for the " · " separators in captions (album tiles read "title, artist · year"): if TalkBack speaks them aloud, note where.
 
 ## ReplayGain test plan (PLY-6)
 
