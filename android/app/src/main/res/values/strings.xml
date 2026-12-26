@@ -22,7 +22,7 @@
     <string name="replaygain_album">album gain</string>
     <string name="preamp">preamp</string>
     <!-- The preamp in dB, signed: "+3 dB", "-6 dB", "0 dB". -->
-    <string name="preamp_value">%1$s dB</string>
+    <string name="preamp_value">%1$s\u00A0dB</string>
     <string name="preamp_about">raises or lowers the level of tracks that have ReplayGain tags</string>
     <string name="equalizer">equalizer</string>
     <string name="equalizer_value">opens the phone’s system equalizer</string>
@@ -200,11 +200,11 @@
     <string name="group_live">live</string>
     <string name="group_compilations">compilations</string>
     <string name="group_appears_on">appears on</string>
-    <string name="length_minutes">%1$d min</string>
-    <string name="length_hours">%1$d h %2$d min</string>
+    <string name="length_minutes">%1$d\u00A0min</string>
+    <string name="length_hours">%1$d\u00A0h %2$d\u00A0min</string>
     <string name="length_track">%1$d:%2$02d</string>
     <string name="format_bits">%1$d-bit</string>
-    <string name="format_khz">%1$s kHz</string>
+    <string name="format_khz">%1$s\u00A0kHz</string>
     <string name="format_mixed">formats</string>
     <string name="codec_flac" translatable="false">FLAC</string>
     <string name="codec_alac" translatable="false">ALAC</string>
@@ -347,17 +347,17 @@
     <string name="signal_file">file</string>
     <string name="signal_decoded">decoded</string>
     <!-- "32-bit float · 96 kHz · stereo" -->
-    <string name="signal_decoded_value">32-bit float · %1$s kHz · %2$s</string>
+    <string name="signal_decoded_value">32-bit float · %1$s\u00A0kHz · %2$s</string>
     <string name="signal_app">groovist</string>
     <string name="signal_app_kept">unchanged, at the file’s sample rate</string>
     <!-- The device refused the file's rate: "resampled to 48 kHz (the device refused 96 kHz)" -->
-    <string name="signal_app_resampled">resampled to %1$s kHz (the device refused %2$s kHz)</string>
+    <string name="signal_app_resampled">resampled to %1$s\u00A0kHz (the device refused %2$s\u00A0kHz)</string>
     <string name="signal_android">android</string>
     <string name="signal_mixed">mixed with other apps</string>
     <string name="signal_not_mixed">not mixed</string>
     <string name="signal_mixed_unknown">mixing unknown</string>
-    <string name="signal_rate_kept">kept at %1$s kHz</string>
-    <string name="signal_rate_to">resampled to %1$s kHz</string>
+    <string name="signal_rate_kept">kept at %1$s\u00A0kHz</string>
+    <string name="signal_rate_to">resampled to %1$s\u00A0kHz</string>
     <string name="signal_rate_changed">resampled</string>
     <string name="signal_rate_unknown">rate unknown</string>
     <string name="signal_output">output</string>
