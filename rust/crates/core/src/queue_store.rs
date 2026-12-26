@@ -247,8 +247,8 @@ impl Db {
             )?;
             // One deleted since it was queued isn't saved.
             let mut playlist = tx.prepare_cached(
-                "INSERT INTO queue_block (position, kind, playlist_id, seed, from_entry, until_entry)
-                 SELECT ?1, 'playlist', id, ?3, ?4, ?5 FROM playlist WHERE id = ?2
+                "INSERT INTO queue_block (position, kind, playlist_id, seed, part)
+                 SELECT ?1, 'playlist', id, ?3, ?4 FROM playlist WHERE id = ?2
                  RETURNING id",
             )?;
             for (position, block) in queue.blocks().iter().enumerate() {
@@ -275,7 +275,7 @@ impl Db {
                     }
                     BlockKind::Playlist { id, seed, part, .. } => playlist
                         .query_row(
-                            params![int(position), id, seed.map(signed), part.from, part.until],
+                            params![int(position), id, seed.map(signed), part_text(part)],
                             |r| r.get(0),
                         )
                         .optional()?,
@@ -371,7 +371,7 @@ impl Db {
                 },
                 "playlist" => match saved.playlist {
                     Some(id) => self
-                        .playlist_block(id, saved.seed.map(unsigned), saved.part)?
+                        .playlist_block(id, saved.seed.map(unsigned), saved.part.clone())?
                         .into_iter()
                         .collect(),
                     None => Vec::new(),
@@ -586,8 +586,7 @@ fn rows_of(queue: &Queue, rows: &[i64]) -> std::collections::HashMap<u64, i64> {
 fn saved_blocks(conn: &Connection, only: Option<i64>) -> Result<Vec<SavedBlock>, DbError> {
     let mut stmt = conn.prepare_cached(
         "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id,
-                r.folder, r.rel_path, r.content_hash, b.playlist_id, b.seed,
-                b.from_entry, b.until_entry
+                r.folder, r.rel_path, r.content_hash, b.playlist_id, b.seed, b.part
          FROM queue_block b LEFT JOIN track_ref r ON r.id = b.track_ref_id
          WHERE ?1 IS NULL OR b.id = ?1
          ORDER BY b.position",
@@ -609,13 +608,35 @@ fn saved_blocks(conn: &Connection, only: Option<i64>) -> Result<Vec<SavedBlock>,
                 },
                 playlist: r.get(8)?,
                 seed: r.get(9)?,
-                part: Part {
-                    from: r.get(10)?,
-                    until: r.get(11)?,
-                },
+                part: part_of(r.get::<_, Option<String>>(10)?.as_deref()),
             })
         })?
         .collect::<Result<_, _>>()?)
+}
+
+/// `part` as saved in `queue_block.part`: `None` for every entry, else `only:` or `except:`
+/// and the entry ids.
+fn part_text(part: &Part) -> Option<String> {
+    let (word, ids) = match part {
+        Part::All => return None,
+        Part::Only(ids) => ("only", ids),
+        Part::Except(ids) => ("except", ids),
+    };
+    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+    Some(format!("{word}:{}", ids.join(",")))
+}
+
+/// A saved `queue_block.part`, as [`part_text`] wrote it; anything else is every entry.
+fn part_of(text: Option<&str>) -> Part {
+    let Some((word, ids)) = text.and_then(|t| t.split_once(':')) else {
+        return Part::All;
+    };
+    let ids = ids.split(',').filter_map(|id| id.parse().ok()).collect();
+    match word {
+        "only" => Part::Only(ids),
+        "except" => Part::Except(ids),
+        _ => Part::All,
+    }
 }
 
 /// Album `id`'s tracks in play order; empty if it's gone.
@@ -1065,13 +1086,18 @@ mod tests {
         assert_eq!(parts(&loaded), parts(&q));
         assert_eq!(loaded.blocks().len(), 3);
         assert_eq!((loaded.current(), ms), (q.current(), 42));
-        // The entry the rest starts at removed: the playing part runs to the playlist's end,
-        // and the rest is gone.
-        let solo = db.playlist_page(p).unwrap().unwrap().entries[1].id;
-        db.remove_entries(p, &[solo]).unwrap();
+        // The rest's first entry removed, and its last moved first: each part keeps its own.
+        let entries = db.playlist_page(p).unwrap().unwrap().entries;
+        db.remove_entries(p, &[entries[1].id]).unwrap();
+        db.move_entries(p, &[entries[2].id], true).unwrap();
         let (loaded, _) = db.load_queue().unwrap();
         let tracks: Vec<usize> = loaded.blocks().iter().map(|b| b.tracks.len()).collect();
-        assert_eq!(tracks, [5, 3]);
+        assert_eq!(tracks, [2, 3, 3]);
+        assert_eq!(loaded.current(), q.current());
+        // A saved part that can't be read is every entry.
+        assert_eq!(part_of(Some("odd")), Part::All);
+        assert_eq!(part_of(Some("some:1")), Part::All);
+        assert_eq!(part_of(Some("only:1,x")), Part::Only(vec![1]));
     }
 
     #[test]

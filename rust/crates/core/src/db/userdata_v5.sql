@@ -1,8 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- userdata.db v5: part of a playlist in the queue. `play next` during a playlist splits its
--- block after the playing entry; each part names the entry it starts at and the one it stops
--- before (playlist_entry ids, NULL for the playlist's start or end). No foreign keys: an
--- entry removed from the playlist leaves the part to cope (a gone start drops it, a gone end
--- runs it to the playlist's end).
-ALTER TABLE queue_block ADD COLUMN from_entry INTEGER;
-ALTER TABLE queue_block ADD COLUMN until_entry INTEGER;
+-- block after the playing entry: the playing part holds just its entries, the rest every
+-- other. `part` names them by playlist_entry id: NULL for every entry, 'only:1,2' or
+-- 'except:1,2'. No foreign keys: an entry removed from the playlist just leaves its part.
+ALTER TABLE queue_block ADD COLUMN part TEXT;

@@ -225,7 +225,7 @@ pub trait Store: Send {
     fn album_now(&self, block: u64, album: i64, tracks: &[i64])
     -> Result<Option<NewBlock>, String>;
     /// Playlist `id` as one block, its entries in order or shuffled from `seed`, only those
-    /// in `part`; `None` if there's no such playlist or `part`'s first entry is gone.
+    /// in `part`; `None` if there's no such playlist.
     fn playlist_block(
         &self,
         id: i64,
@@ -751,14 +751,14 @@ impl Control {
             let now = match b.kind {
                 BlockKind::Album(album) => self.store.album_now(b.id, album, &b.tracks),
                 // A deleted playlist plays on as it was.
-                BlockKind::Playlist { id, seed, part, .. } => {
-                    self.store.playlist_block(id, seed, part).map(|p| {
-                        p.or(Some(NewBlock {
-                            kind: b.kind,
-                            tracks: b.tracks,
-                        }))
-                    })
-                }
+                BlockKind::Playlist {
+                    id, seed, ref part, ..
+                } => self.store.playlist_block(id, seed, part.clone()).map(|p| {
+                    p.or(Some(NewBlock {
+                        kind: b.kind,
+                        tracks: b.tracks,
+                    }))
+                }),
                 BlockKind::Track => self.store.track_now(b.id, b.tracks[0]),
                 BlockKind::Shuffle(_) => continue,
             };
@@ -1553,18 +1553,9 @@ mod tests {
                 9 => return Err("gone".into()),
                 _ => return Ok(None),
             };
-            let at = |e: i64| entries.iter().position(|&(x, _)| x == e);
-            let from = match part.from {
-                Some(e) => match at(e) {
-                    Some(i) => i,
-                    None => return Ok(None),
-                },
-                None => 0,
-            };
-            let until = part.until.and_then(at).unwrap_or(entries.len());
             let (mut tracks, mut albums, mut starts, mut ids) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            for (e, t) in &entries[from..until] {
+            for (e, t) in entries.iter().filter(|(e, _)| part.holds(*e)) {
                 starts.push(tracks.len());
                 ids.push(*e);
                 albums.extend(t.iter().map(|_| t.len() > 1));

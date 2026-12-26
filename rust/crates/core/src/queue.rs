@@ -37,14 +37,45 @@ pub enum BlockKind {
     Track,
 }
 
-/// Which of a playlist's entries (in its play order) a playlist block holds: from entry `from`
-/// (`None`: the first) up to entry `until`, not included (`None`: to the end). `play next`
-/// during a playlist splits its block after the playing entry, so what's put in plays before
-/// the rest of the playlist.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Part {
-    pub from: Option<i64>,
-    pub until: Option<i64>,
+/// Which of a playlist's entries a playlist block holds, by entry id. `play next` during a
+/// playlist splits its block after the playing entry, so what's put in plays before the rest:
+/// the playing part keeps just its entries, the rest takes every other (and any added later).
+/// Each entry stays in its part when the playlist is edited, so a move or a removal never
+/// plays one twice or loses one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Part {
+    /// Every entry.
+    #[default]
+    All,
+    /// Only these.
+    Only(Vec<i64>),
+    /// Every entry but these.
+    Except(Vec<i64>),
+}
+
+impl Part {
+    /// Whether entry `entry` is in this part.
+    #[must_use]
+    pub fn holds(&self, entry: i64) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(ids) => ids.contains(&entry),
+            Self::Except(ids) => !ids.contains(&entry),
+        }
+    }
+
+    /// This part split after `heard` (its entries up to and including the playing one): the
+    /// part keeping them, and the part of the rest.
+    fn split(&self, heard: &[i64]) -> (Self, Self) {
+        let rest = match self {
+            Self::All => Self::Except(heard.to_vec()),
+            Self::Only(ids) => {
+                Self::Only(ids.iter().copied().filter(|e| !heard.contains(e)).collect())
+            }
+            Self::Except(ids) => Self::Except([ids.as_slice(), heard].concat()),
+        };
+        (Self::Only(heard.to_vec()), rest)
+    }
 }
 
 /// One block: what it is and its tracks in play order.
@@ -248,24 +279,21 @@ impl Queue {
         let k = starts
             .iter()
             .position(|&s| s > self.track && s < tracks.len())?;
-        let &boundary = entries.get(k)?;
         let at = starts[k];
+        let (mine, theirs) = part.split(entries.get(..k)?);
         let rest = Block {
             id,
             kind: BlockKind::Playlist {
                 id: *playlist,
                 seed: *seed,
-                part: Part {
-                    from: Some(boundary),
-                    until: part.until,
-                },
+                part: theirs,
                 albums: albums.split_off(at.min(albums.len())),
                 starts: starts.split_off(k).into_iter().map(|s| s - at).collect(),
                 entries: entries.split_off(k),
             },
             tracks: tracks.split_off(at),
         };
-        part.until = Some(boundary);
+        *part = mine;
         self.last_id = id;
         Some(rest)
     }
@@ -703,10 +731,7 @@ mod tests {
             BlockKind::Playlist {
                 id: 7,
                 seed: None,
-                part: Part {
-                    from: Some(2),
-                    until: None
-                },
+                part: Part::Except(vec![1]),
                 albums: vec![false, true, true],
                 starts: vec![0, 1],
                 entries: vec![2, 3],
@@ -716,29 +741,25 @@ mod tests {
         let BlockKind::Playlist { part, starts, .. } = &q.blocks()[0].kind else {
             panic!("a playlist")
         };
-        assert_eq!(
-            (*part, starts.as_slice()),
-            (
-                Part {
-                    from: None,
-                    until: Some(2)
-                },
-                &[0][..]
-            )
-        );
-        // Into the rest, on its first entry: split again, the rest keeping its end.
+        assert_eq!((part, starts.as_slice()), (&Part::Only(vec![1]), &[0][..]));
+        // Into the rest, on its first entry: split again, the rest leaving out both.
         q.next_block();
         q.next_block();
         q.play_next(vec![album(9, 1)]);
         assert_eq!(tracks(&q), [vec![41], vec![91], vec![21, 22], vec![51]]);
-        let BlockKind::Playlist { part, .. } = q.blocks()[2].kind else {
+        let BlockKind::Playlist { part, .. } = &q.blocks()[2].kind else {
             panic!("a playlist")
         };
+        assert_eq!(part, &Part::Except(vec![1, 2]));
         assert_eq!(
-            part,
-            Part {
-                from: Some(3),
-                until: None
+            q.blocks()[0].kind,
+            BlockKind::Playlist {
+                id: 7,
+                seed: None,
+                part: Part::Only(vec![2]),
+                albums: vec![false],
+                starts: vec![0],
+                entries: vec![2],
             }
         );
         // On the last entry there's nothing to split: straight after.
@@ -756,6 +777,21 @@ mod tests {
         );
         q.play_next(vec![album(4, 0)]);
         assert_eq!(tracks(&q)[0], [11, 12, 41, 21, 22]);
+    }
+
+    #[test]
+    fn a_part_holds_its_entries_and_splits_after_the_heard_ones() {
+        assert!(Part::All.holds(5));
+        assert!(Part::Only(vec![5]).holds(5) && !Part::Only(vec![5]).holds(6));
+        assert!(!Part::Except(vec![5]).holds(5) && Part::Except(vec![5]).holds(6));
+        assert_eq!(
+            Part::Only(vec![1, 2, 3]).split(&[1]),
+            (Part::Only(vec![1]), Part::Only(vec![2, 3]))
+        );
+        assert_eq!(
+            Part::Except(vec![1]).split(&[2]),
+            (Part::Only(vec![2]), Part::Except(vec![1, 2]))
+        );
     }
 
     #[test]

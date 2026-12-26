@@ -296,9 +296,8 @@ impl Db {
     /// Playlist `id` as one block (QUE-4): its entries in order, or shuffled from `seed`
     /// (QUE-6), each album whole and in track order; only those in `part`. A shuffle orders
     /// entries by a hash of the seed and each entry, so an edit to the playlist leaves the
-    /// others' order alone. Missing entries are left out. `None` if there's no such playlist,
-    /// or `part` starts at an entry that's gone; it may have no tracks. A part whose end
-    /// entry is gone runs to the playlist's end.
+    /// others' order alone. Missing entries are left out. `None` if there's no such playlist;
+    /// it may have no tracks.
     ///
     /// # Errors
     /// If SQLite fails.
@@ -318,19 +317,10 @@ impl Db {
         if let Some(seed) = seed {
             found.sort_by_key(|&(entry, _)| mix(seed, entry));
         }
-        let at = |entry: i64| found.iter().position(|&(e, _)| e == entry);
-        let from = match part.from {
-            Some(entry) => match at(entry) {
-                Some(i) => i,
-                None => return Ok(None),
-            },
-            None => 0,
-        };
-        let until = part.until.and_then(at).unwrap_or(found.len()).max(from);
-        found.truncate(until);
+        found.retain(|&(entry, _)| part.holds(entry));
         let (mut tracks, mut albums, mut starts, mut entries) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (entry, f) in found.into_iter().skip(from) {
+        for (entry, f) in found {
             if !matches!(f, Found::Missing) {
                 starts.push(tracks.len());
                 entries.push(entry);
@@ -741,27 +731,7 @@ mod tests {
         );
         // Where each entry starts; none for one not in the playlist.
         let ids: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
-        // A part: from the second entry up to the third; from the third on.
-        let part = |from, until| db.playlist_block(p, None, Part { from, until }).unwrap();
-        let middle = part(Some(ids[1]), Some(ids[2])).unwrap();
-        assert_eq!(
-            middle.tracks,
-            [t("One/1.flac"), t("One/2.flac"), t("One/3.flac")]
-        );
-        let BlockKind::Playlist {
-            starts, entries, ..
-        } = middle.kind
-        else {
-            panic!("a playlist")
-        };
-        assert_eq!((starts, entries), (vec![0], vec![ids[1]]));
-        assert_eq!(
-            part(Some(ids[2]), None).unwrap().tracks,
-            [t("Two/1.flac"), t("Two/2.flac")]
-        );
-        // Its first entry gone: none; its end gone: to the playlist's end.
-        assert_eq!(part(Some(-1), None), None);
-        assert_eq!(part(Some(ids[1]), Some(-1)).unwrap().tracks.len(), 5);
+
         let starts: Vec<Option<usize>> = ids
             .iter()
             .map(|&e| db.playlist_start(p, e).unwrap())
@@ -800,6 +770,50 @@ mod tests {
                 .tracks,
             want
         );
+    }
+
+    #[test]
+    fn a_part_of_a_playlist_holds_only_its_entries() {
+        let mut db = library();
+        let p = db.create_playlist("p", 1).unwrap();
+        let (one, two) = (album(&db, "One"), album(&db, "Two"));
+        db.add_to_playlist(
+            p,
+            &[
+                Item::Track(track(&db, "Two/2.flac")),
+                Item::Album(one),
+                Item::Album(two),
+            ],
+        )
+        .unwrap();
+        let ids: Vec<i64> = db
+            .playlist_page(p)
+            .unwrap()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let t = |path: &str| track(&db, path);
+        let part = |part| db.playlist_block(p, None, part).unwrap().unwrap();
+        let middle = part(Part::Only(vec![ids[1]]));
+        assert_eq!(
+            middle.tracks,
+            [t("One/1.flac"), t("One/2.flac"), t("One/3.flac")]
+        );
+        let BlockKind::Playlist {
+            starts, entries, ..
+        } = middle.kind
+        else {
+            panic!("a playlist")
+        };
+        assert_eq!((starts, entries), (vec![0], vec![ids[1]]));
+        assert_eq!(
+            part(Part::Except(vec![ids[0], ids[1]])).tracks,
+            [t("Two/1.flac"), t("Two/2.flac")]
+        );
+        // Every entry gone: no tracks.
+        assert!(part(Part::Only(vec![-1])).tracks.is_empty());
     }
 
     #[test]
