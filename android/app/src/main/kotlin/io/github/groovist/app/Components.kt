@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -90,29 +91,45 @@ fun SettingRow(
     // The setting's current state ("on", "auto", "0 dB"), after the name in the accent color: the
     // description under it says what the setting does, whatever its state.
     state: String? = null,
+    // A tap opens another screen (a picker, a page, a dialog): a chevron at the right says so.
+    opens: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = Space.actionRow)
             .then(if (onClick != null) Modifier.tiltPressable(onClick = onClick) else Modifier)
             .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val color = accent
-        val title =
-            if (state == null) {
-                AnnotatedString(name)
-            } else {
-                buildAnnotatedString {
-                    append(name)
-                    append(": ")
-                    withStyle(SpanStyle(color = color)) { append(state) }
+        Column(Modifier.weight(1f)) {
+            val color = accent
+            val title =
+                if (state == null) {
+                    AnnotatedString(name)
+                } else {
+                    buildAnnotatedString {
+                        append(name)
+                        append(": ")
+                        withStyle(SpanStyle(color = color)) { append(state) }
+                    }
                 }
+            BasicText(title, style = Type.listTitle)
+            if (value.isNotEmpty()) {
+                BasicText(value, style = Type.body.copy(color = Palette.secondary), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
             }
-        BasicText(title, style = Type.listTitle)
-        if (value.isNotEmpty()) {
-            BasicText(value, style = Type.body.copy(color = Palette.secondary), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        }
+        if (opens) {
+            Canvas(Modifier.padding(start = 16.dp, end = 4.dp).size(width = 9.dp, height = 16.dp)) {
+                val path =
+                    Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, size.height / 2)
+                        lineTo(0f, size.height)
+                    }
+                drawPath(path, Palette.secondary, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
         }
     }
 }

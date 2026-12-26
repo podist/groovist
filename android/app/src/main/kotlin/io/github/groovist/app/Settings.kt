@@ -78,7 +78,7 @@ fun SettingsScreen(
             BasicText(stringResource(R.string.settings), style = Type.title)
             Spacer(Modifier.height(Space.rowGap))
             LibrarySection(scanner)
-            SettingRow(stringResource(R.string.health_row), stringResource(R.string.health_row_value), onClick = openHealth)
+            SettingRow(stringResource(R.string.health_row), stringResource(R.string.health_row_value), opens = true, onClick = openHealth)
             DataRows(core, scanner) { imports++ }
             Spacer(Modifier.height(Space.sectionGap))
             key(imports) {
@@ -90,7 +90,7 @@ fun SettingsScreen(
             AndroidAutoSection { autoHelp = true }
             Spacer(Modifier.height(Space.sectionGap))
             SectionTitle(stringResource(R.string.settings_about))
-            SettingRow(stringResource(R.string.licences), stringResource(R.string.licences_value), onClick = openLicences)
+            SettingRow(stringResource(R.string.licences), stringResource(R.string.licences_value), opens = true, onClick = openLicences)
             Spacer(Modifier.height(Space.sectionGap))
             CrashSection(crashDir)
         }
@@ -139,19 +139,24 @@ private fun PlaybackSection(
     gain?.let { g ->
         val names = MODES.map { stringResource(modeName(it)) }
         val title = stringResource(R.string.replaygain)
-        SettingRow(title, stringResource(R.string.replaygain_about), state = stringResource(modeName(g.mode))) {
+        SettingRow(title, stringResource(R.string.replaygain_about), state = stringResource(modeName(g.mode)), opens = true) {
             open(Picker(title, names, MODES.indexOf(g.mode)) { store(g.copy(mode = MODES[it])) })
         }
         val preamps = PREAMPS.map { stringResource(R.string.preamp_value, signed(it)) }
         val preamp = stringResource(R.string.preamp)
-        SettingRow(preamp, stringResource(R.string.preamp_about), state = stringResource(R.string.preamp_value, signed(g.preampDb))) {
+        SettingRow(
+            preamp,
+            stringResource(R.string.preamp_about),
+            state = stringResource(R.string.preamp_value, signed(g.preampDb)),
+            opens = true,
+        ) {
             open(Picker(preamp, preamps, PREAMPS.indexOf(g.preampDb)) { store(g.copy(preampDb = PREAMPS[it])) })
         }
     }
     val equalizer = remember { equalizerIntent(context) }
     val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     if (equalizer != null) {
-        SettingRow(stringResource(R.string.equalizer), stringResource(R.string.equalizer_value)) {
+        SettingRow(stringResource(R.string.equalizer), stringResource(R.string.equalizer_value), opens = true) {
             // The player's session, so the equalizer applies to it; none before anything has played.
             val session =
                 (context.applicationContext as GroovistApplication)
@@ -179,7 +184,7 @@ private fun LookSection(open: (Picker) -> Unit) {
     SectionTitle(stringResource(R.string.settings_look))
     val title = stringResource(R.string.accent)
     val names = Accent.entries.map { stringResource(it.label) }
-    SettingRow(title, stringResource(R.string.accent_about), state = stringResource(accent.label)) {
+    SettingRow(title, stringResource(R.string.accent_about), state = stringResource(accent.label), opens = true) {
         open(
             Picker(title, names, accent.ordinal) {
                 // Stored by the Application, off the main thread.
@@ -630,7 +635,7 @@ private fun AndroidAutoSection(open: () -> Unit) {
     if (!installed) return
     Spacer(Modifier.height(Space.sectionGap))
     SectionTitle(stringResource(R.string.settings_android_auto))
-    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), onClick = open)
+    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), opens = true, onClick = open)
 }
 
 /**

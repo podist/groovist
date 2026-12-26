@@ -74,7 +74,7 @@ internal fun OnlineSection(
             state = onOff(s.albumLookups),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
         if (s.albumLookups) {
-            SettingRow(stringResource(R.string.fix_all), stringResource(R.string.fix_all_value), onClick = openFixAll)
+            SettingRow(stringResource(R.string.fix_all), stringResource(R.string.fix_all_value), opens = true, onClick = openFixAll)
         }
         SettingRow(stringResource(R.string.online_covers), stringResource(R.string.online_covers_sends), state = onOff(s.covers)) {
             store(s.copy(covers = !s.covers))
@@ -106,8 +106,9 @@ internal fun OnlineSection(
             stringResource(R.string.online_proxy),
             stringResource(R.string.online_proxy_about),
             state = s.proxy.ifEmpty { stringResource(R.string.online_proxy_none) },
+            opens = true,
         ) { proxying = true }
-        SettingRow(stringResource(R.string.request_log), stringResource(R.string.request_log_value), onClick = openLog)
+        SettingRow(stringResource(R.string.request_log), stringResource(R.string.request_log_value), opens = true, onClick = openLog)
     }
     if (proxying) {
         ProxyDialog(s.proxy, { proxying = false }) { proxy ->

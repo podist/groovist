@@ -168,7 +168,7 @@ Settings → library health (`core/src/health.rs`, `Health.kt`), a screen over t
 
 Sections with lowercase names: **library** (folders, rescan, health, write changes to files, export and import), **playback** (ReplayGain mode and preamp, the system equalizer when one exists), **online** (off by default; see Online features), **look** (accent; accent from artwork), **android auto** (setup help), **about** (licences: the data groovist uses, its typeface and every library, each with its licence text; the request log is under online, beside the switches it records), **crash reports** (export to a file, clear; at the top level of settings, not under about).
 
-Each row is its name with a grey line under it. A setting with a state shows it after the name, in the accent color (`replaygain: auto`, `preamp: 0 dB`, `album lookups: on`); the grey line then says what the setting does, the same whatever the state (the user's call, 2026-12-26). The app's text follows `docs/Anti-voice.md`, whose encyclopedic tone the user asked for the same day.
+Each row is its name with a grey line under it. A setting with a state shows it after the name, in the accent color (`replaygain: auto`, `preamp: 0 dB`, `album lookups: on`); the grey line then says what the setting does, the same whatever the state (the user's call, 2026-12-26). A row that opens another screen (a picker, a page, a dialog, or the system equalizer) ends in a thin grey `›` chevron (the user's ask, the same day); a row that acts at once, or only opens Android's file picker, has none. The app's text follows `docs/Anti-voice.md`, whose encyclopedic tone the user asked for the same day.
 
 ### First run and restore
 
