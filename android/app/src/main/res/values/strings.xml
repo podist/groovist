@@ -460,7 +460,7 @@
     <string name="tag_mb_track">MusicBrainz track</string>
     <string name="fix_album">update album info</string>
     <string name="online_server">MusicBrainz server</string>
-    <string name="online_server_about">musicbrainz.org allows one request a second, and VideoLAN’s mirror, mb.videolan.org, allows four</string>
+    <string name="online_server_about">groovist sends one request a second to musicbrainz.org, its stated limit, and four a second to VideoLAN’s mirror, mb.videolan.org</string>
     <string name="fix_all">update all album info</string>
     <string name="fix_all_value">looks up album info and covers online, for review before they are applied</string>
     <string name="fix_all_about">Update all album info looks up, on MusicBrainz, every album that is missing an album artist, year, track numbers or cover, or that has never been matched. For each album it sends the artist and title to %1$s. Each lookup takes a few seconds on musicbrainz.org and under a second on VideoLAN’s mirror (settings › online › MusicBrainz server), and continues while this screen is closed. A match is ticked when all its titles agree with the files, or all its track lengths are within two seconds of them. Nothing changes until the matches are reviewed and applied. Applying changes the tags and cover, not the audio.</string>
