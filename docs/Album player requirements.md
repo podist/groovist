@@ -91,7 +91,7 @@ Every supported file plays at its full bit depth and sample rate through the app
 | PLY-3 | Decoding happens in the app (Rust decoders), not in the phone’s platform codecs. | Must |
 | PLY-4 | No stage in the app reduces precision: output goes to Android in float or 32-bit integer at the file’s sample rate when the device accepts it. | Must |
 | PLY-5 | Playback is gapless within and across albums, trimming encoder delay and padding from MP3 and AAC. | Must |
-| PLY-6 | ReplayGain modes: off, smart (album gain for album blocks, track gain for song shuffles and single tracks), track and album, plus a preamp. Peaks prevent clipping. | Must |
+| PLY-6 | ReplayGain modes: off, auto (album gain for album blocks, track gain for song shuffles and single tracks), track and album, plus a preamp. Peaks prevent clipping. | Must |
 | PLY-7 | The system equalizer is offered when the phone has one. | Should |
 | PLY-8 | Playback runs as a media session with notification, lock screen and Bluetooth controls, and survives the app being closed. | Must |
 | PLY-9 | Now playing shows the artist ghost title, art with reflection over its blurred backdrop, titles, seek bar, “track N of M”, the format line and controls. | Must |

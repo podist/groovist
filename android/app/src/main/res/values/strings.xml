@@ -16,7 +16,7 @@
     <string name="settings_playback">playback</string>
     <string name="replaygain">replaygain</string>
     <string name="replaygain_off">off</string>
-    <string name="replaygain_smart">smart: album gain for albums, track gain for single songs</string>
+    <string name="replaygain_smart">auto: album gain for albums, track gain for single songs</string>
     <string name="replaygain_track">track gain</string>
     <string name="replaygain_album">album gain</string>
     <string name="preamp">preamp</string>
@@ -24,11 +24,11 @@
     <string name="preamp_value">%1$s dB</string>
     <string name="equalizer">equalizer</string>
     <string name="equalizer_value">the phone’s equalizer</string>
-    <string name="folder_value">tap to remove it from the library</string>
+    <string name="folder_value">tap to remove</string>
     <string name="folder_remove_confirm">tap again to remove it and its tracks</string>
-    <string name="folder_unreachable">groovist can’t open it: tap to pick it again</string>
+    <string name="folder_unreachable">can’t open it: tap to pick it again</string>
     <string name="folder_add">add a folder</string>
-    <string name="folder_add_value">groovist reads every folder inside it</string>
+    <string name="folder_add_value">subfolders included</string>
     <string name="folder_inside">not added: %1$s is inside %2$s, so groovist already reads it</string>
     <string name="folder_replaced">%1$s replaces %2$s, which is inside it</string>
     <string name="scan_rescan">rescan</string>
@@ -56,8 +56,8 @@
     <string name="header_unknown_artist">unknown artist</string>
     <string name="album_unknown">unknown album</string>
     <string name="unknown_files">files with no tags</string>
-    <string name="unknown_hidden">hidden: files with no album or artist, like ones saved from messages</string>
-    <string name="unknown_shown">shown together as one album, unknown album</string>
+    <string name="unknown_hidden">hidden</string>
+    <string name="unknown_shown">shown together as unknown album</string>
     <string name="album_caption">%1$s · %2$d</string>
     <string name="albums_empty">no albums yet: add a folder in settings</string>
 
@@ -134,7 +134,7 @@
     <string name="data_file_name">groovist-library-%1$s.db</string>
     <string name="data_import">import library data</string>
     <string name="data_import_value">replaces your playlists, edits and settings with a file’s</string>
-    <string name="data_import_confirm">tap again to pick the file: your playlists, edits and settings will be replaced</string>
+    <string name="data_import_confirm">tap again to pick the file; it replaces your playlists, edits and settings</string>
     <string name="data_imported">imported: matching it to your music</string>
     <string name="data_not_export">that file isn’t a groovist library export</string>
     <string name="data_too_new">a newer groovist made that file: update groovist first</string>
@@ -261,7 +261,7 @@
     <string name="tag_path_note">worked out from the file\'s path: the file has no tags saying what it is</string>
     <string name="health">library health</string>
     <string name="health_row">library health</string>
-    <string name="health_row_value">albums missing a year, art or track numbers, or split in two</string>
+    <string name="health_row_value">missing years, art or track numbers; split albums</string>
     <string name="health_checking">checking the library…</string>
     <string name="health_failed">couldn\'t check the library</string>
     <string name="health_review">review</string>
@@ -313,8 +313,8 @@
     <string name="write_damaged">a write failed and the file couldn\'t be put back: check it</string>
     <string name="write_other">reading or writing it failed</string>
     <string name="write_files">write changes to files</string>
-    <string name="write_files_off">off: edits stay in groovist and your files aren\'t changed</string>
-    <string name="write_files_on">on: edits are written to your files too</string>
+    <string name="write_files_off">off: edits stay in groovist</string>
+    <string name="write_files_on">on: edits go into your files too</string>
     <string name="write_files_grant">pick %1$s again and allow groovist to change its files</string>
     <plurals name="tag_values">
         <item quantity="one">%1$d value</item>
@@ -372,11 +372,11 @@
     <string name="auto_help">Android Auto only shows apps from the Play Store unless you allow others. This is a one-time setup.\n\n1. Open Android Auto’s settings. On Pixel: Settings › Apps › Android Auto › Additional settings in the app. On Samsung: Settings › Apps › Android Auto › Configure in Android Auto.\n\n2. Scroll down and tap “Version” about 10 times until developer mode turns on.\n\n3. Tap the ⋮ menu › Developer settings, and turn on “Unknown sources”.\n\n4. Back in Android Auto settings, open “Customize launcher” and tick groovist.\n\n5. Reconnect your phone to the car.\n\nMenu names vary by phone and Android Auto version.</string>
     <string name="auto_open">open android auto settings</string>
     <string name="crash_none">no crash reports</string>
-    <string name="crash_none_value">groovist hasn’t crashed, or the reports were cleared</string>
+    <string name="crash_none_value">none yet, or they were cleared</string>
     <string name="crash_export">export</string>
     <plurals name="crash_count">
-        <item quantity="one">%d report, saved to a text file you pick</item>
-        <item quantity="other">%d reports, saved to a text file you pick</item>
+        <item quantity="one">%d report, as a text file</item>
+        <item quantity="other">%d reports, as a text file</item>
     </plurals>
     <string name="crash_exported">saved</string>
     <string name="crash_clear">clear</string>
@@ -391,7 +391,7 @@
     <string name="settings_look">look</string>
     <string name="accent">accent</string>
     <string name="artwork_accent">accent from artwork</string>
-    <string name="artwork_accent_on">album and artist pages take theirs from the cover</string>
+    <string name="artwork_accent_on">album and artist pages use the cover’s color</string>
     <string name="artwork_accent_off">off: your accent everywhere</string>
     <!-- The accent colors (look › accent). -->
     <string name="accent_magenta">magenta</string>
@@ -406,24 +406,24 @@
     <!-- Online (ONL-1, PRV-6, PRV-7) -->
     <string name="settings_online">online</string>
     <string name="online_features">online features</string>
-    <string name="online_off">off: groovist makes no requests at all</string>
-    <string name="online_on">on: a request goes out only when you ask for one</string>
+    <string name="online_off">off: no requests at all</string>
+    <string name="online_on">on: requests go out only when you ask</string>
     <string name="online_switch_on">on</string>
     <string name="online_switch_off">off</string>
     <string name="online_feature_value">%1$s · %2$s</string>
     <string name="online_albums">album lookups</string>
-    <string name="online_albums_sends">for update album info: sends the album artist and title, then a release ID, to %1$s</string>
+    <string name="online_albums_sends">update album info: sends album artist and title, then a release ID, to %1$s</string>
     <string name="online_covers">cover art</string>
-    <string name="online_covers_sends">for update album info: sends a release ID to the Cover Art Archive, whose images the Internet Archive serves</string>
+    <string name="online_covers_sends">update album info: sends a release ID to the Cover Art Archive (served by the Internet Archive)</string>
     <string name="fix_cover">front cover from the Cover Art Archive</string>
     <string name="fix_cover_on">used: it replaces the album\'s cover</string>
     <string name="fix_cover_off">not used: the album keeps its cover</string>
     <string name="online_artists">artist info</string>
-    <string name="online_artists_sends">for an artist\'s about page: sends the artist\'s MusicBrainz ID, or its name and an album title, to %1$s; then a Wikidata ID to Wikidata and an article title to Wikipedia</string>
+    <string name="online_artists_sends">artist pages: sends the artist\'s MusicBrainz ID, or name and an album title, to %1$s; then a Wikidata ID to Wikidata and an article title to Wikipedia</string>
     <string name="online_photos">artist photos</string>
-    <string name="online_photos_sends">for an artist\'s about page: sends the photo\'s file name to Wikimedia Commons</string>
+    <string name="online_photos_sends">artist pages: sends the photo\'s file name to Wikimedia Commons</string>
     <string name="online_lyrics">lyrics</string>
-    <string name="online_lyrics_sends">while lyrics are shown, for a song with none of its own: sends its title, artist, album and length to LRCLIB</string>
+    <string name="online_lyrics_sends">lyrics view, for a song without its own: sends title, artist, album and length to LRCLIB</string>
     <string name="artist_unknown">MusicBrainz doesn\'t know this artist</string>
     <string name="artist_photo_credit">photo: %1$s · %2$s</string>
     <string name="artist_photo_by">photo: %1$s, on Wikimedia Commons</string>
@@ -434,11 +434,11 @@
     <string name="artist_link_bandcamp">Bandcamp</string>
     <string name="artist_tour_dates">tour dates</string>
     <string name="online_proxy">proxy</string>
-    <string name="online_proxy_none">none: requests go straight to the sites</string>
+    <string name="online_proxy_none">none</string>
     <string name="online_proxy_hint">socks://host:port or http://host:port, such as socks://127.0.0.1:9050 for Orbot; blank for none</string>
     <string name="online_proxy_wrong">that isn\'t socks://host:port or http://host:port</string>
     <string name="request_log">request log</string>
-    <string name="request_log_value">every request groovist has made; it stays on this phone</string>
+    <string name="request_log_value">every request made; kept only on this phone</string>
     <string name="request_log_empty">no requests yet</string>
     <string name="request_line">%1$s · %2$s</string>
     <string name="request_no_answer">no answer</string>
@@ -460,9 +460,9 @@
     <string name="fix_album">update album info</string>
     <string name="online_server">MusicBrainz server</string>
     <string name="online_server_musicbrainz">musicbrainz.org: one request a second</string>
-    <string name="online_server_mirror">mb.videolan.org: VideoLAN\'s mirror, four requests a second</string>
+    <string name="online_server_mirror">mb.videolan.org: VideoLAN’s mirror, four a second</string>
     <string name="fix_all">update all album info</string>
-    <string name="fix_all_value">look up album info and covers online, then review the changes</string>
+    <string name="fix_all_value">look up info and covers, then review</string>
     <string name="fix_all_about">Looks up, on MusicBrainz, every album whose info is incomplete (no album artist, year, track numbers or cover, or never matched on MusicBrainz): each one\'s artist and title go to %1$s. That takes a few seconds an album with musicbrainz.org, under a second with VideoLAN\'s mirror (settings › online › MusicBrainz server). It goes on if you leave this screen. Matches whose titles all agree with your files, or whose lengths are all within two seconds, are ticked. Only the info about your music changes, never the audio, and nothing changes until you review the matches and apply them; each comes with the release\'s front cover.</string>
     <string name="fix_all_start">start</string>
     <string name="fix_all_again">look up again</string>
@@ -527,8 +527,8 @@
     <string name="action_done">done</string>
     <string name="settings_about">about</string>
     <string name="licences">licences</string>
-    <string name="licences_value">the data, typeface and libraries groovist uses, and their licences</string>
-    <string name="licences_intro">groovist is free software under the MIT licence. It uses this data, and it\'s built with this typeface and these libraries, each under its own licence. Tap the typeface or a library to read its licence.</string>
+    <string name="licences_value">data, typeface and libraries</string>
+    <string name="licences_intro">groovist is free software under the MIT licence. Below are the data, typeface and libraries it uses, each under its own licence. Tap the typeface or a library to read its licence.</string>
     <string name="licences_data">data</string>
     <string name="licences_typeface">typeface</string>
     <string name="licences_libraries">libraries</string>
