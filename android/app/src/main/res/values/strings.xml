@@ -24,7 +24,7 @@
     <string name="preamp_value">%1$s dB</string>
     <string name="equalizer">equalizer</string>
     <string name="equalizer_value">the phone’s equalizer</string>
-    <string name="folder_value">tap to remove</string>
+    <string name="folder_value">tap to remove from the library</string>
     <string name="folder_remove_confirm">tap again to remove it and its tracks</string>
     <string name="folder_unreachable">can’t open it: tap to pick it again</string>
     <string name="folder_add">add a folder</string>
