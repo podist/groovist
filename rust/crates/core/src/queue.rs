@@ -418,14 +418,16 @@ impl Queue {
             if block.tracks.get(self.track) != Some(&now) {
                 match block.tracks.iter().position(|&t| t == now) {
                     Some(at) => self.track = at,
-                    // Gone from a playlist with nothing after its place (its playing entry
-                    // removed, the last of its part): the playlist is done, rather than
-                    // going back to a track already heard.
-                    None if self.track >= block.tracks.len()
-                        && matches!(block.kind, BlockKind::Playlist { .. }) =>
-                    {
-                        self.remove(&[id]);
-                        return;
+                    // A playlist's playing entry removed: the next entry after it still there;
+                    // with none, the playlist (or its part) is done, rather than going back to
+                    // a track already heard.
+                    None if matches!(block.kind, BlockKind::Playlist { .. }) => {
+                        if let Some(at) = next_entry(&self.blocks[0], self.track, &block) {
+                            self.track = at;
+                        } else {
+                            self.remove(&[id]);
+                            return;
+                        }
                     }
                     None => self.track = self.track.min(block.tracks.len() - 1),
                 }
@@ -450,6 +452,33 @@ impl Queue {
             })
             .collect()
     }
+}
+
+/// Where playlist block `old`, at track `track`, goes on in `new`, its renewal, once the
+/// playing entry is gone: the start of the first entry after it that `new` still has. `None`
+/// if there's none (or they aren't both playlist blocks).
+fn next_entry(old: &Block, track: usize, new: &NewBlock) -> Option<usize> {
+    let (
+        BlockKind::Playlist {
+            starts, entries, ..
+        },
+        BlockKind::Playlist {
+            starts: new_starts,
+            entries: new_entries,
+            ..
+        },
+    ) = (&old.kind, &new.kind)
+    else {
+        return None;
+    };
+    let after = starts
+        .iter()
+        .position(|&s| s > track)
+        .unwrap_or(starts.len());
+    entries.iter().skip(after).find_map(|e| {
+        let i = new_entries.iter().position(|n| n == e)?;
+        new_starts.get(i).copied()
+    })
 }
 
 /// Shuffles `items` in place (Fisher–Yates) from `seed`, with a small PRNG (SplitMix64):
@@ -830,6 +859,38 @@ mod tests {
             }),
         );
         assert_eq!(tracks(&q), [vec![81], vec![21, 22]]);
+        assert_eq!(q.current().unwrap().1, 81);
+    }
+
+    #[test]
+    fn a_playing_album_entry_removed_goes_on_to_the_next_entry() {
+        let mut q = Queue::default();
+        q.play(
+            vec![NewBlock {
+                kind: three_entries(),
+                tracks: vec![11, 12, 41, 21, 22],
+            }],
+            1,
+        );
+        q.add(vec![album(8, 1)]);
+        let id = q.blocks()[0].id;
+        // Entry 1 (album 11-12, playing its last track) removed: on to track 41, not past it.
+        let renewed = |tracks: Vec<i64>, starts, entries| NewBlock {
+            kind: BlockKind::Playlist {
+                id: 7,
+                seed: None,
+                part: Part::All,
+                albums: vec![false; tracks.len()],
+                starts,
+                entries,
+            },
+            tracks,
+        };
+        q.renew(id, Some(renewed(vec![41, 21, 22], vec![0, 1], vec![2, 3])));
+        assert_eq!(q.current().unwrap().1, 41);
+        // Entries 2 and 3 removed, another added: nothing after the playing entry is left,
+        // so the playlist is done and the next block plays.
+        q.renew(id, Some(renewed(vec![51], vec![0], vec![4])));
         assert_eq!(q.current().unwrap().1, 81);
     }
 

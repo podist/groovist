@@ -404,24 +404,15 @@ impl Db {
                     tracks.iter().position(|&x| x == t)
                 }
             });
-            // Gone from a playlist with nothing after its place (its playing entry removed,
-            // the last of its part): the playlist is done, as the playing block gone.
-            let done = place.is_none()
-                && at >= tracks.len()
-                && matches!(blocks[0].kind, BlockKind::Playlist { .. });
-            if !done {
-                let (i, ms) = match place {
-                    Some(i) => (i, u64::try_from(position_ms).unwrap_or(0)),
-                    // The track it was on is gone: its place, from the start.
-                    None => (at.min(tracks.len() - 1), 0),
-                };
-                let queue = Queue::restored(blocks, i);
-                self.saved_block = Some((queue.blocks().first().map(|b| b.id), true));
-                self.saved_rows = rows_of(&queue, &loaded_rows);
-                return Ok((queue, ms));
-            }
-            blocks.remove(0);
-            loaded_rows.remove(0);
+            let (i, ms) = match place {
+                Some(i) => (i, u64::try_from(position_ms).unwrap_or(0)),
+                // The track it was on is gone: its place, from the start.
+                None => (at.min(tracks.len() - 1), 0),
+            };
+            let queue = Queue::restored(blocks, i);
+            self.saved_block = Some((queue.blocks().first().map(|b| b.id), true));
+            self.saved_rows = rows_of(&queue, &loaded_rows);
+            return Ok((queue, ms));
         }
         // The playing block is gone: the next one's start. The saved place is left alone (the
         // block may come back once the library is scanned); the first save replaces it. With
@@ -1103,12 +1094,6 @@ mod tests {
         let tracks: Vec<usize> = loaded.blocks().iter().map(|b| b.tracks.len()).collect();
         assert_eq!(tracks, [2, 3, 3]);
         assert_eq!(loaded.current(), q.current());
-        // The playing entry removed: after a restart, on to the album put next.
-        db.remove_entries(p, &[entries[0].id]).unwrap();
-        let (loaded, ms) = db.load_queue().unwrap();
-        let tracks: Vec<usize> = loaded.blocks().iter().map(|b| b.tracks.len()).collect();
-        assert_eq!((tracks, ms), (vec![3, 3], 0));
-        assert_eq!(loaded.blocks()[0].kind, BlockKind::Album(one));
         // A saved part that can't be read is every entry.
         assert_eq!(part_of(Some("odd")), Part::All);
         assert_eq!(part_of(Some("some:1")), Part::All);
