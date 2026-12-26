@@ -299,11 +299,13 @@ private fun Home(
     val settingsScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     val pop = {
         saved = saveStack(stack.dropLast(1))
-        if (stack.size - 1 == settingsUnder) {
+        if (settingsUnder >= 0 && stack.size - 1 == settingsUnder) {
             settingsUnder = -1
             settings = true
         }
     }
+    // Closed any other way (back, the cog again later), settings opens at the top next time.
+    LaunchedEffect(settings) { if (!settings && settingsUnder < 0) settingsScroll.scrollTo(0) }
     val fromSettings = { s: Screen ->
         settingsUnder = stack.size
         settings = false
