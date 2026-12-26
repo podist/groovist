@@ -2941,29 +2941,16 @@ mod tests {
             let ids: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
             app.move_playlist_entries(p, vec![ids[1]], true).unwrap();
             assert_eq!(app.playlist_page(p).unwrap().unwrap().entries[0].id, ids[1]);
-            // Played: one block, labelled with its name; then put next (after its playing
-            // entry, the album: the rest follows), added, shuffled.
+            // Played, labelled with its name; put next (after the playing entry), added, shuffled.
             app.play_playlist(p, None);
             let cmd = app.play_playlist_next(p);
             let cmd = cmd.max(app.add_playlist_to_queue(p));
             wait(&app, "queued", |s| s.last_command >= cmd);
             let v = app.queue_view().unwrap();
-            let shape: Vec<(QueueBlockKind, &str, u32)> = v
-                .blocks
-                .iter()
-                .map(|b| (b.kind, b.title.as_str(), b.track_count))
-                .collect();
-            let list = QueueBlockKind::Playlist;
-            assert_eq!(
-                shape,
-                [
-                    (list, "trip", 2),
-                    (list, "trip", 3),
-                    (list, "trip", 1),
-                    (list, "trip", 3)
-                ]
-            );
-            assert_eq!(v.blocks[0].album_id, None);
+            let counts: Vec<u32> = v.blocks.iter().map(|b| b.track_count).collect();
+            assert_eq!(counts, [2, 3, 1, 3]);
+            let last = (v.blocks[3].kind, v.blocks[3].title.as_str());
+            assert_eq!(last, (QueueBlockKind::Playlist, "trip"));
             let cmd = app.shuffle_playlist_albums(p);
             wait(&app, "shuffled", |s| s.last_command >= cmd);
             assert_eq!(

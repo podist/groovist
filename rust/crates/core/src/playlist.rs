@@ -813,7 +813,7 @@ mod tests {
             [t("Two/1.flac"), t("Two/2.flac")]
         );
         // Every entry gone: no tracks.
-        assert!(part(Part::Only(vec![-1])).tracks.is_empty());
+        assert_eq!(part(Part::Only(vec![-1])).tracks, [] as [i64; 0]);
     }
 
     #[test]
