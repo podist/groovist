@@ -416,11 +416,19 @@ impl Queue {
             // Its place if the track is still there (a playlist can hold it twice), else
             // wherever it is now.
             if block.tracks.get(self.track) != Some(&now) {
-                self.track = block
-                    .tracks
-                    .iter()
-                    .position(|&t| t == now)
-                    .unwrap_or(self.track.min(block.tracks.len() - 1));
+                match block.tracks.iter().position(|&t| t == now) {
+                    Some(at) => self.track = at,
+                    // Gone from a playlist with nothing after its place (its playing entry
+                    // removed, the last of its part): the playlist is done, rather than
+                    // going back to a track already heard.
+                    None if self.track >= block.tracks.len()
+                        && matches!(block.kind, BlockKind::Playlist { .. }) =>
+                    {
+                        self.remove(&[id]);
+                        return;
+                    }
+                    None => self.track = self.track.min(block.tracks.len() - 1),
+                }
             }
         }
         self.blocks[i].kind = block.kind;
@@ -792,6 +800,37 @@ mod tests {
             Part::Except(vec![1]).split(&[2]),
             (Part::Only(vec![2]), Part::Except(vec![1, 2]))
         );
+    }
+
+    #[test]
+    fn a_playing_entry_removed_from_a_part_moves_on_not_back() {
+        let mut q = Queue::default();
+        q.play(
+            vec![NewBlock {
+                kind: three_entries(),
+                tracks: vec![11, 12, 41, 21, 22],
+            }],
+            2,
+        );
+        q.play_next(vec![album(8, 1)]);
+        let part = q.blocks()[0].id;
+        // Entry 2 (track 41, playing) removed: its part is just album 11-12, heard.
+        q.renew(
+            part,
+            Some(NewBlock {
+                kind: BlockKind::Playlist {
+                    id: 7,
+                    seed: None,
+                    part: Part::Only(vec![1, 2]),
+                    albums: vec![true, true],
+                    starts: vec![0],
+                    entries: vec![1],
+                },
+                tracks: vec![11, 12],
+            }),
+        );
+        assert_eq!(tracks(&q), [vec![81], vec![21, 22]]);
+        assert_eq!(q.current().unwrap().1, 81);
     }
 
     #[test]

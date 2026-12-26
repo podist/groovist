@@ -266,6 +266,7 @@ mod tests {
                 "queue_block",
                 "queue_state",
                 "setting",
+                "sqlite_sequence",
                 "track_ref"
             ]
         );

@@ -2956,7 +2956,12 @@ mod tests {
             let list = QueueBlockKind::Playlist;
             assert_eq!(
                 shape,
-                [(list, "trip", 2), (list, "trip", 3), (list, "trip", 1), (list, "trip", 3)]
+                [
+                    (list, "trip", 2),
+                    (list, "trip", 3),
+                    (list, "trip", 1),
+                    (list, "trip", 3)
+                ]
             );
             assert_eq!(v.blocks[0].album_id, None);
             let cmd = app.shuffle_playlist_albums(p);

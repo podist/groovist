@@ -817,6 +817,26 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_entrys_id_is_never_given_again() {
+        let mut db = library();
+        let p = db.create_playlist("p", 1).unwrap();
+        let add = |db: &mut Db| {
+            db.add_to_playlist(p, &[Item::Track(track(db, "One/1.flac"))])
+                .unwrap();
+            db.playlist_page(p)
+                .unwrap()
+                .unwrap()
+                .entries
+                .last()
+                .unwrap()
+                .id
+        };
+        let first = add(&mut db);
+        db.remove_entries(p, &[first]).unwrap();
+        assert!(add(&mut db) > first);
+    }
+
+    #[test]
     fn entries_move_and_go() {
         let mut db = library();
         let p = db.create_playlist("p", 1).unwrap();
