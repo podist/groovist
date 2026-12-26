@@ -107,16 +107,57 @@ the meeting)
 - No body text that uses "etc." — list the items or rewrite
 
 ### In the app's text
-(A first guess, to be calibrated.)
-- Short: a setting's explanation fits in one line where it can;
-  cut anything the label already says
-- Say what happens, not how good it is
 - No "please", no exclamation marks, no "we" or "our"
 - No explaining the obvious ("tap to…" on something that is
   plainly a button)
 - Shortening keeps the words that make it true: check each cut
   against what the code does ("remove from the library", not
   "remove"; "no title, artist or album tags", not "no tags")
+
+## The tone to aim for: encyclopedic
+
+The user's ask (2026-12-26): the app's text should read like
+Wikipedia. Rewriting the strings only to be short produced a
+clipped, knowing voice ("albums come from the tags, whatever the
+folder layout") that still read as AI. Wikipedia's tone is
+neutral, specific and plain: it describes what is true, for a
+reader who wants the facts, and does not try to reassure,
+impress or sound clever. In practice:
+
+1. **Two forms only.** A caption under a label is a *short
+   description*, as Wikipedia writes them: a noun or verb phrase
+   saying what the thing is or does ("saves playlists, tag edits
+   and settings to a file"). Anything longer is *body text*:
+   complete declarative sentences, each with a subject and a
+   verb ("groovist groups tracks into albums by their album and
+   album artist tags.").
+2. **No compressed grammar.** No headline style ("library
+   restored: pick…"), no colon chains ("off: edits stay in
+   groovist"), no semicolons joining two thoughts. Use two
+   sentences, or "because", "so", "when".
+3. **Specific nouns, the same ones everywhere.** Say which tags,
+   which files, which folder: "the album and album artist tags",
+   not "the tags"; "the music folders", not "your folders".
+   "Albums" alone does not explain how albums are formed.
+4. **Describe, don't address.** The app and its parts are the
+   subject: "groovist reads every folder inside it". Address the
+   reader only to say what to do, plainly ("Choose the music
+   folders."), and avoid "you" and "your" otherwise.
+5. **No contrast or reassurance for effect.** Not "whatever the
+   folder layout", "never the audio", "it's that simple". State
+   each fact once, as a fact ("Applying changes the tags and
+   cover, not the audio." is a fact; it stays only if the reader
+   needs it).
+6. **Wikipedia's words to watch.** No contractions (cannot, does
+   not); no puffery; no editorialising ("only", "just",
+   "simply", "of course", "note that") unless it states a real
+   limit; no vague amounts ("a few") where the number is known.
+7. **Short still matters.** One sentence where one is enough,
+   and a caption does not repeat its label.
+
+Labels (lowercase, Metro), states ("on", "hidden", "0 dB") and
+counts ("3 of 10 tracks") are not prose and keep their form.
+Licence and attribution lines keep their exact wording.
 
 ## How this list grows
 
