@@ -161,7 +161,8 @@ private val MINI_TARGET = 76.dp
  * its reflection over the same art blurred and darkened, the track title (opens its
  * details) and the album (opens it), the seek bar and times, "track N of M" with the format
  * line and the signal path (open the details), and back · play/pause · forward in thin
- * rings. `⋮` at the top right offers `next album` (QUE-9).
+ * rings. `⋮` at the top right offers `next album` (QUE-9), the waveform (PLY-13) and the
+ * lyrics in place of the art (PLY-14).
  */
 @Composable
 fun NowPlayingScreen(
@@ -194,7 +195,7 @@ fun NowPlayingScreen(
     // The waveform in place of the seek line (PLY-13), shown or hidden from `⋮` and kept.
     var waveform by remember { mutableStateOf(false) }
     LaunchedEffect(core, LocalImports.current) {
-        waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == WAVEFORM_SHOWN }
+        waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == SHOWN }
     }
     // Decoded in Rust once a track (a while for a long one): the line until then.
     val peaks by produceState<List<Float>?>(null, track.id, waveform) {
@@ -206,6 +207,11 @@ fun NowPlayingScreen(
             } else {
                 null
             }
+    }
+    // The lyrics in place of the art (PLY-14), shown or hidden from `⋮` and kept.
+    var lyrics by remember { mutableStateOf(false) }
+    LaunchedEffect(core, LocalImports.current) {
+        lyrics = withContext(Dispatchers.IO) { runCatching { core.setting(LYRICS_KEY) }.getOrNull() == SHOWN }
     }
     val scope = rememberCoroutineScope()
     // `now playing · queue` (the user's choice): the queue is part of the player. Opens on now
@@ -240,34 +246,38 @@ fun NowPlayingScreen(
                                     overflow = TextOverflow.Clip,
                                     modifier = Modifier.padding(start = Space.margin).clearAndSetSemantics {},
                                 )
-                                // Centred, standing on its reflection. A double tap plays or pauses.
-                                val current by rememberUpdatedState(now)
-                                BoxWithConstraints(
-                                    Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = Space.margin),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    val side =
-                                        minOf(maxWidth, reflectedSide(maxHeight)).coerceAtLeast(0.dp)
-                                    Column(
+                                if (lyrics) {
+                                    LyricsPane(core, track.id, now.positionMs, Modifier.weight(1f).fillMaxWidth())
+                                } else {
+                                    // Centred, standing on its reflection. A double tap plays or pauses.
+                                    val current by rememberUpdatedState(now)
+                                    BoxWithConstraints(
                                         Modifier
-                                            .clearAndSetSemantics {}
-                                            .pointerInput(controls) { detectTapGestures(onDoubleTap = { toggle(current, controls) }) },
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = Space.margin),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        // The morph draws it while the sheet moves; once it's gone (the
-                                        // queue page on screen) nothing flies to it.
-                                        DisposableEffect(morph) { onDispose { morph.big = Rect.Zero } }
-                                        Box(
-                                            Modifier.placedIn(morph) { morph.big = it }.graphicsLayer {
-                                                alpha =
-                                                    if (morph.drawing) 0f else 1f
-                                            },
+                                        val side =
+                                            minOf(maxWidth, reflectedSide(maxHeight)).coerceAtLeast(0.dp)
+                                        Column(
+                                            Modifier
+                                                .clearAndSetSemantics {}
+                                                .pointerInput(controls) { detectTapGestures(onDoubleTap = { toggle(current, controls) }) },
                                         ) {
-                                            Art(track.album, bitmap, side)
+                                            // The morph draws it while the sheet moves; once it's gone (the
+                                            // queue page on screen) nothing flies to it.
+                                            DisposableEffect(morph) { onDispose { morph.big = Rect.Zero } }
+                                            Box(
+                                                Modifier.placedIn(morph) { morph.big = it }.graphicsLayer {
+                                                    alpha =
+                                                        if (morph.drawing) 0f else 1f
+                                                },
+                                            ) {
+                                                Art(track.album, bitmap, side)
+                                            }
+                                            Reflection(track.album, bitmap, side, PAGE_REFLECTION)
                                         }
-                                        Reflection(track.album, bitmap, side, PAGE_REFLECTION)
                                     }
                                 }
                             }
@@ -379,7 +389,15 @@ fun NowPlayingScreen(
                         // Off the main thread; quick toggles race, so the last one wins.
                         scope.launch(Dispatchers.IO) {
                             settingWrites.withLock {
-                                runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) WAVEFORM_SHOWN else WAVEFORM_HIDDEN) }
+                                runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) SHOWN else HIDDEN) }
+                            }
+                        }
+                    },
+                    stringResource(if (lyrics) R.string.action_show_cover else R.string.action_show_lyrics) to {
+                        lyrics = !lyrics
+                        scope.launch(Dispatchers.IO) {
+                            settingWrites.withLock {
+                                runCatching { core.setSetting(LYRICS_KEY, if (lyrics) SHOWN else HIDDEN) }
                             }
                         }
                     },
@@ -582,8 +600,11 @@ private fun SeekBar(
 }
 
 private const val WAVEFORM_KEY = "waveform"
-private const val WAVEFORM_SHOWN = "shown"
-private const val WAVEFORM_HIDDEN = "hidden"
+private const val LYRICS_KEY = "lyrics"
+
+/** A kept toggle's values: the waveform's and the lyrics'. */
+private const val SHOWN = "shown"
+private const val HIDDEN = "hidden"
 
 /** The waveform's bars across the seek bar. */
 private const val WAVE_BINS = 120u

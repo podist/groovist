@@ -178,6 +178,21 @@ Closes: ONL-5, ONL-7 to ONL-10, OSS-3.
 - [ ] For 20 artists from the user’s library, every shown link goes to the artist’s own site or official store, checked by hand.
 - [ ] With artist info off, the `about` page shows only library facts and makes no request.
 
+## Lyrics
+
+Added to 1.0 on 2026-12-25 (the user's choice): lyrics in now playing, the file's own or LRCLIB's.
+
+- The file's own lyrics: the embedded lyrics tag, and `.lrc` files beside songs read by the scan; LRC parsing (timestamps, offsets, several stamps on a line).
+- LRCLIB lookups behind a `lyrics` switch in settings › online, asked when lyrics are shown, cached (a "no lyrics" answer too) until `search again`.
+- `show lyrics` in now playing's `⋮`: the lyrics in place of the art, synced ones following the song.
+
+Closes: PLY-14, ONL-11.
+
+**Exit criteria**
+
+- [ ] Embedded, `.lrc` and LRCLIB lyrics each show on the emulator, synced ones following the song.
+- [ ] With lyrics lookups off, showing lyrics makes no request; with them on, a song is asked about once, and the request is in the log.
+
 ## 1.0 release criteria
 
 1.0 ships when every Must requirement passes and the app has carried a month of daily use without a regression.

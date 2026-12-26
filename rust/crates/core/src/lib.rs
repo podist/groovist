@@ -15,6 +15,7 @@ pub mod group;
 pub mod hash;
 pub mod health;
 pub mod library;
+pub mod lyrics;
 pub mod musicbrainz;
 pub mod net;
 pub mod playlist;

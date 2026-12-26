@@ -284,7 +284,7 @@ impl Db {
     }
 
     /// Takes the whole listing of `folder` (a picked folder's key): forgets the
-    /// tracks no longer in it, and returns the audio files to read, new or changed, in
+    /// tracks no longer in it, and returns the audio (and `.lrc`) files to read, new or changed, in
     /// listing order.
     ///
     /// # Errors
@@ -301,7 +301,9 @@ impl Db {
                  UNION ALL
                  SELECT rel_path, size, mtime_ms, 0 FROM library.unreadable WHERE folder = ?1
                  UNION ALL
-                 SELECT rel_path, size, mtime_ms, 0 FROM library.image WHERE folder = ?1",
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.image WHERE folder = ?1
+                 UNION ALL
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.lyrics_file WHERE folder = ?1",
             )?;
             let rows = stmt.query_map([folder], |r| {
                 let unhashed: bool = r.get(3)?;
@@ -323,15 +325,19 @@ impl Db {
             )?;
             let mut readable =
                 tx.prepare("DELETE FROM library.unreadable WHERE folder = ?1 AND rel_path = ?2")?;
-            for e in entries
-                .iter()
-                .filter(|e| is_audio(&e.rel_path) || crate::art::is_image(&e.rel_path))
-            {
+            for e in entries.iter().filter(|e| {
+                is_audio(&e.rel_path)
+                    || crate::art::is_image(&e.rel_path)
+                    || crate::lyrics::is_lyrics_file(&e.rel_path)
+            }) {
                 let stamp = (i64::try_from(e.size).unwrap_or(i64::MAX), e.mtime_ms);
                 if known.remove(&e.rel_path) == Some(Some(stamp)) {
                     continue;
                 }
-                if is_audio(&e.rel_path) || crate::art::read_at_once(&e.rel_path) {
+                if is_audio(&e.rel_path)
+                    || crate::art::read_at_once(&e.rel_path)
+                    || crate::lyrics::is_lyrics_file(&e.rel_path)
+                {
                     read.push(e.rel_path.clone());
                 } else {
                     readable.execute([folder, &e.rel_path])?;
@@ -347,10 +353,13 @@ impl Db {
                 tx.prepare("DELETE FROM library.unreadable WHERE folder = ?1 AND rel_path = ?2")?;
             let mut image =
                 tx.prepare("DELETE FROM library.image WHERE folder = ?1 AND rel_path = ?2")?;
+            let mut lyrics =
+                tx.prepare("DELETE FROM library.lyrics_file WHERE folder = ?1 AND rel_path = ?2")?;
             for path in known.keys() {
                 track.execute([folder, path])?;
                 bad.execute([folder, path])?;
                 image.execute([folder, path])?;
+                lyrics.execute([folder, path])?;
             }
         }
         tx.commit()?;
@@ -462,6 +471,10 @@ impl Db {
         )?;
         tx.execute(
             "DELETE FROM library.image WHERE folder = ?1 AND rel_path = ?2",
+            [folder, &entry.rel_path],
+        )?;
+        tx.execute(
+            "DELETE FROM library.lyrics_file WHERE folder = ?1 AND rel_path = ?2",
             [folder, &entry.rel_path],
         )?;
         tx.execute(

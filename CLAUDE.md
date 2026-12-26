@@ -34,7 +34,7 @@ ask before building it.
   reporters or ad/attribution SDKs. Every build works from a clean checkout on F-Droid's
   build servers.
 - Offline by default: no network request without online features on and a user action
-  (PRV-2, PRV-3). Only MetaBrainz and Wikimedia hosts (PRV-5).
+  (PRV-2, PRV-3). Only MetaBrainz and Wikimedia hosts, plus LRCLIB for lyrics (PRV-5).
 - No assumed folder layout: the user picks folders, the scanner walks them, albums group by
   tags (LIB-14, LIB-6, LIB-7). Never ask the user how their library is organised.
 - All user-visible text lives in `strings.xml`, never hard-coded.

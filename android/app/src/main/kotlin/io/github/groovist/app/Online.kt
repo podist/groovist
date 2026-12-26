@@ -98,6 +98,10 @@ internal fun OnlineSection(
                 stringResource(R.string.online_feature_value, onOff(s.artistPhotos), stringResource(R.string.online_photos_sends)),
             ) { store(s.copy(artistPhotos = !s.artistPhotos)) }
         }
+        SettingRow(
+            stringResource(R.string.online_lyrics),
+            stringResource(R.string.online_feature_value, onOff(s.lyrics), stringResource(R.string.online_lyrics_sends)),
+        ) { store(s.copy(lyrics = !s.lyrics)) }
         // Album lookups and artist info both ask it.
         if (s.albumLookups || s.artistInfo) {
             SettingRow(

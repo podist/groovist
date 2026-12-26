@@ -95,6 +95,8 @@ pub struct OnlineSettings {
     pub artist_info: bool,
     /// An artist's photo (ONL-5).
     pub artist_photos: bool,
+    /// The playing song's lyrics, while shown (ONL-11).
+    pub lyrics: bool,
     /// `socks://host:port` or `http://host:port`; empty: none.
     pub proxy: String,
     /// Album lookups go to `VideoLAN`'s `MusicBrainz` mirror, not `MusicBrainz` itself.
@@ -139,7 +141,7 @@ fn proxy_ok(proxy: &str) -> bool {
     })
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -179,6 +181,7 @@ impl App {
             covers: on(Feature::Covers.key())?,
             artist_info: on(Feature::ArtistInfo.key())?,
             artist_photos: on(Feature::ArtistPhotos.key())?,
+            lyrics: on(Feature::Lyrics.key())?,
             proxy: db.setting(net::PROXY)?.unwrap_or_default(),
             mirror: on(net::MIRROR)?,
         })
@@ -205,6 +208,7 @@ impl App {
         db.set_setting(Feature::Covers.key(), flag(settings.covers))?;
         db.set_setting(Feature::ArtistInfo.key(), flag(settings.artist_info))?;
         db.set_setting(Feature::ArtistPhotos.key(), flag(settings.artist_photos))?;
+        db.set_setting(Feature::Lyrics.key(), flag(settings.lyrics))?;
         db.set_setting(net::PROXY, proxy)?;
         db.set_setting(net::MIRROR, flag(settings.mirror))?;
         // The artists list shows Commons photos only while artist photos are on (ONL-5).
@@ -248,6 +252,7 @@ impl App {
             Feature::Covers => settings.covers,
             Feature::ArtistInfo => settings.artist_info,
             Feature::ArtistPhotos => settings.artist_photos,
+            Feature::Lyrics => settings.lyrics,
         };
         if !(settings.online && on) {
             return Err(NetError::Off);
@@ -385,6 +390,7 @@ pub(crate) mod tests {
             covers: true,
             artist_info: true,
             artist_photos: true,
+            lyrics: true,
             proxy: proxy.to_owned(),
             mirror: false,
         };

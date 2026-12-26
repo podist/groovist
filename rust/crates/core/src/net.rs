@@ -37,6 +37,8 @@ pub enum Feature {
     ArtistInfo,
     /// An artist's photo from Wikimedia Commons (ONL-5).
     ArtistPhotos,
+    /// The playing song's lyrics from LRCLIB, while lyrics are shown (ONL-11).
+    Lyrics,
 }
 
 impl Feature {
@@ -48,6 +50,7 @@ impl Feature {
             Self::Covers => "online_covers",
             Self::ArtistInfo => "online_artists",
             Self::ArtistPhotos => "online_photos",
+            Self::Lyrics => "online_lyrics",
         }
     }
 
@@ -74,6 +77,7 @@ impl Feature {
                 host,
                 "commons.wikimedia.org" | "upload.wikimedia.org" | "thumb.wikimedia.org"
             ),
+            Self::Lyrics => host == crate::lyrics::LRCLIB,
         }
     }
 }
@@ -201,7 +205,7 @@ mod tests {
 
     #[test]
     fn each_feature_asks_only_its_hosts() {
-        use Feature::{AlbumLookups, ArtistInfo, ArtistPhotos, Covers};
+        use Feature::{AlbumLookups, ArtistInfo, ArtistPhotos, Covers, Lyrics};
         assert!(AlbumLookups.allows("musicbrainz.org", false));
         assert!(!AlbumLookups.allows("mb.videolan.org", false), "not picked");
         assert!(AlbumLookups.allows("mb.videolan.org", true));
@@ -227,7 +231,11 @@ mod tests {
         assert!(ArtistPhotos.allows("thumb.wikimedia.org", false));
         assert!(ArtistPhotos.allows("upload.wikimedia.org", false));
         assert!(!ArtistPhotos.allows("en.wikipedia.org", false));
-        let keys = [AlbumLookups, Covers, ArtistInfo, ArtistPhotos].map(Feature::key);
+        assert!(Lyrics.allows("lrclib.net", false));
+        assert!(!Lyrics.allows("www.lrclib.net", false));
+        assert!(!Lyrics.allows("musicbrainz.org", false));
+        assert!(!AlbumLookups.allows("lrclib.net", false));
+        let keys = [AlbumLookups, Covers, ArtistInfo, ArtistPhotos, Lyrics].map(Feature::key);
         assert!(keys.iter().enumerate().all(|(i, k)| !keys[..i].contains(k)));
     }
 
