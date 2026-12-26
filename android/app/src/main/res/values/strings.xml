@@ -140,7 +140,7 @@
     <string name="data_too_new">a newer groovist made that file: update groovist first</string>
     <!-- First run and restore (BAK-4, BAK-5). -->
     <string name="setup_title">music folders</string>
-    <string name="setup_first_run">pick the folders your music is in; albums come from the tags, not the folder layout</string>
+    <string name="setup_first_run">pick the folders your music is in; albums come from the tags, whatever the folder layout</string>
     <string name="setup_restored">library restored: pick your music folders again to reconnect it</string>
     <string name="setup_connected">connected</string>
     <string name="setup_pick">pick a folder</string>
@@ -166,7 +166,7 @@
     <string name="playlist_rename">rename</string>
     <string name="playlist_delete">delete</string>
     <string name="playlist_delete_confirm">delete “%s”?</string>
-    <string name="playlist_empty">empty: add albums or songs from their pages</string>
+    <string name="playlist_empty">nothing to play: add albums or songs from their pages</string>
     <string name="playlist_gone">this playlist was deleted</string>
     <string name="entry_missing">file not found</string>
     <plurals name="playlist_items">
@@ -258,7 +258,7 @@
     <string name="tag_from_path">%1$s · from the file\'s path</string>
     <string name="tag_in_file">in the file: %1$s</string>
     <string name="tag_not_in_file">not in the file</string>
-    <string name="tag_path_note">from the file\'s path: the file has no tags</string>
+    <string name="tag_path_note">from the file\'s path: the file has no title, artist or album tags</string>
     <string name="health">library health</string>
     <string name="health_row">library health</string>
     <string name="health_row_value">missing years, art or track numbers; split albums</string>
@@ -307,7 +307,7 @@
     </plurals>
     <string name="write_access">groovist can\'t write to its folder</string>
     <string name="write_unsupported">this kind of file can\'t hold this field</string>
-    <string name="write_untagged">it has no tags yet, so the edit stays in groovist</string>
+    <string name="write_untagged">its title, artist and album come from its path, so the edit stays in groovist</string>
     <string name="tag_writing">writing to the files; playback waits until it\'s done</string>
     <string name="write_check">it didn\'t read back as written, so it was left unchanged</string>
     <string name="write_damaged">a write failed and the file couldn\'t be put back: check it</string>
@@ -495,8 +495,8 @@
         <item quantity="other">updated %d albums</item>
     </plurals>
     <plurals name="fix_all_skipped">
-        <item quantity="one">%d album wasn\'t updated: it changed, or MusicBrainz didn\'t answer</item>
-        <item quantity="other">%d albums weren\'t updated: they changed, or MusicBrainz didn\'t answer</item>
+        <item quantity="one">%d album wasn\'t updated: it changed, or couldn\'t be looked up</item>
+        <item quantity="other">%d albums weren\'t updated: they changed, or couldn\'t be looked up</item>
     </plurals>
     <string name="fix_asking">asking MusicBrainz…</string>
     <string name="fix_none">MusicBrainz found no releases by that name</string>
