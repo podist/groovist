@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,9 +54,11 @@ import io.github.groovist.app.core.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The one activity: the library pivot (design notes, "Library pivot"). */
 class MainActivity : ComponentActivity() {
@@ -306,7 +309,19 @@ private fun Home(
     }
     // Closed any other way (back, the cog again later), settings opens at the top next time.
     LaunchedEffect(settings) { if (!settings && settingsUnder < 0) settingsScroll.scrollTo(0) }
+    // Where settings was when a page opened from it: put back once settings is tall enough again
+    // (rows loaded off the main thread, like the crash reports, arrive a frame or more late).
+    var settingsRestore by rememberSaveable { mutableIntStateOf(-1) }
+    LaunchedEffect(settings) {
+        val at = settingsRestore
+        if (settings && at >= 0) {
+            withTimeoutOrNull(RESTORE_WAIT_MS) { snapshotFlow { settingsScroll.maxValue }.first { it >= at } }
+            settingsScroll.scrollTo(at)
+            settingsRestore = -1
+        }
+    }
     val fromSettings = { s: Screen ->
+        settingsRestore = settingsScroll.value
         settingsUnder = stack.size
         settings = false
         push(s)
@@ -536,3 +551,6 @@ private const val PAGES = 3
 
 /** Room above and below the foot's buttons, so they sit clear of the list and the mini player. */
 private val COG_GAP = 12.dp
+
+/** How long back to settings waits for its rows before putting the scroll back anyway. */
+private const val RESTORE_WAIT_MS = 1_000L
