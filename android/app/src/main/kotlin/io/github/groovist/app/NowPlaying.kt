@@ -3,6 +3,7 @@
 // and Sheet.kt (relicensed MIT with the rest of its look; see the roadmap).
 package io.github.groovist.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,7 +28,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -191,8 +194,8 @@ fun NowPlayingScreen(
     val details = produceTrackFormat(core, track.id)
     val path = signalPath(core, player) { it == track.id }
     var menu by remember { mutableStateOf(false) }
-    // Opened by a long press on the art: rising from the bottom, within the thumb's reach.
-    var menuLow by remember { mutableStateOf(false) }
+    // The `⋮` actions in the art's place, from a long press on the art or lyrics: in the thumb's reach.
+    var artActions by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Scrub?>(null) }
     // The waveform in place of the seek line (PLY-13), shown or hidden from `⋮` and kept.
     var waveform by remember { mutableStateOf(false) }
@@ -219,6 +222,31 @@ fun NowPlayingScreen(
     // `now playing · queue` (the user's choice): the queue is part of the player. Opens on now
     // playing every time.
     val pivot = rememberPivotState(PLAYER_PAGES, 0)
+    // Off now playing's page, the art's actions close: back then closes the sheet, as it looks it should.
+    val page = pivot.pivotPage(PLAYER_PAGES)
+    LaunchedEffect(page) { if (page != 0) artActions = false }
+    BackHandler(enabled = artActions && page == 0) { artActions = false }
+    val actions: List<Pair<String, () -> Unit>> =
+        listOf(
+            stringResource(R.string.action_next_album) to controls.nextAlbum,
+            stringResource(if (waveform) R.string.action_hide_waveform else R.string.action_show_waveform) to {
+                waveform = !waveform
+                // Off the main thread; quick toggles race, so the last one wins.
+                scope.launch(Dispatchers.IO) {
+                    settingWrites.withLock {
+                        runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) SHOWN else HIDDEN) }
+                    }
+                }
+            },
+            stringResource(if (lyrics) R.string.action_show_cover else R.string.action_show_lyrics) to {
+                lyrics = !lyrics
+                scope.launch(Dispatchers.IO) {
+                    settingWrites.withLock {
+                        runCatching { core.setSetting(LYRICS_KEY, if (lyrics) SHOWN else HIDDEN) }
+                    }
+                }
+            },
+        )
     val labels = listOf(stringResource(R.string.now_playing_page), stringResource(R.string.now_playing_queue))
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -227,10 +255,7 @@ fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin / 2), verticalAlignment = Alignment.CenterVertically) {
                 ShrinkButton(close)
                 Spacer(Modifier.weight(1f))
-                MoreButton(Modifier) {
-                    menuLow = false
-                    menu = true
-                }
+                MoreButton(Modifier) { menu = true }
             }
             PivotScreen(labels, pivot, Modifier.fillMaxWidth().weight(1f), header = Type.header, reflection = false) { p ->
                 if (p.mod(PLAYER_PAGES) == 1) {
@@ -252,24 +277,28 @@ fun NowPlayingScreen(
                                     modifier = Modifier.padding(start = Space.margin).clearAndSetSemantics {},
                                 )
                                 if (lyrics) {
-                                    // A long press opens the `⋮` menu, as on the art.
-                                    LyricsPane(
-                                        core,
-                                        track.id,
-                                        now.positionMs,
-                                        Modifier
-                                            .weight(1f)
-                                            .fillMaxWidth()
-                                            .pointerInput(Unit) {
-                                                detectTapGestures(onLongPress = {
-                                                    menuLow = true
-                                                    menu = true
-                                                })
-                                            },
-                                    )
+                                    // A long press shows the `⋮` actions in its place, as on the art. The pane
+                                    // stays, hidden under them, so closing them doesn't look the lyrics up again.
+                                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                                        LyricsPane(
+                                            core,
+                                            track.id,
+                                            now.positionMs,
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer { alpha = if (artActions) 0f else 1f }
+                                                .then(if (artActions) Modifier.clearAndSetSemantics {} else Modifier)
+                                                .pointerInput(Unit) {
+                                                    detectTapGestures(onLongPress = { artActions = true })
+                                                },
+                                        )
+                                        if (artActions) ArtActions(actions, Modifier.matchParentSize()) { artActions = false }
+                                    }
+                                } else if (artActions) {
+                                    ArtActions(actions, Modifier.weight(1f).fillMaxWidth()) { artActions = false }
                                 } else {
                                     // Centred, standing on its reflection. A double tap plays or pauses; a long
-                                    // press opens the `⋮` menu.
+                                    // press shows the `⋮` actions in its place.
                                     val current by rememberUpdatedState(now)
                                     BoxWithConstraints(
                                         Modifier
@@ -286,10 +315,7 @@ fun NowPlayingScreen(
                                                 .pointerInput(controls) {
                                                     detectTapGestures(
                                                         onDoubleTap = { toggle(current, controls) },
-                                                        onLongPress = {
-                                                            menuLow = true
-                                                            menu = true
-                                                        },
+                                                        onLongPress = { artActions = true },
                                                     )
                                                 },
                                         ) {
@@ -408,31 +434,7 @@ fun NowPlayingScreen(
                 }
             }
         }
-        if (menu) {
-            Menu(
-                listOf(
-                    stringResource(R.string.action_next_album) to controls.nextAlbum,
-                    stringResource(if (waveform) R.string.action_hide_waveform else R.string.action_show_waveform) to {
-                        waveform = !waveform
-                        // Off the main thread; quick toggles race, so the last one wins.
-                        scope.launch(Dispatchers.IO) {
-                            settingWrites.withLock {
-                                runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) SHOWN else HIDDEN) }
-                            }
-                        }
-                    },
-                    stringResource(if (lyrics) R.string.action_show_cover else R.string.action_show_lyrics) to {
-                        lyrics = !lyrics
-                        scope.launch(Dispatchers.IO) {
-                            settingWrites.withLock {
-                                runCatching { core.setSetting(LYRICS_KEY, if (lyrics) SHOWN else HIDDEN) }
-                            }
-                        }
-                    },
-                ),
-                up = menuLow,
-            ) { menu = false }
-        }
+        if (menu) Menu(actions) { menu = false }
     }
 }
 
@@ -512,6 +514,42 @@ internal fun Menu(
                         }.padding(horizontal = Space.margin),
                     contentAlignment = Alignment.CenterStart,
                 ) { BasicText(label, style = Type.item) }
+            }
+        }
+    }
+}
+
+/**
+ * The `⋮` actions as text buttons in the art's place. Each closes them, as does a tap off them or back.
+ */
+@Composable
+private fun ArtActions(
+    actions: List<Pair<String, () -> Unit>>,
+    modifier: Modifier,
+    dismiss: () -> Unit,
+) {
+    // Centred when they fit; scrolling when the space is short (a large font or a long title).
+    BoxWithConstraints(modifier.pointerInput(Unit) { detectTapGestures { dismiss() } }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(horizontal = Space.margin),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            for ((label, act) in actions) {
+                Box(
+                    Modifier
+                        .heightIn(min = Space.touch)
+                        .semantics { role = Role.Button }
+                        .tiltPressable {
+                            act()
+                            dismiss()
+                        }.padding(horizontal = Space.margin),
+                    contentAlignment = Alignment.Center,
+                ) { BasicText(label, style = Type.title) }
             }
         }
     }
