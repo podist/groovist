@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, DbError};
 use crate::library::{fold, title_or_file_name};
-use crate::queue::{BlockKind, NewBlock};
+use crate::queue::{BlockKind, NewBlock, Part};
 use crate::queue_store::{AlbumKey, Ref, album_tracks, drop_unreferenced, int, track_ref};
 
 /// Something to add to a playlist (PLS-3).
@@ -294,13 +294,19 @@ impl Db {
     }
 
     /// Playlist `id` as one block (QUE-4): its entries in order, or shuffled from `seed`
-    /// (QUE-6), each album whole and in track order. A shuffle orders entries by a hash of
-    /// the seed and each entry, so an edit to the playlist leaves the others' order alone. Missing entries are left out. `None`
-    /// if there's no such playlist; it may have no tracks.
+    /// (QUE-6), each album whole and in track order; only those in `part`. A shuffle orders
+    /// entries by a hash of the seed and each entry, so an edit to the playlist leaves the
+    /// others' order alone. Missing entries are left out. `None` if there's no such playlist;
+    /// it may have no tracks.
     ///
     /// # Errors
     /// If SQLite fails.
-    pub fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, DbError> {
+    pub fn playlist_block(
+        &self,
+        id: i64,
+        seed: Option<u64>,
+        part: Part,
+    ) -> Result<Option<NewBlock>, DbError> {
         if self.playlist_name(id)?.is_none() {
             return Ok(None);
         }
@@ -311,11 +317,13 @@ impl Db {
         if let Some(seed) = seed {
             found.sort_by_key(|&(entry, _)| mix(seed, entry));
         }
-        let found = found.into_iter().map(|(_, f)| f);
-        let (mut tracks, mut albums, mut starts) = (Vec::new(), Vec::new(), Vec::new());
-        for f in found {
+        found.retain(|&(entry, _)| part.holds(entry));
+        let (mut tracks, mut albums, mut starts, mut entries) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (entry, f) in found {
             if !matches!(f, Found::Missing) {
                 starts.push(tracks.len());
+                entries.push(entry);
             }
             match f {
                 Found::Album(album) => {
@@ -334,8 +342,10 @@ impl Db {
             kind: BlockKind::Playlist {
                 id,
                 seed,
+                part,
                 albums,
                 starts,
+                entries,
             },
             tracks,
         }))
@@ -641,7 +651,11 @@ mod tests {
         db.delete_playlist(c).unwrap();
         assert_eq!(db.playlists().unwrap().len(), 1);
         assert!(db.playlist_page(a).unwrap().is_none());
-        assert!(db.playlist_block(a, None).unwrap().is_none());
+        assert!(
+            db.playlist_block(a, None, Part::default())
+                .unwrap()
+                .is_none()
+        );
         // Its entries' references went with it.
         let refs: i64 = db
             .conn
@@ -688,7 +702,10 @@ mod tests {
         let row = &db.playlists().unwrap()[0];
         assert_eq!((row.items, row.duration_ms), (3, 6000));
         // One block: album entries whole, in track order, with album gain.
-        let block = db.playlist_block(p, None).unwrap().unwrap();
+        let block = db
+            .playlist_block(p, None, Part::default())
+            .unwrap()
+            .unwrap();
         let t = |path: &str| track(&db, path);
         assert_eq!(
             block.tracks,
@@ -706,12 +723,15 @@ mod tests {
             BlockKind::Playlist {
                 id: p,
                 seed: None,
+                part: Part::default(),
                 albums: vec![false, true, true, true, true, true],
                 starts: vec![0, 1, 4],
+                entries: page.entries.iter().map(|e| e.id).collect(),
             }
         );
         // Where each entry starts; none for one not in the playlist.
         let ids: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
+
         let starts: Vec<Option<usize>> = ids
             .iter()
             .map(|&e| db.playlist_start(p, e).unwrap())
@@ -719,7 +739,10 @@ mod tests {
         assert_eq!(starts, [Some(0), Some(1), Some(4)]);
         assert_eq!(db.playlist_start(p, -1).unwrap(), None);
         // Shuffled entries: each album still whole and in order.
-        let shuffled = db.playlist_block(p, Some(3)).unwrap().unwrap();
+        let shuffled = db
+            .playlist_block(p, Some(3), Part::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(shuffled.tracks.len(), 6);
         let i = shuffled
             .tracks
@@ -740,7 +763,77 @@ mod tests {
             .find(|&k| want[k] == two2 && (k == 0 || want[k - 1] != two1))
             .unwrap();
         want.remove(solo);
-        assert_eq!(db.playlist_block(p, Some(3)).unwrap().unwrap().tracks, want);
+        assert_eq!(
+            db.playlist_block(p, Some(3), Part::default())
+                .unwrap()
+                .unwrap()
+                .tracks,
+            want
+        );
+    }
+
+    #[test]
+    fn a_part_of_a_playlist_holds_only_its_entries() {
+        let mut db = library();
+        let p = db.create_playlist("p", 1).unwrap();
+        let (one, two) = (album(&db, "One"), album(&db, "Two"));
+        db.add_to_playlist(
+            p,
+            &[
+                Item::Track(track(&db, "Two/2.flac")),
+                Item::Album(one),
+                Item::Album(two),
+            ],
+        )
+        .unwrap();
+        let ids: Vec<i64> = db
+            .playlist_page(p)
+            .unwrap()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let t = |path: &str| track(&db, path);
+        let part = |part| db.playlist_block(p, None, part).unwrap().unwrap();
+        let middle = part(Part::Only(vec![ids[1]]));
+        assert_eq!(
+            middle.tracks,
+            [t("One/1.flac"), t("One/2.flac"), t("One/3.flac")]
+        );
+        let BlockKind::Playlist {
+            starts, entries, ..
+        } = middle.kind
+        else {
+            panic!("a playlist")
+        };
+        assert_eq!((starts, entries), (vec![0], vec![ids[1]]));
+        assert_eq!(
+            part(Part::Except(vec![ids[0], ids[1]])).tracks,
+            [t("Two/1.flac"), t("Two/2.flac")]
+        );
+        // Every entry gone: no tracks.
+        assert_eq!(part(Part::Only(vec![-1])).tracks, [] as [i64; 0]);
+    }
+
+    #[test]
+    fn a_removed_entrys_id_is_never_given_again() {
+        let mut db = library();
+        let p = db.create_playlist("p", 1).unwrap();
+        let add = |db: &mut Db| {
+            db.add_to_playlist(p, &[Item::Track(track(db, "One/1.flac"))])
+                .unwrap();
+            db.playlist_page(p)
+                .unwrap()
+                .unwrap()
+                .entries
+                .last()
+                .unwrap()
+                .id
+        };
+        let first = add(&mut db);
+        db.remove_entries(p, &[first]).unwrap();
+        assert!(add(&mut db) > first);
     }
 
     #[test]
@@ -797,7 +890,10 @@ mod tests {
         assert_eq!((e[0].title.as_str(), e[0].artist.as_str()), ("Two", "Band"));
         assert_eq!((e[1].title.as_str(), e[1].is_album), ("t1", false));
         assert_eq!(
-            db.playlist_block(p, None).unwrap().unwrap().tracks,
+            db.playlist_block(p, None, Part::default())
+                .unwrap()
+                .unwrap()
+                .tracks,
             Vec::<i64>::new()
         );
         let row = &db.playlists().unwrap()[0];
@@ -833,7 +929,10 @@ mod tests {
             ],
         );
         db.regroup().unwrap();
-        let block = db.playlist_block(p, None).unwrap().unwrap();
+        let block = db
+            .playlist_block(p, None, Part::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(block.tracks.len(), 3);
         assert_eq!(*block.tracks.last().unwrap(), track(&db, "Two/3.flac"));
     }
