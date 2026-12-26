@@ -247,9 +247,19 @@ fun NowPlayingScreen(
                                     modifier = Modifier.padding(start = Space.margin).clearAndSetSemantics {},
                                 )
                                 if (lyrics) {
-                                    LyricsPane(core, track.id, now.positionMs, Modifier.weight(1f).fillMaxWidth())
+                                    // A long press opens the `⋮` menu, as on the art.
+                                    LyricsPane(
+                                        core,
+                                        track.id,
+                                        now.positionMs,
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) },
+                                    )
                                 } else {
-                                    // Centred, standing on its reflection. A double tap plays or pauses.
+                                    // Centred, standing on its reflection. A double tap plays or pauses; a long
+                                    // press opens the `⋮` menu.
                                     val current by rememberUpdatedState(now)
                                     BoxWithConstraints(
                                         Modifier
@@ -263,7 +273,12 @@ fun NowPlayingScreen(
                                         Column(
                                             Modifier
                                                 .clearAndSetSemantics {}
-                                                .pointerInput(controls) { detectTapGestures(onDoubleTap = { toggle(current, controls) }) },
+                                                .pointerInput(controls) {
+                                                    detectTapGestures(
+                                                        onDoubleTap = { toggle(current, controls) },
+                                                        onLongPress = { menu = true },
+                                                    )
+                                                },
                                         ) {
                                             // The morph draws it while the sheet moves; once it's gone (the
                                             // queue page on screen) nothing flies to it.
