@@ -83,8 +83,9 @@ impl App {
         let body = match self.get(Feature::Lyrics, &url, refresh) {
             Ok(body) => body,
             Err(NetError::Off) => return Ok(TrackLyrics::Nothing { asked: false }),
-            // Kept as an empty answer, so the song isn't asked about again.
-            Err(NetError::Status { code: 404 }) => {
+            // Kept as an empty answer, so the song isn't asked about again (400: LRCLIB
+            // can't take the question, which asking again won't change).
+            Err(NetError::Status { code: 400 | 404 }) => {
                 self.db()
                     .cache(&url, &[], now_ms())
                     .map_err(AppError::from)?;

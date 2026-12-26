@@ -1316,8 +1316,8 @@ impl App {
         }
     }
 
-    /// [`App::scan_file`] for a `.lrc` file: its text stored, as UTF-8 (a bad byte replaced),
-    /// unless it's too long to be lyrics.
+    /// [`App::scan_file`] for a `.lrc` file: its text stored (UTF-8, or UTF-16 with a byte
+    /// order mark), unless it's too long to be lyrics.
     fn scan_lyrics(&self, folder: &str, entry: &scan::Entry, file: File) -> Result<bool, AppError> {
         use groovist_core::lyrics::MAX_FILE;
         let mut bytes = Vec::new();
@@ -1329,7 +1329,7 @@ impl App {
             db.store_unreadable(folder, entry)?;
             return Ok(false);
         }
-        db.store_lyrics_file(folder, entry, &String::from_utf8_lossy(&bytes))?;
+        db.store_lyrics_file(folder, entry, &groovist_core::lyrics::decode(&bytes))?;
         Ok(true)
     }
 

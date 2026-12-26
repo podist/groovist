@@ -38,8 +38,10 @@ pub struct Lyrics {
 /// plain. `None` if there are none.
 #[must_use]
 pub fn parse(text: &str) -> Option<Lyrics> {
+    // A byte order mark would hide the first line's stamp.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut offset: i64 = 0;
-    let mut timed: Vec<Line> = Vec::new();
+    let mut stamped: Vec<(i64, String)> = Vec::new();
     for line in text.lines() {
         let mut rest = line.trim();
         let mut stamps = Vec::new();
@@ -48,21 +50,22 @@ pub fn parse(text: &str) -> Option<Lyrics> {
             rest = after.trim_start();
         }
         if stamps.is_empty() {
-            // `[offset:+250]`: the lyrics show that much sooner.
+            // `[offset:+250]`, anywhere in the file: every line shows that much sooner.
             if let Some(value) = tag(rest, "offset") {
                 offset = value.trim().parse().unwrap_or(0);
             }
             continue;
         }
         let words = without_word_stamps(rest);
-        for ms in stamps {
-            let at = (ms - offset).clamp(0, i64::from(u32::MAX));
-            timed.push(Line {
-                at_ms: u32::try_from(at).unwrap_or(u32::MAX),
-                text: words.clone(),
-            });
-        }
+        stamped.extend(stamps.into_iter().map(|ms| (ms, words.clone())));
     }
+    let mut timed: Vec<Line> = stamped
+        .into_iter()
+        .map(|(ms, text)| Line {
+            at_ms: u32::try_from((ms - offset).clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX),
+            text,
+        })
+        .collect();
     if !timed.is_empty() {
         // Lines with several stamps repeat out of order; the order in the file breaks ties.
         timed.sort_by_key(|l| l.at_ms);
@@ -88,6 +91,21 @@ pub fn parse(text: &str) -> Option<Lyrics> {
             })
             .collect(),
     })
+}
+
+/// A lyrics file's text: UTF-16 if it starts with a UTF-16 byte order mark, else UTF-8 (a bad
+/// byte replaced).
+#[must_use]
+pub fn decode(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], from: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| from(*c)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 /// A leading `[mm:ss]`, `[mm:ss.x]` to `[mm:ss.xxx]` (or `:` before the fraction): its time
@@ -384,6 +402,32 @@ mod tests {
         // Before the song starts is the start.
         let l = parse("[offset:1000]\n[00:00.20]a").unwrap();
         assert_eq!(lines(&l), [(0, "a")]);
+    }
+
+    #[test]
+    fn an_offset_anywhere_moves_every_line_and_a_bom_hides_nothing() {
+        let l = parse("\u{feff}[00:01.00]a\n[offset:+300]\n[00:02.00]b").unwrap();
+        assert_eq!(lines(&l), [(700, "a"), (1700, "b")]);
+    }
+
+    #[test]
+    fn lyrics_files_decode_from_utf8_and_utf16() {
+        assert_eq!(decode(b"[00:01]a\xff"), "[00:01]a\u{fffd}");
+        let le: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("[00:01]é".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        assert_eq!(decode(&le), "[00:01]é");
+        let be: Vec<u8> = [0xFE, 0xFF]
+            .into_iter()
+            .chain("[00:01]é".encode_utf16().flat_map(u16::to_be_bytes))
+            .collect();
+        assert_eq!(decode(&be), "[00:01]é");
+        // The UTF-8 mark stays for `parse` to drop.
+        assert_eq!(
+            parse(&decode(b"\xef\xbb\xbf[00:01]a")).unwrap().lines[0].at_ms,
+            1000
+        );
     }
 
     #[test]

@@ -55,8 +55,9 @@ internal fun LyricsPane(
             withContext(Dispatchers.IO) {
                 try {
                     core.lyrics(trackId, searches > 0)
-                } catch (_: NetException) {
-                    TrackLyrics.Unreachable
+                } catch (e: NetException) {
+                    // The library failing isn't LRCLIB's fault: say only that there are none.
+                    if (e is NetException.App) TrackLyrics.Nothing(false) else TrackLyrics.Unreachable
                 }
             }
     }

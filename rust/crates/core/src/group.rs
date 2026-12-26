@@ -534,7 +534,7 @@ fn old_ids(tx: &rusqlite::Transaction) -> Result<OldIds, DbError> {
 /// the library commits without waiting on the disk (db.rs) while the folder list does, so a
 /// power cut can bring them back, and no scan would ever drop them again.
 fn forget_unpicked(tx: &rusqlite::Transaction) -> Result<(), DbError> {
-    for table in ["track", "unreadable", "image"] {
+    for table in ["track", "unreadable", "image", "lyrics_file"] {
         tx.execute(
             &format!(
                 "DELETE FROM library.{table} WHERE folder NOT IN (SELECT doc_id FROM main.folder)"

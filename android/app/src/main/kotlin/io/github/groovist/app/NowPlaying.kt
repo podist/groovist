@@ -195,7 +195,7 @@ fun NowPlayingScreen(
     // The waveform in place of the seek line (PLY-13), shown or hidden from `⋮` and kept.
     var waveform by remember { mutableStateOf(false) }
     LaunchedEffect(core, LocalImports.current) {
-        waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == WAVEFORM_SHOWN }
+        waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == SHOWN }
     }
     // Decoded in Rust once a track (a while for a long one): the line until then.
     val peaks by produceState<List<Float>?>(null, track.id, waveform) {
@@ -211,7 +211,7 @@ fun NowPlayingScreen(
     // The lyrics in place of the art (PLY-14), shown or hidden from `⋮` and kept.
     var lyrics by remember { mutableStateOf(false) }
     LaunchedEffect(core, LocalImports.current) {
-        lyrics = withContext(Dispatchers.IO) { runCatching { core.setting(LYRICS_KEY) }.getOrNull() == WAVEFORM_SHOWN }
+        lyrics = withContext(Dispatchers.IO) { runCatching { core.setting(LYRICS_KEY) }.getOrNull() == SHOWN }
     }
     val scope = rememberCoroutineScope()
     // `now playing · queue` (the user's choice): the queue is part of the player. Opens on now
@@ -389,7 +389,7 @@ fun NowPlayingScreen(
                         // Off the main thread; quick toggles race, so the last one wins.
                         scope.launch(Dispatchers.IO) {
                             settingWrites.withLock {
-                                runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) WAVEFORM_SHOWN else WAVEFORM_HIDDEN) }
+                                runCatching { core.setSetting(WAVEFORM_KEY, if (waveform) SHOWN else HIDDEN) }
                             }
                         }
                     },
@@ -397,7 +397,7 @@ fun NowPlayingScreen(
                         lyrics = !lyrics
                         scope.launch(Dispatchers.IO) {
                             settingWrites.withLock {
-                                runCatching { core.setSetting(LYRICS_KEY, if (lyrics) WAVEFORM_SHOWN else WAVEFORM_HIDDEN) }
+                                runCatching { core.setSetting(LYRICS_KEY, if (lyrics) SHOWN else HIDDEN) }
                             }
                         }
                     },
@@ -601,8 +601,10 @@ private fun SeekBar(
 
 private const val WAVEFORM_KEY = "waveform"
 private const val LYRICS_KEY = "lyrics"
-private const val WAVEFORM_SHOWN = "shown"
-private const val WAVEFORM_HIDDEN = "hidden"
+
+/** A kept toggle's values: the waveform's and the lyrics'. */
+private const val SHOWN = "shown"
+private const val HIDDEN = "hidden"
 
 /** The waveform's bars across the seek bar. */
 private const val WAVE_BINS = 120u

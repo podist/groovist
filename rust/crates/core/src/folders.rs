@@ -59,6 +59,10 @@ impl Db {
         tx.execute("DELETE FROM library.track WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM library.unreadable WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM library.image WHERE folder = ?1", [doc_id])?;
+        tx.execute(
+            "DELETE FROM library.lyrics_file WHERE folder = ?1",
+            [doc_id],
+        )?;
         tx.execute("DELETE FROM library.document WHERE folder = ?1", [doc_id])?;
         tx.execute("DELETE FROM folder WHERE doc_id = ?1", [doc_id])?;
         tx.commit()?;
@@ -138,6 +142,15 @@ mod tests {
                 &[1; 16],
             )
             .unwrap();
+            db.store_lyrics_file(
+                f,
+                &Entry {
+                    rel_path: "1.lrc".into(),
+                    ..e.clone()
+                },
+                "[00:01]x",
+            )
+            .unwrap();
         }
         // The folder's removal reached the disk, its files' didn't.
         db.conn
@@ -148,14 +161,15 @@ mod tests {
             .conn
             .prepare(
                 "SELECT folder FROM library.track UNION ALL SELECT folder FROM library.unreadable
-                 UNION ALL SELECT folder FROM library.image",
+                 UNION ALL SELECT folder FROM library.image
+                 UNION ALL SELECT folder FROM library.lyrics_file",
             )
             .unwrap()
             .query_map([], |r| r.get(0))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(left, ["g", "g", "g"]);
+        assert_eq!(left, ["g", "g", "g", "g"]);
         assert_eq!(
             db.albums(crate::library::AlbumSort::Year, false)
                 .unwrap()
@@ -202,19 +216,26 @@ mod tests {
         };
         db.store_image("f", &cover, &[1; 16]).unwrap();
         db.store_image("g", &cover, &[2; 16]).unwrap();
+        let lyrics = Entry {
+            rel_path: "1.lrc".into(),
+            ..e.clone()
+        };
+        db.store_lyrics_file("f", &lyrics, "x").unwrap();
+        db.store_lyrics_file("g", &lyrics, "x").unwrap();
         db.remove_folder("f").unwrap();
         assert_eq!(db.folders().unwrap(), [folder("g", "content://g")]);
         let left: Vec<String> = db
             .conn
             .prepare(
                 "SELECT folder FROM library.track UNION ALL SELECT folder FROM library.unreadable
-                 UNION ALL SELECT folder FROM library.image",
+                 UNION ALL SELECT folder FROM library.image
+                 UNION ALL SELECT folder FROM library.lyrics_file",
             )
             .unwrap()
             .query_map([], |r| r.get(0))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(left, ["g", "g"]);
+        assert_eq!(left, ["g", "g", "g"]);
     }
 }
