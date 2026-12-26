@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -292,7 +293,22 @@ private fun Home(
     var saved by rememberSaveable { mutableStateOf("") }
     val stack = parseStack(saved)
     val push = { s: Screen -> saved = saveStack(stack + s) }
-    val pop = { saved = saveStack(stack.dropLast(1)) }
+    // A page opened from settings (health, the request log, update all, licences) goes over the
+    // library with settings closed; back to this depth opens settings again, where it was.
+    var settingsUnder by rememberSaveable { mutableIntStateOf(-1) }
+    val settingsScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+    val pop = {
+        saved = saveStack(stack.dropLast(1))
+        if (stack.size - 1 == settingsUnder) {
+            settingsUnder = -1
+            settings = true
+        }
+    }
+    val fromSettings = { s: Screen ->
+        settingsUnder = stack.size
+        settings = false
+        push(s)
+    }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
@@ -335,23 +351,12 @@ private fun Home(
                         stack,
                         push,
                         pop,
+                        settingsScroll,
                         { settings = true },
-                        {
-                            settings = false
-                            push(Screen.Health)
-                        },
-                        {
-                            settings = false
-                            push(Screen.RequestLog)
-                        },
-                        {
-                            settings = false
-                            push(Screen.FixAll)
-                        },
-                    ) {
-                        settings = false
-                        push(Screen.Licences)
-                    }
+                        { fromSettings(Screen.Health) },
+                        { fromSettings(Screen.RequestLog) },
+                        { fromSettings(Screen.FixAll) },
+                    ) { fromSettings(Screen.Licences) }
                 }
             }
             // The mini player's room, under every screen while something is queued.
@@ -438,6 +443,7 @@ private fun Screens(
     stack: List<Screen>,
     push: (Screen) -> Unit,
     pop: () -> Unit,
+    settingsScroll: ScrollState,
     openSettings: () -> Unit,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
@@ -478,7 +484,7 @@ private fun Screens(
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog, openFixAll, openLicences)
+        if (settings) SettingsScreen(crashDir, core, scanner, settingsScroll, openHealth, openRequestLog, openFixAll, openLicences)
     }
 }
 

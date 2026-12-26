@@ -11,6 +11,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -58,6 +59,8 @@ fun SettingsScreen(
     crashDir: String,
     core: App,
     scanner: Scanner,
+    // Kept by the caller, so back from a page opened here returns to the same place.
+    scroll: ScrollState,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
     openFixAll: () -> Unit,
@@ -72,7 +75,7 @@ fun SettingsScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
         ) {
             BasicText(stringResource(R.string.settings), style = Type.title)
