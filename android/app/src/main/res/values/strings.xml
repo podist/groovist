@@ -409,8 +409,8 @@
     <string name="settings_online">online</string>
     <string name="online_features">online features</string>
     <string name="online_about">allows groovist to make network requests, each one only when asked for</string>
-    <string name="state_on">on</string>
-    <string name="state_off">off</string>
+    <string name="setting_on">on</string>
+    <string name="setting_off">off</string>
     <string name="online_albums">album lookups</string>
     <string name="online_albums_sends">update album info sends the album artist and title, then a release ID, to %1$s</string>
     <string name="online_covers">cover art</string>

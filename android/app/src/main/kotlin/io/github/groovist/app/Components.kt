@@ -304,4 +304,4 @@ internal fun albumCaption(album: AlbumTile): String {
 
 /** "on" or "off", a toggle setting's state. */
 @Composable
-internal fun onOff(on: Boolean): String = stringResource(if (on) R.string.state_on else R.string.state_off)
+internal fun onOff(on: Boolean): String = stringResource(if (on) R.string.setting_on else R.string.setting_off)
