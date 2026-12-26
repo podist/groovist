@@ -9,7 +9,7 @@ Version 1.0 is an offline, album-first player for local files on Android phones 
 - **Must** = required for 1.0. **Should** = planned for 1.0, can slip to 1.1 without blocking the release.
 - IDs are stable: a requirement that is dropped keeps its ID, marked as dropped.
 - Each requirement is testable as written. Where a number is a proposed target rather than a decision, it says “target”.
-- Out of scope for 1.0: streaming, network shares, tablets and foldables as a designed layout, Wear OS, lyrics, scrobbling, and audio editing.
+- Out of scope for 1.0: streaming, network shares, tablets and foldables as a designed layout, Wear OS, scrobbling, and audio editing.
 
 ## Privacy and licensing
 
@@ -19,9 +19,9 @@ The app collects nothing, sends nothing without a user action, and is built only
 | --- | --- | --- |
 | PRV-1 | The app contains no analytics, crash reporting, advertising or attribution SDK, and no code that reports usage anywhere. | Must |
 | PRV-2 | With online features off (the default), the app makes no network requests at all. Verified by a network capture over a full test pass. | Must |
-| PRV-3 | With an online feature on, a request is made only in response to a user action on one album or artist, or to the user starting `update all album info` in settings, which looks up the albums with gaps and nothing else (the user's request, 2026-12-23). No other background or batch lookups. | Must |
+| PRV-3 | With an online feature on, a request is made only in response to a user action on one album or artist, or to the user starting `update all album info` in settings, which looks up the albums with gaps and nothing else (the user's request, 2026-12-23). Showing lyrics in now playing counts as an action on the song playing, and on each song that plays while they stay shown (PLY-14, the user's choice, 2026-12-25). No other background or batch lookups. | Must |
 | PRV-4 | Requests carry no account, API key, device ID or user identifier. MusicBrainz requests carry only the app’s User-Agent. | Must |
-| PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts, plus the Internet Archive (archive.org) for the cover images the Cover Art Archive redirects to, and VideoLAN's MusicBrainz mirror (mb.videolan.org) if the user picks it for MusicBrainz requests (album lookups and artist info). | Must |
+| PRV-5 | Online requests go only to MetaBrainz (MusicBrainz, Cover Art Archive, ListenBrainz) and Wikimedia (Wikidata, Wikipedia, Commons) hosts, plus the Internet Archive (archive.org) for the cover images the Cover Art Archive redirects to, VideoLAN's MusicBrainz mirror (mb.videolan.org) if the user picks it for MusicBrainz requests (album lookups and artist info), and LRCLIB (lrclib.net) for lyrics (PLY-14, the user's choice, 2026-12-25). | Must |
 | PRV-6 | A request log on the phone lists every request: time, host and what was asked. It is never sent anywhere. | Must |
 | PRV-7 | An optional proxy setting routes all requests through a local proxy such as Orbot. | Should |
 | PRV-8 | A build flavour without the INTERNET permission is published alongside the standard one. | Should |
@@ -99,6 +99,7 @@ Every supported file plays at its full bit depth and sample rate through the app
 | PLY-11 | The playing position and queue are restored after the app or phone restarts. A song shuffle is not: it lasts until the app closes, and playback restarts at the next queued album. | Must |
 | PLY-12 | Fine scrubbing in now playing: the seek bar can be moved precisely enough to find a passage to the second, for a musician or close listener studying a specific passage (the user’s idea, 2026-12-21). | Should |
 | PLY-13 | A waveform of the playing track in now playing, shown or hidden by a toggle, for finding a passage by eye (the user’s idea, 2026-12-21). | Should |
+| PLY-14 | Lyrics in now playing, in place of the art, shown or hidden by a toggle: the file's own (embedded in its tags, or a `.lrc` file beside it with the same name), else, with lyrics lookups on, LRCLIB's, looked up when shown. Time-synced lyrics follow the song, the current line highlighted; a tap on a line does nothing (the user's choices, 2026-12-25). | Should |
 
 ## Queue and shuffle
 
@@ -183,6 +184,7 @@ All online features are off by default and run only on a user action, under the 
 | ONL-8 | Every link shows its domain, and links on a built-in reseller and marketplace blocklist are never shown. | Must |
 | ONL-9 | `tour dates` opens the MusicBrainz ticketing link, shown only when there is one (not the homepage again: the user's report, 2026-12-24). No tour-date feed. | Should |
 | ONL-10 | Links open in the user’s default browser, not an in-app web view. | Must |
+| ONL-11 | Lyrics lookups ask LRCLIB for the playing song's lyrics by its title, artist, album and length, when lyrics are shown and the file has none (PLY-14). | Should |
 
 ## Accessibility and performance
 

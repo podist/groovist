@@ -99,6 +99,10 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 - [ ] Back in `artists`, those with no `artist.jpg` show their photo; turning `artist photos` off puts their covers back.
 - [ ] With `artist info` off, an artist's `about` shows only the album count, years and length, and settings › online › request log gains nothing.
 
+## Lyrics
+
+- [ ] Settings › online › lyrics on. Play a song from your library with no lyrics of its own, open now playing, `⋮` › `show lyrics`: they appear within a second or so; synced ones follow the song, the current line white, and scrolling by hand lets you look ahead until the next line. Skip to the next song: its lyrics follow. A song with lyrics in its tags shows those, with nothing in the request log for it. `show cover` brings the art back, and the choice survives closing the app.
+
 ## 1.0 accessibility
 
 - [ ] With TalkBack on, every screen added since M1 (now playing, queue, playlists, details, settings and its pages, update album info, an artist's `about`, search, selection) reads each control as what it is, and each text field by its heading ("search, edit box"). The emulator has no TalkBack; its accessibility tree passed on 2026-12-24 (ACC-1).

@@ -29,6 +29,7 @@ mod fix;
 mod fix_all;
 mod gain;
 mod health;
+mod lyrics;
 mod net;
 mod player;
 
@@ -1224,7 +1225,7 @@ impl App {
     }
 
     /// Takes the whole listing of the picked folder `folder` (its key): forgets
-    /// tracks no longer in it and returns the paths of the audio files to read, new or
+    /// tracks no longer in it and returns the paths of the audio and `.lrc` files to read, new or
     /// changed (LIB-3). Pass each to [`App::scan_file`].
     ///
     /// # Errors
@@ -1256,6 +1257,9 @@ impl App {
         let entry = scan::Entry::from(entry);
         if art::is_image(&entry.rel_path) {
             return self.scan_image(folder, &entry, borrow_file(fd)?);
+        }
+        if groovist_core::lyrics::is_lyrics_file(&entry.rel_path) {
+            return self.scan_lyrics(folder, &entry, borrow_file(fd)?);
         }
         let mut read = scan::read(borrow_file(fd)?);
         if let Ok(track) = &mut read {
@@ -1310,6 +1314,23 @@ impl App {
             track_count: a.track_count,
             duration_ms: a.duration_ms,
         }
+    }
+
+    /// [`App::scan_file`] for a `.lrc` file: its text stored, as UTF-8 (a bad byte replaced),
+    /// unless it's too long to be lyrics.
+    fn scan_lyrics(&self, folder: &str, entry: &scan::Entry, file: File) -> Result<bool, AppError> {
+        use groovist_core::lyrics::MAX_FILE;
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| AppError::Read(e.to_string()))?;
+        let mut db = self.db();
+        if bytes.len() as u64 > MAX_FILE {
+            db.store_unreadable(folder, entry)?;
+            return Ok(false);
+        }
+        db.store_lyrics_file(folder, entry, &String::from_utf8_lossy(&bytes))?;
+        Ok(true)
     }
 
     /// [`App::scan_file`] for a folder image: its thumbnail is made, then its hash stored.

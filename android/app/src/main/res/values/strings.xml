@@ -110,6 +110,14 @@
     <!-- The waveform toggle in now playing's ⋮ menu (PLY-13). -->
     <string name="action_show_waveform">show waveform</string>
     <string name="action_hide_waveform">hide waveform</string>
+    <string name="action_show_lyrics">show lyrics</string>
+    <string name="action_show_cover">show cover</string>
+    <string name="lyrics_asking">looking up lyrics…</string>
+    <string name="lyrics_none">no lyrics for this song</string>
+    <string name="lyrics_none_in_file">no lyrics in this file</string>
+    <string name="lyrics_instrumental">instrumental</string>
+    <string name="lyrics_unreachable">couldn\'t reach LRCLIB</string>
+    <string name="lyrics_from_lrclib">lyrics from LRCLIB</string>
     <string name="now_playing_more">more</string>
     <!-- Time left in the track. -->
     <string name="now_playing_left">−%1$s</string>
@@ -414,6 +422,8 @@
     <string name="online_artists_sends">for an artist\'s about page: sends the artist\'s MusicBrainz ID, or its name and an album title, to %1$s; then a Wikidata ID to Wikidata and an article title to Wikipedia</string>
     <string name="online_photos">artist photos</string>
     <string name="online_photos_sends">for an artist\'s about page: sends the photo\'s file name to Wikimedia Commons</string>
+    <string name="online_lyrics">lyrics</string>
+    <string name="online_lyrics_sends">while lyrics are shown, for a song with none of its own: sends its title, artist, album and length to LRCLIB</string>
     <string name="artist_unknown">MusicBrainz doesn\'t know this artist</string>
     <string name="artist_photo_credit">photo: %1$s · %2$s</string>
     <string name="artist_photo_by">photo: %1$s, on Wikimedia Commons</string>
@@ -534,4 +544,6 @@
     <string name="data_wikipedia_value">artist bios · CC BY-SA 4.0, named with each bio</string>
     <string name="data_commons">Wikimedia Commons</string>
     <string name="data_commons_value">artist photos · each photo\'s own licence, named under it</string>
+    <string name="data_lrclib">LRCLIB</string>
+    <string name="data_lrclib_value">lyrics · each song\'s belong to its copyright holders</string>
 </resources>

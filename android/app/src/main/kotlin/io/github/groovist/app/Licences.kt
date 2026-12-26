@@ -81,6 +81,7 @@ private val DATA =
         R.string.data_wikidata to R.string.data_wikidata_value,
         R.string.data_wikipedia to R.string.data_wikipedia_value,
         R.string.data_commons to R.string.data_commons_value,
+        R.string.data_lrclib to R.string.data_lrclib_value,
     )
 
 /** Settings › about › licences (OSS-1): the data, the typeface and every library, each with its licence. */
