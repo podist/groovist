@@ -140,7 +140,7 @@
     <string name="data_too_new">the file is from a newer version of groovist. Update groovist to import it.</string>
     <!-- First run and restore (BAK-4, BAK-5). -->
     <string name="setup_title">music folders</string>
-    <string name="setup_first_run">Choose the folders that contain music. groovist groups tracks into albums by their album and album artist tags, in any folder layout. A file without these tags is named from its file and folder names.</string>
+    <string name="setup_first_run">Choose the folders that contain music. groovist groups tracks into albums by their album tag and their album artist or artist tag, in any folder layout. A file with no title, artist or album tags is named from its file and folder names where they allow it.</string>
     <string name="setup_restored">The library was restored from a backup. Choose the music folders again to reconnect it to the files.</string>
     <string name="setup_connected">connected</string>
     <string name="setup_pick">choose a folder</string>
@@ -261,7 +261,7 @@
     <string name="tag_path_note">taken from the file’s path, because the file has no title, artist or album tags</string>
     <string name="health">library health</string>
     <string name="health_row">library health</string>
-    <string name="health_row_value">albums with no year, art or track numbers, and albums split in two</string>
+    <string name="health_row_value">albums with no year, art or track numbers, and split albums</string>
     <string name="health_checking">checking the library…</string>
     <string name="health_failed">the library check failed</string>
     <string name="health_review">review</string>
