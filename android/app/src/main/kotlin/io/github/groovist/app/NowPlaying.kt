@@ -191,6 +191,8 @@ fun NowPlayingScreen(
     val details = produceTrackFormat(core, track.id)
     val path = signalPath(core, player) { it == track.id }
     var menu by remember { mutableStateOf(false) }
+    // Opened by a long press on the art: rising from the bottom, within the thumb's reach.
+    var menuLow by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Scrub?>(null) }
     // The waveform in place of the seek line (PLY-13), shown or hidden from `⋮` and kept.
     var waveform by remember { mutableStateOf(false) }
@@ -225,7 +227,10 @@ fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin / 2), verticalAlignment = Alignment.CenterVertically) {
                 ShrinkButton(close)
                 Spacer(Modifier.weight(1f))
-                MoreButton(Modifier) { menu = true }
+                MoreButton(Modifier) {
+                    menuLow = false
+                    menu = true
+                }
             }
             PivotScreen(labels, pivot, Modifier.fillMaxWidth().weight(1f), header = Type.header, reflection = false) { p ->
                 if (p.mod(PLAYER_PAGES) == 1) {
@@ -247,9 +252,24 @@ fun NowPlayingScreen(
                                     modifier = Modifier.padding(start = Space.margin).clearAndSetSemantics {},
                                 )
                                 if (lyrics) {
-                                    LyricsPane(core, track.id, now.positionMs, Modifier.weight(1f).fillMaxWidth())
+                                    // A long press opens the `⋮` menu, as on the art.
+                                    LyricsPane(
+                                        core,
+                                        track.id,
+                                        now.positionMs,
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .pointerInput(Unit) {
+                                                detectTapGestures(onLongPress = {
+                                                    menuLow = true
+                                                    menu = true
+                                                })
+                                            },
+                                    )
                                 } else {
-                                    // Centred, standing on its reflection. A double tap plays or pauses.
+                                    // Centred, standing on its reflection. A double tap plays or pauses; a long
+                                    // press opens the `⋮` menu.
                                     val current by rememberUpdatedState(now)
                                     BoxWithConstraints(
                                         Modifier
@@ -263,7 +283,15 @@ fun NowPlayingScreen(
                                         Column(
                                             Modifier
                                                 .clearAndSetSemantics {}
-                                                .pointerInput(controls) { detectTapGestures(onDoubleTap = { toggle(current, controls) }) },
+                                                .pointerInput(controls) {
+                                                    detectTapGestures(
+                                                        onDoubleTap = { toggle(current, controls) },
+                                                        onLongPress = {
+                                                            menuLow = true
+                                                            menu = true
+                                                        },
+                                                    )
+                                                },
                                         ) {
                                             // The morph draws it while the sheet moves; once it's gone (the
                                             // queue page on screen) nothing flies to it.
@@ -402,6 +430,7 @@ fun NowPlayingScreen(
                         }
                     },
                 ),
+                up = menuLow,
             ) { menu = false }
         }
     }
