@@ -292,7 +292,24 @@ private fun Home(
     var saved by rememberSaveable { mutableStateOf("") }
     val stack = parseStack(saved)
     val push = { s: Screen -> saved = saveStack(stack + s) }
-    val pop = { saved = saveStack(stack.dropLast(1)) }
+    // A page opened from settings (health, the request log, update all, licences) goes over the
+    // library with settings closed but kept composed, unplaced, as the stack keeps its layers: back
+    // to this depth shows it again as it was. Closed any other way, it starts afresh next time.
+    var settingsUnder by rememberSaveable { mutableIntStateOf(-1) }
+    var settingsVisit by rememberSaveable { mutableIntStateOf(0) }
+    val pop = {
+        saved = saveStack(stack.dropLast(1))
+        if (settingsUnder >= 0 && stack.size - 1 == settingsUnder) {
+            settingsUnder = -1
+            settings = true
+        }
+    }
+    val fromSettings = { s: Screen ->
+        settingsUnder = stack.size
+        settingsVisit++
+        settings = false
+        push(s)
+    }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
@@ -335,23 +352,13 @@ private fun Home(
                         stack,
                         push,
                         pop,
+                        settingsUnder >= 0,
+                        settingsVisit,
                         { settings = true },
-                        {
-                            settings = false
-                            push(Screen.Health)
-                        },
-                        {
-                            settings = false
-                            push(Screen.RequestLog)
-                        },
-                        {
-                            settings = false
-                            push(Screen.FixAll)
-                        },
-                    ) {
-                        settings = false
-                        push(Screen.Licences)
-                    }
+                        { fromSettings(Screen.Health) },
+                        { fromSettings(Screen.RequestLog) },
+                        { fromSettings(Screen.FixAll) },
+                    ) { fromSettings(Screen.Licences) }
                 }
             }
             // The mini player's room, under every screen while something is queued.
@@ -438,6 +445,9 @@ private fun Screens(
     stack: List<Screen>,
     push: (Screen) -> Unit,
     pop: () -> Unit,
+    // Settings is closed under a page opened from it: kept composed, unplaced.
+    settingsKept: Boolean,
+    settingsVisit: Int,
     openSettings: () -> Unit,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
@@ -478,7 +488,11 @@ private fun Screens(
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog, openFixAll, openLicences)
+        if (settings || settingsKept) {
+            Box(Modifier.onlyIf(settings)) {
+                SettingsScreen(crashDir, core, scanner, settingsVisit, openHealth, openRequestLog, openFixAll, openLicences)
+            }
+        }
     }
 }
 
