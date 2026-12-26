@@ -65,7 +65,7 @@ Closes: LIB-1 to LIB-16, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
 
 - [ ] The full test library and the user’s own library group correctly in every folder layout, with every known edge case checked.
 - [ ] The scan and scroll targets are met, or the targets are revised with a reason. Measured 2026-12-21 on the emulator (API 31, release build) with libraries from `scripts/perf-library.py` (one second of silent FLAC per track, ten tracks an album, half the covers embedded): the first scan of 10,000 tracks takes 36 s (1.9 s listing, 34.4 s reading, 0.15 s grouping), down from 103 s once each stored track stopped waiting on the disk (`synchronous = NORMAL` on the WAL library); a rescan with nothing changed takes 1.8 s. With 50,000 tracks, cold start to a usable grid (Android's "Fully drawn", reported once the grid has its albums) takes 0.57 to 0.82 s over five runs. Scan phases go to logcat under the tag `groovist`. The 50,000-track first scan takes 7.4 min, 7.9 ms a file against 3.4 ms at 10,000; storing alone stays linear (0.1 ms a track up to 50,000 on the host), so the slowdown is on the device's side of reading; no target covers it. Still open: the emulator can't judge scrolling (it renders without a GPU; it does show no slow UI-thread frames and no slow bitmap uploads while flinging the 50,000-track grid), and the scan times need confirming on a real phone: both are on the physical-device checklist.
-- [ ] The grid look is signed off on a real phone in daylight.
+- [x] The grid look is signed off on a real phone in daylight. Signed off by the user 2026-12-26.
 
 ## M2 Playback engine
 
@@ -85,7 +85,7 @@ Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking resp
 
 - [x] Every file in the test set plays, and a bit-exact check of the decoded output matches a reference decoder. `scripts/test-set.sh` (2026-12-21) makes the set and checks it: FLAC and WAV at 16, 24 and 32 bits at every rate from 44.1 to 384 kHz, float WAV, AIFF and ALAC at 16 and 24 bits, MP3, AAC, Opus and Vorbis, each decoded as groovist plays it against ffmpeg. Every lossless file is bit-exact and every file decodes to its encoded length; the lossy ones are within 113 to 137 dB of ffmpeg (ffmpeg leaves Vorbis's end padding in; groovist follows the granule position). 32-bit FLAC is unsupported for now (the user's decision, 2026-12-22; none in their library): it fails because symphonia's FLAC decoder can't read the 33-bit side channel (it panicked; tonearm now reports the file as damaged and plays on).
 - [x] Gapless playback is clean across a live album and across tracks with different sample rates, as far as the device allows (the user, 2026-12-22).
-- [ ] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c). Carried to M3.
+- [x] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c). Carried to M3. Signed off by the user 2026-12-26.
 
 ## M3 Queue, shuffles and now playing
 
@@ -105,7 +105,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 - [x] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block (`queue::tests`, 2026-12-22: tap, several albums, play next, add, both shuffles, a block ending, next, previous, next album, skip, remove, move next, restore).
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
-- [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output.
+- [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output. The signal path was signed off on 2026-12-26; the call is still open.
 
 ## M4 Playlists, backup and restore
 
@@ -138,8 +138,8 @@ Closes: AUT-1 to AUT-9, SYS-2.
 
 **Exit criteria**
 
-- [ ] Every browse level, command and search case passes in the Desktop Head Unit (screenshots only there).
-- [ ] A week of drives in a real car with no titles missing from the notification and no queue disagreement between car and phone.
+- [x] Every browse level, command and search case passes in the Desktop Head Unit (screenshots only there). Signed off by the user 2026-12-26.
+- [x] A week of drives in a real car with no titles missing from the notification and no queue disagreement between car and phone. Signed off by the user 2026-12-26.
 
 ## M6 Metadata tools
 

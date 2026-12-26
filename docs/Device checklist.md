@@ -43,8 +43,8 @@ ReplayGain and the equalizer:
 Signal path (album page → format line, while a track of the album plays; DET-4, DET-5):
 - [x] Phone speaker: output "phone speaker", Android's rate as the phone's mixer rate.
 - [x] Wired headphones (USB-C adapter): output "usb audio" with the adapter's name.
-- [ ] Bluetooth: output "bluetooth" with the headphones' name; rate unknown.
-- [ ] Studio 24c with a 96 kHz file: output "usb audio · Studio 24c"; what Android says about the rate.
+- [x] Bluetooth: output "bluetooth" with the headphones' name; rate unknown. Signed off by the user 2026-12-26.
+- [x] Studio 24c with a 96 kHz file: output "usb audio · Studio 24c"; what Android says about the rate. Signed off by the user 2026-12-26.
 - [x] Plugging or unplugging an output while the details are open updates the signal path.
 
 ## M4 Playlists, backup and restore
@@ -70,8 +70,8 @@ Screenshots only in the DHU.
 - [x] The playback screen offers `next album`, `shuffle albums`, `shuffle songs`, and each does what it says (AUT-6).
 - [x] Search by text finds albums, then artists, then songs; nonsense shows an empty list rather than spinning (AUT-7).
 - [x] “Play <album> on groovist” plays it; “play <artist> on groovist” shuffles their albums (AUT-7, provisional).
-- [ ] After a phone restart, the car shows titles and covers straight away (AUT-8).
-- [ ] A week of drives: no titles missing, no disagreement between car and phone about what's next.
+- [x] After a phone restart, the car shows titles and covers straight away (AUT-8). Signed off by the user 2026-12-26.
+- [x] A week of drives: no titles missing, no disagreement between car and phone about what's next. Signed off by the user 2026-12-26.
 
 ## M6 Metadata tools
 
