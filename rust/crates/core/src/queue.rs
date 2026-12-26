@@ -421,7 +421,7 @@ impl Queue {
                     // A playlist's playing entry removed: the next entry after it still there;
                     // with none, the playlist (or its part) is done, rather than going back to
                     // a track already heard.
-                    None if matches!(block.kind, BlockKind::Playlist { .. }) => {
+                    None if entry_gone(&self.blocks[0], self.track, &block) => {
                         if let Some(at) = next_entry(&self.blocks[0], self.track, &block) {
                             self.track = at;
                         } else {
@@ -452,6 +452,27 @@ impl Queue {
             })
             .collect()
     }
+}
+
+/// Whether playlist block `old`'s entry playing at track `track` is gone from `new`, its
+/// renewal (not just one of its tracks). False if they aren't both playlist blocks.
+fn entry_gone(old: &Block, track: usize, new: &NewBlock) -> bool {
+    let (
+        BlockKind::Playlist {
+            starts, entries, ..
+        },
+        BlockKind::Playlist {
+            entries: new_entries,
+            ..
+        },
+    ) = (&old.kind, &new.kind)
+    else {
+        return false;
+    };
+    let playing = starts.iter().rposition(|&s| s <= track);
+    playing
+        .and_then(|k| entries.get(k))
+        .is_some_and(|e| !new_entries.contains(e))
 }
 
 /// Where playlist block `old`, at track `track`, goes on in `new`, its renewal, once the
@@ -888,6 +909,21 @@ mod tests {
         };
         q.renew(id, Some(renewed(vec![41, 21, 22], vec![0, 1], vec![2, 3])));
         assert_eq!(q.current().unwrap().1, 41);
+        // Only a track of the playing entry gone (a rescan): on within it, as in an album.
+        let mut r = Queue::default();
+        r.play(
+            vec![NewBlock {
+                kind: three_entries(),
+                tracks: vec![11, 12, 41, 21, 22],
+            }],
+            3,
+        );
+        let rid = r.blocks()[0].id;
+        r.renew(
+            rid,
+            Some(renewed(vec![11, 12, 41, 22], vec![0, 2, 3], vec![1, 2, 3])),
+        );
+        assert_eq!(r.current().unwrap().1, 22);
         // Entries 2 and 3 removed, another added: nothing after the playing entry is left,
         // so the playlist is done and the next block plays.
         q.renew(id, Some(renewed(vec![51], vec![0], vec![4])));
