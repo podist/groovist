@@ -521,18 +521,18 @@ private fun ArtActions(
     Column(
         modifier.pointerInput(Unit) { detectTapGestures { dismiss() } }.padding(horizontal = Space.margin),
         verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         for ((label, act) in actions) {
             Box(
                 Modifier
-                    .fillMaxWidth()
                     .heightIn(min = Space.touch)
                     .semantics { role = Role.Button }
                     .tiltPressable {
                         act()
                         dismiss()
-                    },
-                contentAlignment = Alignment.CenterStart,
+                    }.padding(horizontal = Space.margin),
+                contentAlignment = Alignment.Center,
             ) { BasicText(label, style = Type.title) }
         }
     }
