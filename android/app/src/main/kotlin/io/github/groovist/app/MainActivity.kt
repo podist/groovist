@@ -296,6 +296,7 @@ private fun Home(
     // library with settings closed but kept composed, unplaced, as the stack keeps its layers: back
     // to this depth shows it again as it was. Closed any other way, it starts afresh next time.
     var settingsUnder by rememberSaveable { mutableIntStateOf(-1) }
+    var settingsVisit by rememberSaveable { mutableIntStateOf(0) }
     val pop = {
         saved = saveStack(stack.dropLast(1))
         if (settingsUnder >= 0 && stack.size - 1 == settingsUnder) {
@@ -305,6 +306,7 @@ private fun Home(
     }
     val fromSettings = { s: Screen ->
         settingsUnder = stack.size
+        settingsVisit++
         settings = false
         push(s)
     }
@@ -351,6 +353,7 @@ private fun Home(
                         push,
                         pop,
                         settingsUnder >= 0,
+                        settingsVisit,
                         { settings = true },
                         { fromSettings(Screen.Health) },
                         { fromSettings(Screen.RequestLog) },
@@ -444,6 +447,7 @@ private fun Screens(
     pop: () -> Unit,
     // Settings is closed under a page opened from it: kept composed, unplaced.
     settingsKept: Boolean,
+    settingsVisit: Int,
     openSettings: () -> Unit,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
@@ -486,7 +490,7 @@ private fun Screens(
         }
         if (settings || settingsKept) {
             Box(Modifier.onlyIf(settings)) {
-                SettingsScreen(crashDir, core, scanner, openHealth, openRequestLog, openFixAll, openLicences)
+                SettingsScreen(crashDir, core, scanner, settingsVisit, openHealth, openRequestLog, openFixAll, openLicences)
             }
         }
     }

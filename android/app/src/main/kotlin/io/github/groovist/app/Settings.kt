@@ -21,8 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,48 +60,57 @@ fun SettingsScreen(
     crashDir: String,
     core: App,
     scanner: Scanner,
+    // Bumped each time a page opened from here covers settings: a pending second tap is disarmed.
+    visit: Int,
     openHealth: () -> Unit,
     openRequestLog: () -> Unit,
     openFixAll: () -> Unit,
     openLicences: () -> Unit,
 ) {
-    // A list picker covers the settings while open.
-    var picker by remember { mutableStateOf<Picker?>(null) }
-    // Bumped by an import: the sections read their settings again.
-    var imports by remember { mutableIntStateOf(0) }
-    var autoHelp by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
-        ) {
-            BasicText(stringResource(R.string.settings), style = Type.title)
-            Spacer(Modifier.height(Space.rowGap))
-            LibrarySection(scanner)
-            SettingRow(stringResource(R.string.health_row), stringResource(R.string.health_row_value), opens = true, onClick = openHealth)
-            DataRows(core, scanner) { imports++ }
-            Spacer(Modifier.height(Space.sectionGap))
-            key(imports) {
-                PlaybackSection(core) { picker = it }
+    CompositionLocalProvider(LocalSettingsVisit provides visit) {
+        // A list picker covers the settings while open.
+        var picker by remember { mutableStateOf<Picker?>(null) }
+        // Bumped by an import: the sections read their settings again.
+        var imports by remember { mutableIntStateOf(0) }
+        var autoHelp by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
+            ) {
+                BasicText(stringResource(R.string.settings), style = Type.title)
+                Spacer(Modifier.height(Space.rowGap))
+                LibrarySection(scanner)
+                SettingRow(
+                    stringResource(R.string.health_row),
+                    stringResource(R.string.health_row_value),
+                    opens = true,
+                    onClick = openHealth,
+                )
+                DataRows(core, scanner) { imports++ }
                 Spacer(Modifier.height(Space.sectionGap))
-                LookSection { picker = it }
+                key(imports) {
+                    PlaybackSection(core) { picker = it }
+                    Spacer(Modifier.height(Space.sectionGap))
+                    LookSection { picker = it }
+                }
+                OnlineSection(core, openRequestLog, openFixAll)
+                AndroidAutoSection { autoHelp = true }
+                Spacer(Modifier.height(Space.sectionGap))
+                SectionTitle(stringResource(R.string.settings_about))
+                SettingRow(stringResource(R.string.licences), stringResource(R.string.licences_value), opens = true, onClick = openLicences)
+                Spacer(Modifier.height(Space.sectionGap))
+                CrashSection(crashDir)
             }
-            OnlineSection(core, openRequestLog, openFixAll)
-            AndroidAutoSection { autoHelp = true }
-            Spacer(Modifier.height(Space.sectionGap))
-            SectionTitle(stringResource(R.string.settings_about))
-            SettingRow(stringResource(R.string.licences), stringResource(R.string.licences_value), opens = true, onClick = openLicences)
-            Spacer(Modifier.height(Space.sectionGap))
-            CrashSection(crashDir)
-        }
-        if (autoHelp) AndroidAutoHelp { autoHelp = false }
-        picker?.let { p ->
-            ListPicker(p.title, p.options, p.selected, {
-                picker = null
-                p.pick(it)
-            }) { picker = null }
+            if (autoHelp) AndroidAutoHelp { autoHelp = false }
+            picker?.let { p ->
+                ListPicker(p.title, p.options, p.selected, {
+                    picker = null
+                    p.pick(it)
+                }) { picker = null }
+            }
         }
     }
 }
@@ -230,7 +241,7 @@ private fun equalizerIntent(context: Context): Intent? {
 private fun LibrarySection(scanner: Scanner) {
     val state by scanner.state.collectAsState()
     val folders by scanner.folders.collectAsState()
-    var removing by remember { mutableStateOf<String?>(null) }
+    var removing by remember(LocalSettingsVisit.current) { mutableStateOf<String?>(null) }
     LaunchedEffect(scanner) { scanner.refreshFolders() }
     val pick =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
@@ -362,7 +373,7 @@ private fun DataRows(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf(false) }
+    var confirming by remember(LocalSettingsVisit.current) { mutableStateOf(false) }
     var exported by remember { mutableStateOf<String?>(null) }
     var importedValue by remember { mutableStateOf<String?>(null) }
 
@@ -507,7 +518,7 @@ private fun CrashSection(dir: String) {
     var count by remember { mutableStateOf<UInt?>(null) }
     var result by remember { mutableStateOf<CrashResult?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf(false) }
+    var confirming by remember(LocalSettingsVisit.current) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // The app's context, not the activity's: the write can outlast this screen.
     val context = LocalContext.current.applicationContext
@@ -686,3 +697,6 @@ private const val DATA_TYPE = "application/octet-stream"
 internal fun SectionTitle(text: String) {
     BasicText(text, style = Type.item.copy(color = accent))
 }
+
+/** Which visit to settings this is: the two-tap confirmations start over on each. */
+private val LocalSettingsVisit = compositionLocalOf { 0 }
