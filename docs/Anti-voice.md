@@ -157,6 +157,9 @@ impress or sound clever. In practice:
 
 Labels (lowercase, Metro), states ("on", "hidden", "0 dB") and
 counts ("3 of 10 tracks") are not prose and keep their form.
+A setting's state goes after its name, in the accent color
+(`preamp: 0 dB`), never in its description: the description says
+what the setting does, the same in every state.
 Licence and attribution lines keep their exact wording.
 
 ## How this list grows

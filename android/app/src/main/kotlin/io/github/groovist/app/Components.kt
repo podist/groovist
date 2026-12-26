@@ -47,7 +47,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumTile
 import kotlin.math.cos
@@ -83,6 +87,9 @@ fun SettingRow(
     name: String,
     value: String,
     maxLines: Int = Int.MAX_VALUE,
+    // The setting's current state ("on", "auto", "0 dB"), after the name in the accent color: the
+    // description under it says what the setting does, whatever its state.
+    state: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Column(
@@ -92,8 +99,21 @@ fun SettingRow(
             .then(if (onClick != null) Modifier.tiltPressable(onClick = onClick) else Modifier)
             .padding(vertical = 8.dp),
     ) {
-        BasicText(name, style = Type.listTitle)
-        BasicText(value, style = Type.body.copy(color = Palette.secondary), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        val color = accent
+        val title =
+            if (state == null) {
+                AnnotatedString(name)
+            } else {
+                buildAnnotatedString {
+                    append(name)
+                    append(": ")
+                    withStyle(SpanStyle(color = color)) { append(state) }
+                }
+            }
+        BasicText(title, style = Type.listTitle)
+        if (value.isNotEmpty()) {
+            BasicText(value, style = Type.body.copy(color = Palette.secondary), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -281,3 +301,7 @@ internal fun albumCaption(album: AlbumTile): String {
     val artist = album.artist.ifEmpty { stringResource(R.string.header_unknown_artist) }
     return album.year?.let { stringResource(R.string.album_caption, artist, it.toInt()) } ?: artist
 }
+
+/** "on" or "off", a toggle setting's state. */
+@Composable
+internal fun onOff(on: Boolean): String = stringResource(if (on) R.string.state_on else R.string.state_off)

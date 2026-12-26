@@ -64,54 +64,48 @@ internal fun OnlineSection(
     }
     Spacer(Modifier.height(Space.sectionGap))
     SectionTitle(stringResource(R.string.settings_online))
-    SettingRow(
-        stringResource(R.string.online_features),
-        stringResource(if (s.online) R.string.online_on else R.string.online_off),
-    ) { store(s.copy(online = !s.online)) }
+    SettingRow(stringResource(R.string.online_features), stringResource(R.string.online_about), state = onOff(s.online)) {
+        store(s.copy(online = !s.online))
+    }
     if (s.online) {
         SettingRow(
             stringResource(R.string.online_albums),
-            stringResource(
-                R.string.online_feature_value,
-                onOff(s.albumLookups),
-                stringResource(R.string.online_albums_sends, server(s.mirror)),
-            ),
+            stringResource(R.string.online_albums_sends, server(s.mirror)),
+            state = onOff(s.albumLookups),
         ) { store(s.copy(albumLookups = !s.albumLookups)) }
         if (s.albumLookups) {
             SettingRow(stringResource(R.string.fix_all), stringResource(R.string.fix_all_value), onClick = openFixAll)
         }
-        SettingRow(
-            stringResource(R.string.online_covers),
-            stringResource(R.string.online_feature_value, onOff(s.covers), stringResource(R.string.online_covers_sends)),
-        ) { store(s.copy(covers = !s.covers)) }
+        SettingRow(stringResource(R.string.online_covers), stringResource(R.string.online_covers_sends), state = onOff(s.covers)) {
+            store(s.copy(covers = !s.covers))
+        }
         SettingRow(
             stringResource(R.string.online_artists),
-            stringResource(
-                R.string.online_feature_value,
-                onOff(s.artistInfo),
-                stringResource(R.string.online_artists_sends, server(s.mirror)),
-            ),
+            stringResource(R.string.online_artists_sends, server(s.mirror)),
+            state = onOff(s.artistInfo),
         ) { store(s.copy(artistInfo = !s.artistInfo)) }
         if (s.artistInfo) {
             SettingRow(
                 stringResource(R.string.online_photos),
-                stringResource(R.string.online_feature_value, onOff(s.artistPhotos), stringResource(R.string.online_photos_sends)),
-            ) { store(s.copy(artistPhotos = !s.artistPhotos)) }
+                stringResource(R.string.online_photos_sends),
+                state = onOff(s.artistPhotos),
+            ) {
+                store(s.copy(artistPhotos = !s.artistPhotos))
+            }
         }
-        SettingRow(
-            stringResource(R.string.online_lyrics),
-            stringResource(R.string.online_feature_value, onOff(s.lyrics), stringResource(R.string.online_lyrics_sends)),
-        ) { store(s.copy(lyrics = !s.lyrics)) }
+        SettingRow(stringResource(R.string.online_lyrics), stringResource(R.string.online_lyrics_sends), state = onOff(s.lyrics)) {
+            store(s.copy(lyrics = !s.lyrics))
+        }
         // Album lookups and artist info both ask it.
         if (s.albumLookups || s.artistInfo) {
-            SettingRow(
-                stringResource(R.string.online_server),
-                stringResource(if (s.mirror) R.string.online_server_mirror else R.string.online_server_musicbrainz),
-            ) { store(s.copy(mirror = !s.mirror)) }
+            SettingRow(stringResource(R.string.online_server), stringResource(R.string.online_server_about), state = server(s.mirror)) {
+                store(s.copy(mirror = !s.mirror))
+            }
         }
         SettingRow(
             stringResource(R.string.online_proxy),
-            s.proxy.ifEmpty { stringResource(R.string.online_proxy_none) },
+            stringResource(R.string.online_proxy_about),
+            state = s.proxy.ifEmpty { stringResource(R.string.online_proxy_none) },
         ) { proxying = true }
         SettingRow(stringResource(R.string.request_log), stringResource(R.string.request_log_value), onClick = openLog)
     }
@@ -131,9 +125,6 @@ private fun load(core: App): OnlineSettings? =
 
 /** The host album lookups go to (PRV-5). */
 internal fun server(mirror: Boolean): String = if (mirror) "mb.videolan.org" else "musicbrainz.org"
-
-@Composable
-private fun onOff(on: Boolean): String = stringResource(if (on) R.string.online_switch_on else R.string.online_switch_off)
 
 /** The proxy: `socks://host:port` or `http://host:port`, or blank for none; [save] is false if it isn't one. */
 @Composable

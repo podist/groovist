@@ -139,12 +139,12 @@ private fun PlaybackSection(
     gain?.let { g ->
         val names = MODES.map { stringResource(modeName(it)) }
         val title = stringResource(R.string.replaygain)
-        SettingRow(title, stringResource(modeName(g.mode))) {
+        SettingRow(title, stringResource(R.string.replaygain_about), state = stringResource(modeName(g.mode))) {
             open(Picker(title, names, MODES.indexOf(g.mode)) { store(g.copy(mode = MODES[it])) })
         }
         val preamps = PREAMPS.map { stringResource(R.string.preamp_value, signed(it)) }
         val preamp = stringResource(R.string.preamp)
-        SettingRow(preamp, stringResource(R.string.preamp_value, signed(g.preampDb))) {
+        SettingRow(preamp, stringResource(R.string.preamp_about), state = stringResource(R.string.preamp_value, signed(g.preampDb))) {
             open(Picker(preamp, preamps, PREAMPS.indexOf(g.preampDb)) { store(g.copy(preampDb = PREAMPS[it])) })
         }
     }
@@ -179,7 +179,7 @@ private fun LookSection(open: (Picker) -> Unit) {
     SectionTitle(stringResource(R.string.settings_look))
     val title = stringResource(R.string.accent)
     val names = Accent.entries.map { stringResource(it.label) }
-    SettingRow(title, stringResource(accent.label)) {
+    SettingRow(title, stringResource(R.string.accent_about), state = stringResource(accent.label)) {
         open(
             Picker(title, names, accent.ordinal) {
                 // Stored by the Application, off the main thread.
@@ -190,7 +190,8 @@ private fun LookSection(open: (Picker) -> Unit) {
     // BRW-13: a tap flips it.
     SettingRow(
         stringResource(R.string.artwork_accent),
-        stringResource(if (artwork) R.string.artwork_accent_on else R.string.artwork_accent_off),
+        stringResource(R.string.artwork_accent_about),
+        state = onOff(artwork),
     ) {
         setArtwork(!artwork)
     }
@@ -275,8 +276,8 @@ private fun LibrarySection(scanner: Scanner) {
         scanner.scan()
     }
     val showUnknown by scanner.showUnknown.collectAsState()
-    val unknownValue = stringResource(if (showUnknown) R.string.unknown_shown else R.string.unknown_hidden)
-    SettingRow(stringResource(R.string.unknown_files), unknownValue) {
+    val unknownState = stringResource(if (showUnknown) R.string.unknown_shown else R.string.unknown_hidden)
+    SettingRow(stringResource(R.string.unknown_files), stringResource(R.string.unknown_about), state = unknownState) {
         removing = null
         scanner.toggleShowUnknown()
     }
@@ -324,8 +325,8 @@ private fun WriteFilesRow(
     }
     val value =
         refused?.let { stringResource(R.string.write_files_grant, folderName(it.docId)) }
-            ?: stringResource(if (on) R.string.write_files_on else R.string.write_files_off)
-    SettingRow(stringResource(R.string.write_files), value) {
+            ?: stringResource(R.string.write_files_about)
+    SettingRow(stringResource(R.string.write_files), value, state = onOff(on)) {
         tapped()
         refused = null
         if (on) scanner.setWriteFiles(false) else askNext()

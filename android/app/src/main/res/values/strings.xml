@@ -16,12 +16,14 @@
     <string name="settings_playback">playback</string>
     <string name="replaygain">replaygain</string>
     <string name="replaygain_off">off</string>
-    <string name="replaygain_smart">auto (album gain for albums, track gain for single songs)</string>
+    <string name="replaygain_smart">auto</string>
+    <string name="replaygain_about">evens out loudness using ReplayGain tags. Auto uses album gain for albums and track gain for single songs.</string>
     <string name="replaygain_track">track gain</string>
     <string name="replaygain_album">album gain</string>
     <string name="preamp">preamp</string>
     <!-- The preamp in dB, signed: "+3 dB", "-6 dB", "0 dB". -->
     <string name="preamp_value">%1$s dB</string>
+    <string name="preamp_about">raises or lowers the level of tracks that have ReplayGain tags</string>
     <string name="equalizer">equalizer</string>
     <string name="equalizer_value">opens the phone’s system equalizer</string>
     <string name="folder_value">tap to remove from the library</string>
@@ -57,7 +59,8 @@
     <string name="album_unknown">unknown album</string>
     <string name="unknown_files">files with no album or artist tags</string>
     <string name="unknown_hidden">hidden</string>
-    <string name="unknown_shown">shown together as one album, “unknown album”</string>
+    <string name="unknown_shown">shown</string>
+    <string name="unknown_about">when shown, they form one album called “unknown album”</string>
     <string name="album_caption">%1$s · %2$d</string>
     <string name="albums_empty">the library has no albums. Add a music folder in settings.</string>
 
@@ -313,8 +316,7 @@
     <string name="write_damaged">a write failed and the file could not be restored. Check the file.</string>
     <string name="write_other">reading or writing the file failed</string>
     <string name="write_files">write changes to files</string>
-    <string name="write_files_off">edits are saved in groovist only</string>
-    <string name="write_files_on">edits are also written to the files</string>
+    <string name="write_files_about">writes tag edits into the music files as well as into groovist’s library</string>
     <string name="write_files_grant">choose %1$s again and allow groovist to change its files</string>
     <plurals name="tag_values">
         <item quantity="one">%1$d value</item>
@@ -390,9 +392,9 @@
     <!-- Settings → look (BRW-12). -->
     <string name="settings_look">look</string>
     <string name="accent">accent</string>
+    <string name="accent_about">the highlight color used throughout groovist</string>
     <string name="artwork_accent">accent from artwork</string>
-    <string name="artwork_accent_on">album and artist pages take their accent color from the cover</string>
-    <string name="artwork_accent_off">the chosen accent color is used everywhere</string>
+    <string name="artwork_accent_about">album and artist pages take their accent color from the cover</string>
     <!-- The accent colors (look › accent). -->
     <string name="accent_magenta">magenta</string>
     <string name="accent_orange">orange</string>
@@ -406,11 +408,9 @@
     <!-- Online (ONL-1, PRV-6, PRV-7) -->
     <string name="settings_online">online</string>
     <string name="online_features">online features</string>
-    <string name="online_off">groovist makes no network requests</string>
-    <string name="online_on">groovist makes a network request only when asked to</string>
-    <string name="online_switch_on">on</string>
-    <string name="online_switch_off">off</string>
-    <string name="online_feature_value">%1$s · %2$s</string>
+    <string name="online_about">allows groovist to make network requests, each one only when asked for</string>
+    <string name="state_on">on</string>
+    <string name="state_off">off</string>
     <string name="online_albums">album lookups</string>
     <string name="online_albums_sends">update album info sends the album artist and title, then a release ID, to %1$s</string>
     <string name="online_covers">cover art</string>
@@ -435,6 +435,7 @@
     <string name="artist_tour_dates">tour dates</string>
     <string name="online_proxy">proxy</string>
     <string name="online_proxy_none">none</string>
+    <string name="online_proxy_about">sends every request through a SOCKS or HTTP proxy, such as Orbot</string>
     <string name="online_proxy_hint">socks://host:port or http://host:port, for example socks://127.0.0.1:9050 for Orbot. Leave it blank for no proxy.</string>
     <string name="online_proxy_wrong">the address is not in the form socks://host:port or http://host:port</string>
     <string name="request_log">request log</string>
@@ -459,8 +460,7 @@
     <string name="tag_mb_track">MusicBrainz track</string>
     <string name="fix_album">update album info</string>
     <string name="online_server">MusicBrainz server</string>
-    <string name="online_server_musicbrainz">musicbrainz.org (one request a second)</string>
-    <string name="online_server_mirror">mb.videolan.org, VideoLAN’s mirror (four requests a second)</string>
+    <string name="online_server_about">musicbrainz.org allows one request a second, and VideoLAN’s mirror, mb.videolan.org, allows four</string>
     <string name="fix_all">update all album info</string>
     <string name="fix_all_value">looks up album info and covers online, for review before they are applied</string>
     <string name="fix_all_about">Update all album info looks up, on MusicBrainz, every album that is missing an album artist, year, track numbers or cover, or that has never been matched. For each album it sends the artist and title to %1$s. Each lookup takes a few seconds on musicbrainz.org and under a second on VideoLAN’s mirror (settings › online › MusicBrainz server), and continues while this screen is closed. A match is ticked when all its titles agree with the files, or all its track lengths are within two seconds of them. Nothing changes until the matches are reviewed and applied. Applying changes the tags and cover, not the audio.</string>
