@@ -16,6 +16,9 @@ The plan is in [`docs/`](docs): requirements, design notes and the development r
 - `scripts/`: the gates (`gates.sh`) and the checks they run; `fdroid-build.sh` builds a
   commit the way F-Droid does.
 - `fdroid/`: F-Droid build recipes, one per flavour.
+- `src/<flavour>/fastlane/metadata/android/`: each flavour's store listing (title and
+  descriptions). fdroidserver looks for a flavour's listing only there, at the repository's
+  root; a root `fastlane/` would apply to both apps.
 
 ## Building
 
