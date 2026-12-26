@@ -176,7 +176,7 @@ Closes: ONL-5, ONL-7 to ONL-10, OSS-3.
 **Exit criteria**
 
 - [ ] For 20 artists from the user’s library, every shown link goes to the artist’s own site or official store, checked by hand.
-- [ ] With artist info off, the `about` page shows only library facts and makes no request.
+- [x] With artist info off, the `about` page shows only library facts and makes no request. Checked on the emulator 2026-12-26: Death Cab For Cutie's `about` showed its album count, year and length only; no new entry in the request log and no new connection from the app's uid in `/proc/net` over 25 s.
 
 ## Lyrics
 
@@ -190,8 +190,8 @@ Closes: PLY-14, ONL-11.
 
 **Exit criteria**
 
-- [ ] Embedded, `.lrc` and LRCLIB lyrics each show on the emulator, synced ones following the song.
-- [ ] With lyrics lookups off, showing lyrics makes no request; with them on, a song is asked about once, and the request is in the log.
+- [x] Embedded, `.lrc` and LRCLIB lyrics each show on the emulator, synced ones following the song. Checked 2026-12-26: Riley!'s embedded unsynced lyrics; a made-up synced `.lrc` beside a song with no lyrics tag, the lit line moving every 4 s with the song; LRCLIB's synced lyrics for Third Eye Blind's "Shipboard Cook", following the song.
+- [x] With lyrics lookups off, showing lyrics makes no request; with them on, a song is asked about once, and the request is in the log. Checked 2026-12-26: with lookups off, "Shipboard Cook" showed "no lyrics in this file" with no log entry and no connection over 40 s; with them on, one `lrclib.net` request appeared, and hiding and showing the lyrics again added none.
 
 ## 1.0 release criteria
 
