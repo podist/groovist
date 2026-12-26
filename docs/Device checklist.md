@@ -120,13 +120,13 @@ plain to hear (unlike "about right"). Each track's title says what it should mat
 Settings → playback sets the mode and the preamp. A change is heard within about 4 s (the
 buffered audio plays out first).
 
-Until the block queue (M3), everything plays as an album, so `smart` behaves like `album`.
+Until the block queue (M3), everything plays as an album, so `auto` behaves like `album`.
 
 Album 1, modes (preamp 0): A reference, the test track, B reference.
 
 - [x] `track`: the test track sounds as loud as A.
 - [x] `album`: the test track sounds as loud as B (6 dB quieter than A).
-- [x] `smart`: as `album`.
+- [x] `auto`: as `album`.
 - [x] `off`: the test track is the loudest of the three.
 
 Album 2, fallbacks and formats (preamp 0): a reference, then a FLAC with only an album gain,
