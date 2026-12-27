@@ -112,7 +112,7 @@ class RustPlayer(
             ) {
                 if (playWhenReady) {
                     stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
-                } else if (rust?.scrubbing == true) {
+                } else if (scrubbing) {
                     // Paused but scrubbing: its sound mustn't come out loud either.
                     core.scrubEnd(null)
                 }
@@ -265,7 +265,7 @@ class RustPlayer(
         // Focus lost: a scrub's sound stops with the music.
         // Focus lost while paused and scrubbing: the scrub stops. (Playing, the pause below
         // ends it, after the pause, so nothing held sounds in between.)
-        if (change != FocusChange.GAIN && !playWhenReady && rust?.scrubbing == true) core.scrubEnd(null)
+        if (change != FocusChange.GAIN && !playWhenReady && scrubbing) core.scrubEnd(null)
         when (change) {
             FocusChange.LOSS -> if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
             FocusChange.LOSS_TRANSIENT ->
@@ -470,6 +470,9 @@ class RustPlayer(
      * Rust owns the scrub and ends it on any other request, so its state says when.
      */
     private var scrubFocus: ULong? = null
+
+    /** A scrub is on, or started and not yet in Rust's state. */
+    private val scrubbing get() = scrubFocus != null || rust?.scrubbing == true
 
     /**
      * Fine scrubbing's sound (PLY-12), from the session: [phase] [SCRUB_START], [SCRUB_TO] or

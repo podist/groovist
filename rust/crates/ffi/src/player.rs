@@ -570,6 +570,8 @@ struct Control {
     /// the library changes, unless something was queued meanwhile.
     restore_pending: bool,
     last_save: Instant,
+    /// When the state last went out (see [`TICK_SCRUB`]).
+    last_publish: Instant,
     /// Playback was started and not paused since (the engine's state can't say: a paused
     /// stream that ran dry reads as buffering).
     wants_play: bool,
@@ -607,6 +609,7 @@ impl Control {
             resume: None,
             restore_pending: true,
             last_save: Instant::now(),
+            last_publish: Instant::now(),
             wants_play: false,
             held: None,
             deferred: Vec::new(),
@@ -658,6 +661,13 @@ impl Control {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
+                    // Scrubbing: the engine is followed at the scrub's pace, the state goes out
+                    // at the usual one.
+                    if self.scrubbing && self.last_publish.elapsed() < TICK_ACTIVE {
+                        let _ = self.follow();
+                        next_tick = Instant::now() + TICK_SCRUB;
+                        continue;
+                    }
                     let active = self.publish(false);
                     if active && self.last_save.elapsed() >= SAVE_EVERY {
                         self.save_position();
@@ -744,12 +754,11 @@ impl Control {
                 self.save_position();
             }
             Command::ScrubStart(ms) => self.scrub_start(ms),
+            // Let go: a seek to there, whether or not a scrub was on (none started without
+            // focus, or ended mid-drag); `handle` ends the scrub after it.
             Command::ScrubEnd(at) => {
-                if let (Some(ms), Some(e)) = (at, self.engine.as_mut())
-                    && self.scrubbing
-                {
-                    e.seek(ms);
-                    self.save_position();
+                if let Some(ms) = at {
+                    self.handle_request(Command::SeekTo(ms));
                 }
             }
             Command::Next => {
@@ -1453,6 +1462,7 @@ impl Control {
     /// Builds the state from the engine's and the queue's and publishes it if it changed
     /// (or `always`). Returns whether playback is active (for the tick rate).
     fn publish(&mut self, always: bool) -> bool {
+        self.last_publish = Instant::now();
         let status = self.follow();
         let queue_version = {
             let mut snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1546,7 +1556,8 @@ fn tick(active: bool) -> Duration {
 }
 
 /// The tick while scrubbing: the engine hands the scrub's decoded windows on as it updates,
-/// so the sound reaches a finger that has stopped moving at once, not a tick later.
+/// so the sound reaches a finger that has stopped moving at once, not a tick later. The state
+/// still goes out only every [`TICK_ACTIVE`].
 const TICK_SCRUB: Duration = Duration::from_millis(20);
 
 #[cfg(test)]
@@ -1933,6 +1944,11 @@ mod tests {
             s.last_command >= cmd && s.state == PlaybackState::Paused
         });
         assert!(!s.scrubbing);
+        // Let go with no scrub on (none started, or one ended mid-drag): still a seek there.
+        let cmd = p.scrub_end(Some(1200));
+        wait(&p, "sought without a scrub", |s| {
+            s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms >= 1200)
+        });
         p.scrub_start(500);
         let cmd = p.previous();
         assert!(!wait(&p, "restarted", |s| s.last_command >= cmd).scrubbing);
