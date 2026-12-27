@@ -1,0 +1,8 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
+  <rect width="108" height="108" fill="#000000"/>
+  <path d="M21.225,54A32.775,32.775 0 1,1 86.775,54A32.775,32.775 0 1,1 21.225,54Z" fill="none" stroke="#484848" stroke-width="0.45"/>
+  <path d="M47.19,54A6.81,6.81 0 1,1 60.81,54A6.81,6.81 0 1,1 47.19,54Z" fill="none" stroke="#FFFFFF" stroke-width="1.98"/>
+  <path d="M63.24,61.8L63.24,48.333L79.998,34.414L64.98,49.107L64.98,61.8Z" fill="#FFFFFF" fill-opacity="0.5"/>
+  <path d="M59.1,66.564A13.56,13.56 0 0,1 48.9,66.564" fill="none" stroke="#FFFFFF" stroke-width="1.08" stroke-linecap="round"/>
+</svg>
