@@ -220,6 +220,17 @@ class PlaybackService : MediaLibraryService() {
             return result.build()
         }
 
+        /**
+         * The app's own controller gone (the screen closed or rotated mid-drag): a scrub it
+         * started can't be let go by it any more, so it ends here.
+         */
+        override fun onDisconnected(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ) {
+            if (controller.packageName == service.packageName) (session.player as? RustPlayer)?.scrub(SCRUB_END, 0)
+        }
+
         override fun onCustomCommand(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,

@@ -29,6 +29,7 @@ class NowPlayingTest {
         underruns = 0uL,
         xruns = 0uL,
         stream = null,
+        scrubbing = false,
     )
 
     @Test
