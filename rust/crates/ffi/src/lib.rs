@@ -1124,9 +1124,10 @@ impl App {
         self.with_player(0, |p| p.scrub_to(ms))
     }
 
-    /// Ends a scrub with no seek: playback goes on where it was held.
-    pub fn scrub_end(&self) -> u64 {
-        self.with_player(0, Player::scrub_end)
+    /// Ends a scrub: playback goes on from `at` (where the finger let go), or where it was
+    /// held.
+    pub fn scrub_end(&self, at: Option<u64>) -> u64 {
+        self.with_player(0, |p| p.scrub_end(at))
     }
 
     /// The next track, into the next block at a block's end; nothing at the last.

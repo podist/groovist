@@ -600,11 +600,9 @@ private fun SeekBar(
 
     val sound by rememberUpdatedState(controls.scrub)
 
-    /** Seeks to [fraction] of the track; false if it has no length to seek in. */
-    fun seekTo(fraction: Float): Boolean {
+    fun seekTo(fraction: Float) {
         val d = duration
         if (d > 0) seek((fraction * d).toLong())
-        return d > 0
     }
     Box(
         Modifier
@@ -637,12 +635,16 @@ private fun SeekBar(
                     // The sound under the finger, playback held meanwhile: the seek where it
                     // lets go ends it, or a cancelled drag does.
                     sound(SCRUB_START, (at * duration).toLong())
-                    var sought = false
+                    var ended = false
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id } ?: break
                             if (!change.pressed) {
-                                sought = seekTo(at)
+                                // Let go: on from here, the scrub's end carrying the seek so
+                                // they arrive together.
+                                val d = duration
+                                sound(SCRUB_END, if (d > 0) (at * d).toLong() else NO_SEEK)
+                                ended = true
                                 break
                             }
                             val speed = scrubSpeed(change.position.y - size.height / 2f, step)
@@ -654,7 +656,7 @@ private fun SeekBar(
                         }
                     } finally {
                         scrubbing(null)
-                        if (!sought) sound(SCRUB_END, 0)
+                        if (!ended) sound(SCRUB_END, NO_SEEK)
                     }
                 }
             },

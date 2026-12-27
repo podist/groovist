@@ -228,7 +228,7 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ) {
-            if (controller.packageName == service.packageName) (session.player as? RustPlayer)?.scrub(SCRUB_END, 0)
+            if (controller.packageName == service.packageName) (session.player as? RustPlayer)?.scrub(SCRUB_END, NO_SEEK)
         }
 
         override fun onCustomCommand(
@@ -445,8 +445,8 @@ internal val REMOVE_BLOCKS = SessionCommand("io.github.groovist.REMOVE_BLOCKS", 
 
 /**
  * Fine scrubbing's sound (PLY-12), now playing's: [ARG_PHASE] [SCRUB_START], [SCRUB_TO] or
- * [SCRUB_END], the finger at [ARG_MS]. Through the session like the seek that ends it, so they
- * arrive in order, and the player takes focus for it.
+ * [SCRUB_END], the finger at [ARG_MS] ([SCRUB_END]'s: where playback goes on, or [NO_SEEK]).
+ * One path for all three, so they arrive in order; the player takes focus for it.
  */
 internal val SCRUB = SessionCommand("io.github.groovist.SCRUB", Bundle.EMPTY)
 internal const val ARG_PHASE = "phase"
@@ -454,6 +454,9 @@ internal const val ARG_MS = "ms"
 internal const val SCRUB_START = 0
 internal const val SCRUB_TO = 1
 internal const val SCRUB_END = 2
+
+/** [SCRUB_END]'s ms for a scrub let go where playback was held (a cancelled drag). */
+internal const val NO_SEEK = -1L
 
 internal const val ARG_BLOCK = "block"
 internal const val ARG_INDEX = "index"

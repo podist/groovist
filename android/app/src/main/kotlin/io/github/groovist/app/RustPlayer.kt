@@ -114,7 +114,7 @@ class RustPlayer(
                     stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
                 } else if (rust?.scrubbing == true) {
                     // Paused but scrubbing: its sound mustn't come out loud either.
-                    core.scrubEnd()
+                    core.scrubEnd(null)
                 }
             }
         }
@@ -263,7 +263,9 @@ class RustPlayer(
 
     private fun onFocusChange(change: FocusChange) {
         // Focus lost: a scrub's sound stops with the music.
-        if (change != FocusChange.GAIN && rust?.scrubbing == true) core.scrubEnd()
+        // Focus lost while paused and scrubbing: the scrub stops. (Playing, the pause below
+        // ends it, after the pause, so nothing held sounds in between.)
+        if (change != FocusChange.GAIN && !playWhenReady && rust?.scrubbing == true) core.scrubEnd(null)
         when (change) {
             FocusChange.LOSS -> if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
             FocusChange.LOSS_TRANSIENT ->
@@ -471,8 +473,8 @@ class RustPlayer(
 
     /**
      * Fine scrubbing's sound (PLY-12), from the session: [phase] [SCRUB_START], [SCRUB_TO] or
-     * [SCRUB_END], the finger at [ms]. It needs focus, as play does: without, the scrub is
-     * silent. The seek where the finger lets go ends it too.
+     * [SCRUB_END], the finger at [ms] ([SCRUB_END]: where playback goes on, or [NO_SEEK]). It
+     * needs focus, as play does: without, the scrub is silent.
      */
     fun scrub(
         phase: Int,
@@ -485,7 +487,7 @@ class RustPlayer(
                     scrubFocus = core.scrubStart(at)
                 }
             SCRUB_TO -> core.scrubTo(at)
-            else -> core.scrubEnd()
+            else -> core.scrubEnd(if (ms == NO_SEEK) null else at)
         }
     }
 

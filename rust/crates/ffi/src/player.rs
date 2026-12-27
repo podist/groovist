@@ -295,9 +295,8 @@ enum Command {
     ScrubStart(u64),
     /// The finger is at `ms`.
     ScrubTo(u64),
-    /// The finger let go without a seek: playback goes on where it was held. A seek ends a
-    /// scrub too.
-    ScrubEnd,
+    /// The finger let go: playback goes on from `ms` (where it let go), or where it was held.
+    ScrubEnd(Option<u64>),
     /// Blocks out of the queue (the queue screen).
     Remove(Vec<u64>),
     /// Blocks right after the current one (the queue screen).
@@ -445,9 +444,10 @@ impl Player {
         self.send(Command::ScrubTo(ms))
     }
 
-    /// Ends a scrub with no seek: playback goes on where it was held.
-    pub fn scrub_end(&self) -> u64 {
-        self.send(Command::ScrubEnd)
+    /// Ends a scrub: playback goes on from `at` (where the finger let go), or where it was
+    /// held.
+    pub fn scrub_end(&self, at: Option<u64>) -> u64 {
+        self.send(Command::ScrubEnd(at))
     }
 
     pub fn outputs_changed(&self, change: OutputChange) -> u64 {
@@ -651,7 +651,7 @@ impl Control {
                     }
                     // Every call gets an answer at once, and the tick rate follows the state.
                     let active = self.publish(true);
-                    next_tick = next_tick.min(Instant::now() + tick(active));
+                    next_tick = next_tick.min(Instant::now() + self.tick(active));
                     // Answered once the state says so.
                     if let Some(done) = held {
                         let _ = done.send(());
@@ -662,25 +662,39 @@ impl Control {
                     if active && self.last_save.elapsed() >= SAVE_EVERY {
                         self.save_position();
                     }
-                    next_tick = Instant::now() + tick(active);
+                    next_tick = Instant::now() + self.tick(active);
                 }
             }
         }
     }
 
+    /// How long until the next tick: see [`TICK_SCRUB`].
+    fn tick(&self, active: bool) -> Duration {
+        if self.scrubbing {
+            TICK_SCRUB
+        } else {
+            tick(active)
+        }
+    }
+
     fn handle(&mut self, command: Command) {
-        // A scrub is the finger's alone: any other request (play, pause, a skip, the queue)
-        // ends it. A seek ends it at its own place; the library's news doesn't.
-        if !matches!(
+        // A scrub is the finger's alone: any other request (play, pause, a seek, a skip, the
+        // queue) ends it, after the request, so the engine lets go only once what it asked
+        // for has replaced the audio held. The library's news doesn't end it.
+        let ends_scrub = !matches!(
             command,
             Command::ScrubStart(_)
-                | Command::SeekTo(_)
                 | Command::OutputsChanged(_)
                 | Command::LibraryChanged
                 | Command::PlaylistsChanged
-        ) {
+        );
+        self.handle_request(command);
+        if ends_scrub {
             self.scrub_end();
         }
+    }
+
+    fn handle_request(&mut self, command: Command) {
         match command {
             Command::PlayAlbums { albums, track } => self.play_albums(&albums, track),
             Command::PlayPlaylist { id, entry } => self.play_playlist(id, entry),
@@ -725,18 +739,19 @@ impl Control {
                 if self.resume.is_some() {
                     self.resume = Some(ms);
                 } else if let Some(e) = self.engine.as_mut() {
-                    // A scrub ends here, where the finger let go: held until the seek's audio
-                    // comes, so nothing from before the scrub is heard.
-                    if std::mem::take(&mut self.scrubbing) {
-                        e.scrub_end_at(ms);
-                    } else {
-                        e.seek(ms);
-                    }
+                    e.seek(ms);
                 }
                 self.save_position();
             }
             Command::ScrubStart(ms) => self.scrub_start(ms),
-            Command::ScrubEnd => self.scrub_end(),
+            Command::ScrubEnd(at) => {
+                if let (Some(ms), Some(e)) = (at, self.engine.as_mut())
+                    && self.scrubbing
+                {
+                    e.seek(ms);
+                    self.save_position();
+                }
+            }
             Command::Next => {
                 // Up to date first: the engine may have moved on since the last tick.
                 self.follow();
@@ -895,11 +910,11 @@ impl Control {
 
     /// Silences the engine and forgets what it holds (the queue emptied under it).
     fn stop(&mut self) {
-        self.scrub_end();
         self.wants_play = false;
         if let Some(e) = self.engine.as_mut() {
             e.pause();
         }
+        self.scrub_end();
         self.current = None;
         self.queued = None;
         self.entries.clear();
@@ -1238,8 +1253,6 @@ impl Control {
     /// each failure reported), `start_ms` in, keeping the playback state, and queues what
     /// follows it. False if none opens or there's no output.
     fn load(&mut self, mut start_ms: u64) -> bool {
-        // A scrub is of the track that was heard: a new one ends it.
-        self.scrub_end();
         if self.engine().is_none() {
             return false;
         }
@@ -1253,6 +1266,9 @@ impl Control {
                 if let Some(e) = self.engine.as_mut() {
                     e.set_current(item);
                 }
+                // A scrub is of the track that was heard: the new one ends it (after the load,
+                // so nothing held of the old is heard).
+                self.scrub_end();
                 self.current = Some(key);
                 self.resume = None;
                 self.queue_after(key);
@@ -1528,6 +1544,10 @@ fn seed() -> u64 {
 fn tick(active: bool) -> Duration {
     if active { TICK_ACTIVE } else { TICK_IDLE }
 }
+
+/// The tick while scrubbing: the engine hands the scrub's decoded windows on as it updates,
+/// so the sound reaches a finger that has stopped moving at once, not a tick later.
+const TICK_SCRUB: Duration = Duration::from_millis(20);
 
 #[cfg(test)]
 mod tests {
@@ -1887,19 +1907,24 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert_eq!(p.state().position_ms, held);
         // Let go without a seek: on from where it held.
-        let cmd = p.scrub_end();
+        let cmd = p.scrub_end(None);
         let held = held.unwrap();
         wait(&p, "on from the hold", |s| {
             s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms > held)
         });
-        // Let go with a seek (the track is 2 s): on from there.
+        // Let go where the finger is (the track is 2 s): on from there.
         p.scrub_start(500);
         p.scrub_to(1500);
-        let cmd = p.seek_to(1500);
-        let s = wait(&p, "on from the seek", |s| {
+        let cmd = p.scrub_end(Some(1500));
+        let s = wait(&p, "on from where it let go", |s| {
             s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms >= 1500)
         });
         assert_eq!(now(&s), Some(51));
+        assert!(!s.scrubbing);
+        // A seek ends one too.
+        p.scrub_start(500);
+        let cmd = p.seek_to(200);
+        assert!(!wait(&p, "sought", |s| s.last_command >= cmd).scrubbing);
         // Any other request ends a scrub: a pause, a previous that only restarts the track, a
         // new track. The scrub's moves do nothing after.
         p.scrub_start(500);
@@ -2281,7 +2306,7 @@ mod tests {
         let s = wait(&p, "scrubbing", |s| s.last_command >= cmd);
         assert!(s.scrubbing, "{s:?}");
         assert_eq!((now(&s), s.position_ms), (Some(13), Some(1500)));
-        let cmd = p.scrub_end();
+        let cmd = p.scrub_end(None);
         assert!(!wait(&p, "let go", |s| s.last_command >= cmd).scrubbing);
         // Played: from there.
         p.play();
