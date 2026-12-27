@@ -13,8 +13,8 @@ pub struct Levels {
     /// The window's sum of squared samples, and how many.
     squares: f64,
     samples: usize,
-    /// Each full window's mean square.
-    windows: Vec<f64>,
+    /// Each full window's mean square; `f32` to keep a long track's small (kept for zooming).
+    windows: Vec<f32>,
 }
 
 impl Levels {
@@ -45,8 +45,13 @@ impl Levels {
     }
 
     fn close(&mut self) {
-        #[expect(clippy::cast_precision_loss, reason = "a window's sample count")]
-        self.windows.push(self.squares / self.samples.max(1) as f64);
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "a window's sample count; a mean square from 0 to about 1"
+        )]
+        self.windows
+            .push((self.squares / self.samples.max(1) as f64) as f32);
         self.filled = 0;
         self.squares = 0.0;
         self.samples = 0;
@@ -57,6 +62,7 @@ impl Levels {
         if self.filled > 0 {
             self.close();
         }
+        self.windows.shrink_to_fit();
     }
 
     /// The loudness of each of `n` equal stretches, from 0 (silence) to 1 (the loudest);
@@ -67,14 +73,16 @@ impl Levels {
         if len == 0 {
             return Vec::new();
         }
+        // In u64: `i × len` passes 32 bits on a long track at the finest zoom (armeabi-v7a).
+        let at = |i: usize| usize::try_from(i as u64 * len as u64 / n as u64).unwrap_or(len);
         let rms: Vec<f64> = (0..n)
             .map(|i| {
-                let start = (i * len / n).min(len - 1);
+                let start = at(i).min(len - 1);
                 // At least one window each, when there are fewer windows than bins.
-                let end = ((i + 1) * len / n).clamp(start + 1, len);
+                let end = at(i + 1).clamp(start + 1, len);
                 let part = &self.windows[start..end];
                 #[expect(clippy::cast_precision_loss, reason = "a bin's window count")]
-                (part.iter().sum::<f64>() / part.len() as f64).sqrt()
+                (part.iter().map(|&w| f64::from(w)).sum::<f64>() / part.len() as f64).sqrt()
             })
             .collect();
         let loudest = rms.iter().copied().fold(0.0, f64::max);
