@@ -376,7 +376,7 @@ fun NowPlayingScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            SeekBar(now, controls, peaks, scrub) { scrub = it }
+                            SeekBar(now, controls, core, peaks, scrub) { scrub = it }
                             // Following a scrub, to the second.
                             val position = scrub?.let { (it.at * now.durationMs).toLong() } ?: now.positionMs
                             Row(Modifier.fillMaxWidth()) {
@@ -586,6 +586,8 @@ private fun ProgressLine(
 private fun SeekBar(
     now: Now,
     controls: Controls,
+    // For the scrub's sound, which follows the finger (PLY-12).
+    core: App,
     // The waveform's peaks, from 0 to 1, at each scrub speed's zoom; null for the line.
     peaks: List<List<Float>>?,
     scrub: Scrub?,
@@ -630,11 +632,17 @@ private fun SeekBar(
                     var at = (start.position.x / size.width).coerceIn(0f, 1f)
                     var x = start.position.x
                     scrubbing(Scrub(at, 0))
+                    // The sound under the finger, playback held meanwhile: the seek where it
+                    // lets go ends it, or a cancelled drag does.
+                    val d = duration
+                    if (d > 0) core.scrubStart((at * d).toLong().toULong())
+                    var sought = false
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id } ?: break
                             if (!change.pressed) {
                                 seekTo(at)
+                                sought = d > 0
                                 break
                             }
                             val speed = scrubSpeed(change.position.y - size.height / 2f, step)
@@ -642,9 +650,11 @@ private fun SeekBar(
                             x = change.position.x
                             change.consume()
                             scrubbing(Scrub(at, speed))
+                            if (d > 0) core.scrubTo((at * d).toLong().toULong())
                         }
                     } finally {
                         scrubbing(null)
+                        if (d > 0 && !sought) core.scrubEnd()
                     }
                 }
             },

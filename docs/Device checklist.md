@@ -109,6 +109,15 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 
 - [ ] Play a playlist with several entries. While its first entry plays, open an album and tap `play next`: the queue shows the playlist, then the album, then the playlist again with its remaining entries. Let the entry finish: the album plays, then the rest of the playlist. Close and reopen the app midway: the queue comes back the same.
 
+## Fine scrubbing: zoom and sound
+
+With the waveform shown (`⋮` › `show waveform`), headphones on, a track playing.
+
+- [ ] Drag along the bar, then slide down: the waveform zooms in at half, quarter and fine, the play position stays in the middle, and it eases back out on letting go.
+- [ ] While dragging, the music stops and you hear the passage under your finger: at your finger's speed, backwards when dragging back, silent when your finger rests. No clicks or crackle at a steady drag.
+- [ ] Let go: it plays on from there. Paused first: it stays paused.
+- [ ] At fine speed, you can pick out a single note or word by ear.
+
 ## 1.0 accessibility
 
 - [ ] With TalkBack on, every screen added since M1 (now playing, queue, playlists, details, settings and its pages, update album info, an artist's `about`, search, selection) reads each control as what it is, and each text field by its heading ("search, edit box"). The emulator has no TalkBack; its accessibility tree passed on 2026-12-24 (ACC-1). Listen for the " · " separators in captions (album tiles read "title, artist · year"): if TalkBack speaks them aloud, note where.

@@ -287,6 +287,14 @@ enum Command {
         block: u64,
         index: u32,
     },
+    /// Fine scrubbing's sound (PLY-12): the track heard, opened again, follows the finger
+    /// from `ms`; playback holds meanwhile.
+    ScrubStart(u64),
+    /// The finger is at `ms`.
+    ScrubTo(u64),
+    /// The finger let go without a seek: playback goes on where it was held. A seek ends a
+    /// scrub too.
+    ScrubEnd,
     /// Blocks out of the queue (the queue screen).
     Remove(Vec<u64>),
     /// Blocks right after the current one (the queue screen).
@@ -422,6 +430,23 @@ impl Player {
         self.send(Command::SeekTo(ms))
     }
 
+    /// Fine scrubbing's sound (PLY-12): the track heard follows the finger from `ms`, and
+    /// playback holds until [`Player::seek_to`] (where the finger let go) or
+    /// [`Player::scrub_end`].
+    pub fn scrub_start(&self, ms: u64) -> u64 {
+        self.send(Command::ScrubStart(ms))
+    }
+
+    /// The scrubbing finger is at `ms`.
+    pub fn scrub_to(&self, ms: u64) -> u64 {
+        self.send(Command::ScrubTo(ms))
+    }
+
+    /// Ends a scrub with no seek: playback goes on where it was held.
+    pub fn scrub_end(&self) -> u64 {
+        self.send(Command::ScrubEnd)
+    }
+
     pub fn outputs_changed(&self, change: OutputChange) -> u64 {
         self.send(Command::OutputsChanged(change))
     }
@@ -549,6 +574,8 @@ struct Control {
     held: Option<bool>,
     /// The commands that came while held, with their numbers.
     deferred: Vec<(u64, Command)>,
+    /// Fine scrubbing's sound is on (PLY-12).
+    scrubbing: bool,
 }
 
 impl Control {
@@ -580,6 +607,7 @@ impl Control {
             wants_play: false,
             held: None,
             deferred: Vec::new(),
+            scrubbing: false,
         }
     }
 
@@ -600,6 +628,15 @@ impl Control {
                             held = Some(done);
                         }
                         Command::Unhold => self.unhold(),
+                        // Many a second, and nothing to tell: no state sent for them.
+                        Command::ScrubTo(ms) => {
+                            if self.scrubbing
+                                && let Some(e) = self.engine.as_mut()
+                            {
+                                e.scrub_to(ms);
+                            }
+                            continue;
+                        }
                         command if self.held.is_some() => {
                             self.deferred.push((number, command));
                             continue;
@@ -675,8 +712,13 @@ impl Control {
                 } else if let Some(e) = self.engine.as_mut() {
                     e.seek(ms);
                 }
+                // A scrub ends at the seek to where the finger let go: the held audio is gone
+                // by the time playback goes on.
+                self.scrub_end();
                 self.save_position();
             }
+            Command::ScrubStart(ms) => self.scrub_start(ms),
+            Command::ScrubEnd => self.scrub_end(),
             Command::Next => {
                 // Up to date first: the engine may have moved on since the last tick.
                 self.follow();
@@ -707,7 +749,7 @@ impl Control {
                 }
             }
             // Taken in `run`.
-            Command::Shutdown | Command::Hold(_) | Command::Unhold => {}
+            Command::Shutdown | Command::Hold(_) | Command::Unhold | Command::ScrubTo(_) => {}
         }
     }
 
@@ -802,6 +844,8 @@ impl Control {
         if self.held.is_some() {
             return;
         }
+        // The scrub's own decoder lets go of its file too.
+        self.scrub_end();
         let loaded = self.resume.is_none() && self.current.is_some();
         let playing = loaded && self.wants_play && !self.ended();
         self.wants_play = false;
@@ -1093,6 +1137,40 @@ impl Control {
         self.details(&[id])
             .pop()
             .map_or_else(|| format!("track {id}"), |t| t.title)
+    }
+
+    /// Starts fine scrubbing's sound at `ms` in the track heard (PLY-12): opened again, with
+    /// its gain as it plays. Nothing if nothing is loaded or it won't open.
+    fn scrub_start(&mut self, ms: u64) {
+        self.scrub_end();
+        self.follow();
+        if self.resume.is_some() {
+            return;
+        }
+        let Some((pos, track)) = self
+            .current
+            .and_then(|k| self.entries.get(&k))
+            .map(|e| (e.pos, e.track))
+        else {
+            return;
+        };
+        let in_album = self.queue.block(pos).is_some_and(|b| b.in_album(pos.track));
+        let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.store.open(track, in_album)
+        }))
+        .unwrap_or_else(|_| Err("the file opener failed".into()));
+        if let (Ok(decoder), Some(e)) = (opened, self.engine.as_mut()) {
+            self.scrubbing = e.scrub_start(decoder, ms).is_ok();
+        }
+    }
+
+    /// Ends a scrub, if one is on: playback goes on where it is held.
+    fn scrub_end(&mut self) {
+        if std::mem::take(&mut self.scrubbing)
+            && let Some(e) = self.engine.as_mut()
+        {
+            e.scrub_end();
+        }
     }
 
     /// Opens track `id`, at `pos`, as an entry starting `start_ms` in; a failure is
@@ -1757,6 +1835,45 @@ mod tests {
         let s = wait(&p, "unheld", |s| s.last_command >= cmd);
         assert_eq!(s.state, PlaybackState::Idle);
         assert_eq!(now(&s), paused);
+    }
+
+    #[test]
+    fn a_scrub_holds_playback_until_the_seek_where_it_lets_go() {
+        let (p, _events, shared) = player();
+        p.play_albums(vec![5], None);
+        let cmd = p.play();
+        wait(&p, "playing", |s| {
+            s.last_command >= cmd
+                && s.state == PlaybackState::Playing
+                && s.position_ms.is_some_and(|ms| ms > 0)
+        });
+        let opens = shared.opened.lock().unwrap().len();
+        let cmd = p.scrub_start(1000);
+        let s = wait(&p, "scrubbing", |s| s.last_command >= cmd);
+        // The track heard, opened again with its album gain.
+        assert_eq!(shared.opened.lock().unwrap()[opens..], [(51, true)]);
+        // Held: the position stays (read after a tick, past the 10 ms fade out).
+        let _ = s;
+        thread::sleep(Duration::from_millis(300));
+        let held = p.state().position_ms;
+        p.scrub_to(2000);
+        p.scrub_to(4000);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(p.state().position_ms, held);
+        // Let go without a seek: on from where it held.
+        let cmd = p.scrub_end();
+        let held = held.unwrap();
+        wait(&p, "on from the hold", |s| {
+            s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms > held)
+        });
+        // Let go with a seek (the track is 2 s): on from there.
+        p.scrub_start(500);
+        p.scrub_to(1500);
+        let cmd = p.seek_to(1500);
+        let s = wait(&p, "on from the seek", |s| {
+            s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms >= 1500)
+        });
+        assert_eq!(now(&s), Some(51));
     }
 
     #[test]
