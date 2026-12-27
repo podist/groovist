@@ -295,8 +295,9 @@ enum Command {
     ScrubStart(u64),
     /// The finger is at `ms`.
     ScrubTo(u64),
-    /// The finger let go: playback goes on from `ms` (where it let go), or where it was held.
-    ScrubEnd(Option<u64>),
+    /// The finger let go: playback goes on from `ms` into track `id` (where it let go; not if
+    /// another is playing by now), or where it was held.
+    ScrubEnd(Option<(u64, i64)>),
     /// Blocks out of the queue (the queue screen).
     Remove(Vec<u64>),
     /// Blocks right after the current one (the queue screen).
@@ -444,10 +445,10 @@ impl Player {
         self.send(Command::ScrubTo(ms))
     }
 
-    /// Ends a scrub: playback goes on from `at` (where the finger let go), or where it was
-    /// held.
-    pub fn scrub_end(&self, at: Option<u64>) -> u64 {
-        self.send(Command::ScrubEnd(at))
+    /// Ends a scrub: playback goes on from `at` into track `track` (where the finger let go,
+    /// if that track still plays), or where it was held.
+    pub fn scrub_end(&self, at: Option<u64>, track: i64) -> u64 {
+        self.send(Command::ScrubEnd(at.map(|ms| (ms, track))))
     }
 
     pub fn outputs_changed(&self, change: OutputChange) -> u64 {
@@ -755,9 +756,13 @@ impl Control {
             }
             Command::ScrubStart(ms) => self.scrub_start(ms),
             // Let go: a seek to there, whether or not a scrub was on (none started without
-            // focus, or ended mid-drag); `handle` ends the scrub after it.
+            // focus, or ended mid-drag), but only in the track dragged on: not into one that
+            // took its place meanwhile. `handle` ends the scrub after it.
             Command::ScrubEnd(at) => {
-                if let Some(ms) = at {
+                self.follow();
+                if let Some((ms, id)) = at
+                    && self.queue.current().is_some_and(|(_, track)| track == id)
+                {
                     self.handle_request(Command::SeekTo(ms));
                 }
             }
@@ -1918,7 +1923,7 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert_eq!(p.state().position_ms, held);
         // Let go without a seek: on from where it held.
-        let cmd = p.scrub_end(None);
+        let cmd = p.scrub_end(None, 0);
         let held = held.unwrap();
         wait(&p, "on from the hold", |s| {
             s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms > held)
@@ -1926,7 +1931,7 @@ mod tests {
         // Let go where the finger is (the track is 2 s): on from there.
         p.scrub_start(500);
         p.scrub_to(1500);
-        let cmd = p.scrub_end(Some(1500));
+        let cmd = p.scrub_end(Some(1500), 51);
         let s = wait(&p, "on from where it let go", |s| {
             s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms >= 1500)
         });
@@ -1945,7 +1950,7 @@ mod tests {
         });
         assert!(!s.scrubbing);
         // Let go with no scrub on (none started, or one ended mid-drag): still a seek there.
-        let cmd = p.scrub_end(Some(1200));
+        let cmd = p.scrub_end(Some(1200), 51);
         wait(&p, "sought without a scrub", |s| {
             s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms >= 1200)
         });
@@ -1956,6 +1961,10 @@ mod tests {
         let cmd = p.next();
         let s = wait(&p, "next", |s| s.last_command >= cmd);
         assert_eq!(now(&s), Some(52));
+        // The finger, dragged on 51, lets go now: 52 isn't sought to its place.
+        let cmd = p.scrub_end(Some(1500), 51);
+        let s = wait(&p, "let go", |s| s.last_command >= cmd);
+        assert!(s.position_ms.is_some_and(|ms| ms < 1500));
         // Not held by the scrub any more: it plays.
         let cmd = p.play();
         wait(&p, "52 playing", |s| {
@@ -2322,7 +2331,7 @@ mod tests {
         let s = wait(&p, "scrubbing", |s| s.last_command >= cmd);
         assert!(s.scrubbing, "{s:?}");
         assert_eq!((now(&s), s.position_ms), (Some(13), Some(1500)));
-        let cmd = p.scrub_end(None);
+        let cmd = p.scrub_end(None, 0);
         assert!(!wait(&p, "let go", |s| s.last_command >= cmd).scrubbing);
         // Played: from there.
         p.play();
