@@ -195,36 +195,39 @@ class RustPlayer(
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
         }
-        loadArtwork(
-            state.index
-                ?.let { state.queue.getOrNull(it.toInt()) }
-                ?.track
-                ?.coverPath,
-        )
+        loadArtwork(state.index?.let { state.queue.getOrNull(it.toInt()) }?.track)
         invalidateState()
     }
 
-    /** Reads an album's cover for the notification and lock screen (SYS-1), once; none for an album without. */
-    private fun loadArtwork(path: String?) {
-        if (path == null) {
+    /** Reads an album's cover for the notification, lock screen and car (SYS-1), once; an album without gets its placeholder. */
+    private fun loadArtwork(track: QueueTrack?) {
+        if (track == null) {
             artwork = null
             return
         }
-        if (artwork?.first == path) return
-        artwork = path to ByteArray(0)
+        val key = artworkKey(track)
+        if (artwork?.first == key) return
+        artwork = key to ByteArray(0)
+        val path = track.coverPath
         scope.launch {
             val bytes =
                 try {
-                    withContext(Dispatchers.IO) { File(path).readBytes() }
+                    withContext(Dispatchers.IO) {
+                        // No cover: its title, as the app's grid shows it (the car needs an image).
+                        if (path == null) placeholderPng(context, track.album) else File(path).readBytes()
+                    }
                 } catch (_: IOException) {
                     return@launch
                 }
-            if (artwork?.first == path) {
-                artwork = path to bytes
+            if (artwork?.first == key) {
+                artwork = key to bytes
                 invalidateState()
             }
         }
     }
+
+    /** What the loaded artwork is of: a cover file, or an album's placeholder. */
+    private fun artworkKey(track: QueueTrack): String = track.coverPath ?: "placeholder:${track.albumId}:${track.album}"
 
     /** Tells system equalizers which session we play on (PLY-7). */
     private fun updateEffects(session: Int?) {
@@ -320,7 +323,7 @@ class RustPlayer(
                 val track = item.track
                 val durationMs = if (i == index) r.durationMs ?: track.durationMs else track.durationMs
                 // The cover loaded is the current track's: on the tracks of its album only.
-                val cover = art?.takeIf { it.first == track.coverPath }?.second
+                val cover = art?.takeIf { it.first == artworkKey(track) }?.second
                 // The uid is unique in the queue: a block and a place in it (a track can be
                 // queued twice).
                 MediaItemData
@@ -373,11 +376,20 @@ class RustPlayer(
                     if (request.songs) core.shufflePlaylistSongs(request.playlist) else core.shufflePlaylistAlbums(request.playlist)
                 is PlayRequest.Track -> core.playTrack(request.track)
                 is PlayRequest.QueueBlock -> core.skipTo(request.block.toULong(), 0u)
+                is PlayRequest.Enqueue -> enqueue(request)
             }
         val loading = handled(number)
         // Playing on: the new album sounds too (with focus).
         return if (prepared && playWhenReady) sound() else loading
     }
+
+    private fun enqueue(r: PlayRequest.Enqueue): ULong =
+        when {
+            r.playlist && r.next -> core.playPlaylistNext(r.id)
+            r.playlist -> core.addPlaylistToQueue(r.id)
+            r.next -> core.playNext(listOf(r.id))
+            else -> core.addToQueue(listOf(r.id))
+        }
 
     override fun handlePrepare(): ListenableFuture<*> {
         prepared = true

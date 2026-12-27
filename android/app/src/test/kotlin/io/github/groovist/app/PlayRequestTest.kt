@@ -20,6 +20,8 @@ class PlayRequestTest {
             PlayRequest.PlaylistShuffle(songs = false, playlist = 4),
             PlayRequest.Track(9),
             PlayRequest.QueueBlock(5),
+            PlayRequest.Enqueue(3, playlist = false, next = true),
+            PlayRequest.Enqueue(4, playlist = true, next = false),
         )) {
             assertEquals(r, parsePlayRequest(r.mediaId()))
         }
@@ -51,6 +53,11 @@ class PlayRequestTest {
             "song:x",
             "queue:",
             "queue:x",
+            "enqueue:",
+            "enqueue:next:album",
+            "enqueue:soon:album:1",
+            "enqueue:next:song:1",
+            "enqueue:next:album:x",
             "episode:1",
             "12",
         )) {

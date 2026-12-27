@@ -63,12 +63,14 @@ Screenshots only in the DHU.
 
 - [x] Settings › android auto › set up: the steps match the phone's screens, and `open android auto settings` opens Android Auto (AUT-9). Afterwards groovist is listed in the car.
 - [x] The root shows `albums`, `artists`, `playlists`, `queue`; albums are a grid with covers and “artist · year” (AUT-2, AUT-3, AUT-5).
-- [x] An album plays whole from its tile; opened, a track plays the album from there (AUT-3, AUT-4).
+- [x] An album opens to `play`, `play next`, `add to queue`, then its tracks; each row does what it says, and a track plays the album from there (AUT-3, AUT-4). Signed off by the user 2026-12-27 (hours of use).
+- [x] Albums without a cover show their title in an outlined square, in the grid and on the playback screen. Signed off by the user 2026-12-27 (hours of use).
 - [x] Artists show “N albums” and open a grid of their albums (AUT-5).
-- [x] A playlist plays whole; opened, an entry plays the playlist from there (AUT-4).
+- [x] A playlist opens to `play`, `play next`, `add to queue`, `shuffle albums`, `shuffle songs`, then its entries; an entry plays the playlist from there (AUT-4). Signed off by the user 2026-12-27 (hours of use).
 - [x] `queue` lists the phone's queue; a block skips there; the phone agrees (AUT-4).
-- [x] The playback screen offers `next album`, `shuffle albums`, `shuffle songs`, and each does what it says (AUT-6).
+- [x] The playback screen offers `next album`; `albums` and each artist start with `shuffle albums` and `shuffle songs` rows, and each does what it says (AUT-6). Signed off by the user 2026-12-27 (hours of use).
 - [x] Search by text finds albums, then artists, then songs; nonsense shows an empty list rather than spinning (AUT-7).
+- [x] A song picked from search plays, and Android Auto doesn't crash. Signed off by the user 2026-12-27 (hours of use).
 - [x] “Play <album> on groovist” plays it; “play <artist> on groovist” shuffles their albums (AUT-7, provisional).
 - [x] After a phone restart, the car shows titles and covers straight away (AUT-8). Signed off by the user 2026-12-26.
 - [x] A week of drives: no titles missing, no disagreement between car and phone about what's next. Signed off by the user 2026-12-26.

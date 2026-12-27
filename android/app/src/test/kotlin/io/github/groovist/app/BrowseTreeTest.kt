@@ -80,6 +80,10 @@ class BrowseTreeTest {
 
     private fun subtitles(items: List<MediaItem>?) = items?.map { it.mediaMetadata.subtitle.toString() }
 
+    private val shuffleAll = listOf(PlayRequest.Shuffle(false, null), PlayRequest.Shuffle(true, null))
+
+    private fun requests(items: List<MediaItem>?) = items?.map { parsePlayRequest(it.mediaId) ?: it.mediaId }
+
     @Test
     fun the_root_has_four_tabs() {
         assertEquals(listOf(ALBUMS_ID, ARTISTS_ID, PLAYLISTS_ID, QUEUE_ID), ids(tree.children(ROOT_ID)))
@@ -87,53 +91,67 @@ class BrowseTreeTest {
     }
 
     @Test
-    fun albums_play_whole_and_open_their_tracks() {
+    fun albums_start_with_the_shuffles_and_open_to_their_actions_and_tracks() {
         val albums = tree.children(ALBUMS_ID)!!
-        assertEquals(listOf(PlayRequest.Album(2, null), PlayRequest.Album(1, null)), albums.map { parsePlayRequest(it.mediaId) })
-        assertEquals(listOf("Joni Mitchell · 1974", "Joni Mitchell · 1971"), subtitles(albums))
-        assertTrue(albums.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == true })
-        val tracks = tree.children(albums[1].mediaId)
-        assertEquals(listOf(PlayRequest.Album(1, 11), PlayRequest.Album(1, 12)), tracks!!.map { parsePlayRequest(it.mediaId) })
-        assertTrue(tracks.none { it.mediaMetadata.isBrowsable == true })
-        // A track, or an album that's gone, has no children.
-        assertNull(tree.children(tracks[0].mediaId))
-        assertNull(tree.children(albums[0].mediaId))
+        assertEquals(shuffleAll + listOf("album:2", "album:1"), requests(albums))
+        assertEquals(listOf("Joni Mitchell · 1974", "Joni Mitchell · 1971"), subtitles(albums.drop(2)))
+        // Tapping an album opens it: Android Auto would play anything playable.
+        assertTrue(albums.drop(2).all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
+        assertEquals(
+            listOf(
+                PlayRequest.Album(1, null),
+                PlayRequest.Enqueue(1, playlist = false, next = true),
+                PlayRequest.Enqueue(1, playlist = false, next = false),
+                PlayRequest.Album(1, 11),
+                PlayRequest.Album(1, 12),
+            ),
+            requests(tree.children("album:1")),
+        )
+        assertEquals(
+            listOf("s${R.string.action_play}", "s${R.string.action_play_next}", "s${R.string.action_add_to_queue}"),
+            tree.children("album:1")!!.take(3).map { it.mediaMetadata.title.toString() },
+        )
+        // An album that's gone, or a track, has no children.
+        assertNull(tree.children("album:2"))
+        assertNull(tree.children(PlayRequest.Album(1, 11).mediaId()))
     }
 
     @Test
-    fun artists_count_their_albums_and_open_them_oldest_first() {
+    fun artists_count_their_albums_and_open_to_their_shuffles_and_albums() {
         val artists = tree.children(ARTISTS_ID)!!
         assertEquals(listOf("q${R.plurals.artist_albums}:2"), subtitles(artists))
         assertEquals(
-            listOf(PlayRequest.Album(1, null), PlayRequest.Album(2, null)),
-            tree.children(artists[0].mediaId)!!.map {
-                parsePlayRequest(it.mediaId)
-            },
+            listOf(PlayRequest.Shuffle(false, 7), PlayRequest.Shuffle(true, 7), "album:1", "album:2"),
+            requests(tree.children(artists[0].mediaId)),
         )
         assertNull(tree.children("artist:99"))
         assertNull(tree.children("artist:x"))
     }
 
     @Test
-    fun playlists_play_whole_or_from_an_entry_that_is_there() {
+    fun playlists_open_to_their_actions_and_the_entries_that_are_there() {
         val playlists = tree.children(PLAYLISTS_ID)!!
-        assertEquals(listOf(PlayRequest.Playlist(3, null)), playlists.map { parsePlayRequest(it.mediaId) })
-        val entries = tree.children(playlists[0].mediaId)!!
-        assertEquals(listOf(PlayRequest.Playlist(3, 30), PlayRequest.Playlist(3, 31)), entries.map { parsePlayRequest(it.mediaId) })
-        assertEquals(listOf("Joni Mitchell · 1971", "Joni Mitchell · Court and Spark"), subtitles(entries))
-        assertNull(tree.children(PlayRequest.Playlist(9, null).mediaId()))
-        assertNull(tree.children(entries[0].mediaId))
+        assertEquals(listOf("list:3"), ids(playlists))
+        assertEquals(
+            listOf(
+                PlayRequest.Playlist(3, null),
+                PlayRequest.Enqueue(3, playlist = true, next = true),
+                PlayRequest.Enqueue(3, playlist = true, next = false),
+                PlayRequest.PlaylistShuffle(false, 3),
+                PlayRequest.PlaylistShuffle(true, 3),
+                PlayRequest.Playlist(3, 30),
+                PlayRequest.Playlist(3, 31),
+            ),
+            requests(tree.children("list:3")),
+        )
+        assertEquals(listOf("Joni Mitchell · 1971", "Joni Mitchell · Court and Spark"), subtitles(tree.children("list:3")!!.drop(5)))
+        assertNull(tree.children("list:9"))
     }
 
     @Test
     fun the_queue_lists_its_blocks_to_skip_to() {
         val queue = tree.children(QUEUE_ID)!!
-        assertEquals(
-            listOf(PlayRequest.QueueBlock(5), PlayRequest.QueueBlock(6), PlayRequest.QueueBlock(8)),
-            queue.map {
-                parsePlayRequest(it.mediaId)
-            },
-        )
+        assertEquals(listOf(PlayRequest.QueueBlock(5), PlayRequest.QueueBlock(6), PlayRequest.QueueBlock(8)), requests(queue))
         assertEquals("s${R.string.queue_shuffle}", queue[1].mediaMetadata.title)
         assertEquals("s${R.string.queue_all_songs} · q${R.plurals.album_tracks}:40", queue[1].mediaMetadata.subtitle)
         assertEquals("Joni Mitchell · s${R.string.queue_song}", queue[2].mediaMetadata.subtitle)
@@ -142,27 +160,47 @@ class BrowseTreeTest {
     @Test
     fun search_answers_albums_then_artists_then_songs() {
         val found = tree.search("joni")
-        assertEquals(listOf(PlayRequest.Album(1, null).mediaId(), "artist:7", PlayRequest.Album(2, 21).mediaId()), ids(found))
+        assertEquals(listOf("album:1", "artist:7", PlayRequest.Album(2, 21).mediaId()), ids(found))
         assertEquals(emptyList<MediaItem>(), tree.search("zzz"))
         assertEquals(emptyList<MediaItem>(), tree.search("  "))
     }
 
     @Test
     fun an_item_is_rebuilt_from_its_id_alone() {
-        assertEquals("Blue", tree.item(PlayRequest.Album(1, null).mediaId())!!.mediaMetadata.title)
-        assertEquals("My Old Man", tree.item(PlayRequest.Album(1, 12).mediaId())!!.mediaMetadata.title)
-        assertEquals("Joni Mitchell", tree.item("artist:7")!!.mediaMetadata.title)
-        assertEquals("Drive", tree.item(PlayRequest.Playlist(3, null).mediaId())!!.mediaMetadata.title)
-        assertEquals("Help Me", tree.item(PlayRequest.Playlist(3, 31).mediaId())!!.mediaMetadata.title)
-        assertEquals("Help Me", tree.item(PlayRequest.QueueBlock(8).mediaId())!!.mediaMetadata.title)
+        fun title(id: String) =
+            tree
+                .item(id)
+                ?.mediaMetadata
+                ?.title
+                ?.toString()
+        assertEquals("Blue", title("album:1"))
+        assertEquals("s${R.string.action_play}", title(PlayRequest.Album(1, null).mediaId()))
+        assertEquals("My Old Man", title(PlayRequest.Album(1, 12).mediaId()))
+        assertEquals("s${R.string.action_add_to_queue}", title(PlayRequest.Enqueue(1, playlist = false, next = false).mediaId()))
+        assertEquals("Joni Mitchell", title("artist:7"))
+        assertEquals("s${R.string.shuffle_songs}", title(PlayRequest.Shuffle(true, 7).mediaId()))
+        assertEquals("s${R.string.shuffle_albums}", title(PlayRequest.Shuffle(false, null).mediaId()))
+        assertEquals("Drive", title("list:3"))
+        assertEquals("s${R.string.shuffle_albums}", title(PlayRequest.PlaylistShuffle(false, 3).mediaId()))
+        assertEquals("s${R.string.action_play_next}", title(PlayRequest.Enqueue(3, playlist = true, next = true).mediaId()))
+        assertEquals("Help Me", title(PlayRequest.Playlist(3, 31).mediaId()))
+        assertEquals("Help Me", title(PlayRequest.QueueBlock(8).mediaId()))
         assertEquals(ALBUMS_ID, tree.item(ALBUMS_ID)!!.mediaId)
         assertEquals(ROOT_ID, tree.item(ROOT_ID)!!.mediaId)
         // Gone, missing or never there.
-        assertNull(tree.item(PlayRequest.Album(9, null).mediaId()))
-        assertNull(tree.item(PlayRequest.Album(1, 99).mediaId()))
-        assertNull(tree.item(PlayRequest.Playlist(3, 32).mediaId()))
-        assertNull(tree.item(PlayRequest.QueueBlock(99).mediaId()))
-        assertNull(tree.item("nonsense"))
+        for (id in listOf(
+            "album:9",
+            "artist:9",
+            "list:9",
+            PlayRequest.Album(9, null).mediaId(),
+            PlayRequest.Album(1, 99).mediaId(),
+            PlayRequest.Playlist(3, 32).mediaId(),
+            PlayRequest.QueueBlock(99).mediaId(),
+            PlayRequest.Track(21).mediaId(),
+            "nonsense",
+        )) {
+            assertNull(id, tree.item(id))
+        }
     }
 
     @Test
