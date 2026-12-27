@@ -9,6 +9,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 
 /** The placeholder image's side, px: as big as a car or lock screen draws a cover. */
@@ -26,7 +27,7 @@ fun placeholderPng(
     context: Context,
     title: String,
 ): ByteArray {
-    val bitmap = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(SIDE, SIDE)
     val canvas = Canvas(bitmap)
     canvas.drawColor(android.graphics.Color.BLACK)
     val line = SIDE / 110f
