@@ -376,7 +376,7 @@ Outside the app the system draws everything, so the aim there is to carry the ap
 | Media notification and lock screen | Track title, album · artist, full-resolution artwork, previous · play/pause · next, and a custom `next album` command |
 | Android Auto | The browse tree, titles and subtitles, artwork, grid or list style per level, search results, custom commands |
 | Bluetooth and headset buttons | Previous, play/pause and next through the media session |
-| Launcher icon | A white mark on black, whatever the accent |
+| Launcher icon | A record seen from above on black: grey rim, white label ring and curve, half-white tonearm. Unchanged by the accent; a white-only version for themed icons and the notification |
 
 ### Android Auto
 

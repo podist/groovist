@@ -132,7 +132,7 @@ M5 brings the full library and the block queue to the car, which completes the o
 - [x] Playable and browsable albums and playlists under the same queue rules.
 - [x] Custom commands, search that always answers, and rebuilding items from media IDs.
 - [x] Setup help for builds not installed from the Play Store (settings › android auto, shown when Android Auto is installed).
-- [x] SYS-2: the launcher icon is a white mark on black whatever the accent (the placeholder ring at first; the user's record-and-tonearm mark replaced it on 2026-12-26, source drawing in `docs/icon/`).
+- [x] SYS-2: the launcher icon is a record with a tonearm, on black, whatever the accent (a placeholder ring until 2026-12-26; the source drawing is in `docs/icon/`).
 
 Closes: AUT-1 to AUT-9, SYS-2.
 

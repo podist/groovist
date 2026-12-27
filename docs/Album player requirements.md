@@ -166,7 +166,7 @@ Android Auto is fully in scope for 1.0 and drives the same block queue as the ph
 | AUT-8 | Items requested by media ID alone are rebuilt from the library with full titles and artwork. | Must |
 | AUT-9 | Settings include Android Auto setup help for builds not installed from the Play Store, in podist’s style. | Must |
 | SYS-1 | The media notification and lock screen show track, album · artist and full-resolution art, with previous, play/pause, next and `next album`. | Must |
-| SYS-2 | The launcher icon is a white mark on black, whatever the accent. | Must |
+| SYS-2 | The launcher icon is a record seen from above, on black, whatever the accent: a grey rim, a white label ring with a curve beneath it, and a tonearm in half-white. | Must |
 
 ## Online features (opt-in)
 
