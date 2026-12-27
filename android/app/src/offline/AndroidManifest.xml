@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The offline flavour asks for no network permission at all (PRV-8). media3-common declares
+     ACCESS_NETWORK_STATE for its NetworkTypeObserver, which only ExoPlayer calls; groovist
+     doesn't ship ExoPlayer, so the permission is dropped here. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+</manifest>

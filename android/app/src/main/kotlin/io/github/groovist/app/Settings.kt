@@ -21,22 +21,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.groovist.app.core.App
 import io.github.groovist.app.core.AppException
+import io.github.groovist.app.core.MusicFolder
 import io.github.groovist.app.core.ReplayGain
 import io.github.groovist.app.core.ReplayGainMode
 import io.github.groovist.app.core.clearCrashReports
@@ -55,39 +60,57 @@ fun SettingsScreen(
     crashDir: String,
     core: App,
     scanner: Scanner,
+    // Bumped each time a page opened from here covers settings: a pending second tap is disarmed.
+    visit: Int,
+    openHealth: () -> Unit,
+    openRequestLog: () -> Unit,
+    openFixAll: () -> Unit,
+    openLicences: () -> Unit,
 ) {
-    // A list picker covers the settings while open.
-    var picker by remember { mutableStateOf<Picker?>(null) }
-    // Bumped by an import: the sections read their settings again.
-    var imports by remember { mutableIntStateOf(0) }
-    var autoHelp by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
-        ) {
-            BasicText(stringResource(R.string.settings), style = Type.title)
-            Spacer(Modifier.height(Space.rowGap))
-            LibrarySection(scanner)
-            DataRows(core, scanner) { imports++ }
-            Spacer(Modifier.height(Space.sectionGap))
-            key(imports) {
-                PlaybackSection(core) { picker = it }
+    CompositionLocalProvider(LocalSettingsVisit provides visit) {
+        // A list picker covers the settings while open.
+        var picker by remember { mutableStateOf<Picker?>(null) }
+        // Bumped by an import: the sections read their settings again.
+        var imports by remember { mutableIntStateOf(0) }
+        var autoHelp by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = Space.margin, end = Space.margin, top = 20.dp, bottom = 20.dp),
+            ) {
+                BasicText(stringResource(R.string.settings), style = Type.title)
+                Spacer(Modifier.height(Space.rowGap))
+                LibrarySection(scanner)
+                SettingRow(
+                    stringResource(R.string.health_row),
+                    stringResource(R.string.health_row_value),
+                    opens = true,
+                    onClick = openHealth,
+                )
+                DataRows(core, scanner) { imports++ }
                 Spacer(Modifier.height(Space.sectionGap))
-                LookSection { picker = it }
+                key(imports) {
+                    PlaybackSection(core) { picker = it }
+                    Spacer(Modifier.height(Space.sectionGap))
+                    LookSection { picker = it }
+                }
+                OnlineSection(core, openRequestLog, openFixAll)
+                AndroidAutoSection { autoHelp = true }
+                Spacer(Modifier.height(Space.sectionGap))
+                SectionTitle(stringResource(R.string.settings_about))
+                SettingRow(stringResource(R.string.licences), stringResource(R.string.licences_value), opens = true, onClick = openLicences)
+                Spacer(Modifier.height(Space.sectionGap))
+                CrashSection(crashDir)
             }
-            AndroidAutoSection { autoHelp = true }
-            Spacer(Modifier.height(Space.sectionGap))
-            CrashSection(crashDir)
-        }
-        if (autoHelp) AndroidAutoHelp { autoHelp = false }
-        picker?.let { p ->
-            ListPicker(p.title, p.options, p.selected, {
-                picker = null
-                p.pick(it)
-            }) { picker = null }
+            if (autoHelp) AndroidAutoHelp { autoHelp = false }
+            picker?.let { p ->
+                ListPicker(p.title, p.options, p.selected, {
+                    picker = null
+                    p.pick(it)
+                }) { picker = null }
+            }
         }
     }
 }
@@ -127,19 +150,24 @@ private fun PlaybackSection(
     gain?.let { g ->
         val names = MODES.map { stringResource(modeName(it)) }
         val title = stringResource(R.string.replaygain)
-        SettingRow(title, stringResource(modeName(g.mode))) {
+        SettingRow(title, stringResource(R.string.replaygain_about), state = stringResource(modeName(g.mode)), opens = true) {
             open(Picker(title, names, MODES.indexOf(g.mode)) { store(g.copy(mode = MODES[it])) })
         }
         val preamps = PREAMPS.map { stringResource(R.string.preamp_value, signed(it)) }
         val preamp = stringResource(R.string.preamp)
-        SettingRow(preamp, stringResource(R.string.preamp_value, signed(g.preampDb))) {
+        SettingRow(
+            preamp,
+            stringResource(R.string.preamp_about),
+            state = stringResource(R.string.preamp_value, signed(g.preampDb)),
+            opens = true,
+        ) {
             open(Picker(preamp, preamps, PREAMPS.indexOf(g.preampDb)) { store(g.copy(preampDb = PREAMPS[it])) })
         }
     }
     val equalizer = remember { equalizerIntent(context) }
     val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     if (equalizer != null) {
-        SettingRow(stringResource(R.string.equalizer), stringResource(R.string.equalizer_value)) {
+        SettingRow(stringResource(R.string.equalizer), stringResource(R.string.equalizer_value), opens = true) {
             // The player's session, so the equalizer applies to it; none before anything has played.
             val session =
                 (context.applicationContext as GroovistApplication)
@@ -167,7 +195,7 @@ private fun LookSection(open: (Picker) -> Unit) {
     SectionTitle(stringResource(R.string.settings_look))
     val title = stringResource(R.string.accent)
     val names = Accent.entries.map { stringResource(it.label) }
-    SettingRow(title, stringResource(accent.label)) {
+    SettingRow(title, stringResource(R.string.accent_about), state = stringResource(accent.label), opens = true) {
         open(
             Picker(title, names, accent.ordinal) {
                 // Stored by the Application, off the main thread.
@@ -178,7 +206,8 @@ private fun LookSection(open: (Picker) -> Unit) {
     // BRW-13: a tap flips it.
     SettingRow(
         stringResource(R.string.artwork_accent),
-        stringResource(if (artwork) R.string.artwork_accent_on else R.string.artwork_accent_off),
+        stringResource(R.string.artwork_accent_about),
+        state = onOff(artwork),
     ) {
         setArtwork(!artwork)
     }
@@ -212,7 +241,7 @@ private fun equalizerIntent(context: Context): Intent? {
 private fun LibrarySection(scanner: Scanner) {
     val state by scanner.state.collectAsState()
     val folders by scanner.folders.collectAsState()
-    var removing by remember { mutableStateOf<String?>(null) }
+    var removing by remember(LocalSettingsVisit.current) { mutableStateOf<String?>(null) }
     LaunchedEffect(scanner) { scanner.refreshFolders() }
     val pick =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
@@ -263,10 +292,60 @@ private fun LibrarySection(scanner: Scanner) {
         scanner.scan()
     }
     val showUnknown by scanner.showUnknown.collectAsState()
-    val unknownValue = stringResource(if (showUnknown) R.string.unknown_shown else R.string.unknown_hidden)
-    SettingRow(stringResource(R.string.unknown_files), unknownValue) {
+    val unknownState = stringResource(if (showUnknown) R.string.unknown_shown else R.string.unknown_hidden)
+    SettingRow(stringResource(R.string.unknown_files), stringResource(R.string.unknown_about), state = unknownState) {
         removing = null
         scanner.toggleShowUnknown()
+    }
+    WriteFilesRow(scanner) { removing = null }
+}
+
+/**
+ * Writing edits to the files (MET-3). Turning it on asks for write access to each folder
+ * that lacks it, one at a time, through the folder picker opened on it; it turns on once
+ * every folder is writable. A folder not picked again leaves it off, and the row says which.
+ */
+@Composable
+private fun WriteFilesRow(
+    scanner: Scanner,
+    tapped: () -> Unit,
+) {
+    val on by scanner.writeFiles.collectAsState()
+    // The folder's key: saved, as the activity may be remade while the picker is open.
+    var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    var refused by remember { mutableStateOf<MusicFolder?>(null) }
+    var next by remember { mutableStateOf(false) }
+    val grant =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            val folder =
+                scanner.folders.value.firstOrNull { it.docId == asking } ?: return@rememberLauncherForActivityResult
+            asking = null
+            if (tree != null && scanner.keepWrite(folder, tree)) next = true else refused = folder
+        }
+    val askNext = {
+        val folder = scanner.foldersWithoutWrite().firstOrNull()
+        if (folder == null) {
+            scanner.setWriteFiles(true)
+        } else {
+            asking = folder.docId
+            // The picker opens on a document, not a tree: the folder itself.
+            val tree = folder.treeUri.toUri()
+            grant.launch(DocumentsContract.buildDocumentUri(tree.authority, DocumentsContract.getTreeDocumentId(tree)))
+        }
+    }
+    LaunchedEffect(next) {
+        if (next) {
+            next = false
+            askNext()
+        }
+    }
+    val value =
+        refused?.let { stringResource(R.string.write_files_grant, folderName(it.docId)) }
+            ?: stringResource(R.string.write_files_about)
+    SettingRow(stringResource(R.string.write_files), value, state = onOff(on)) {
+        tapped()
+        refused = null
+        if (on) scanner.setWriteFiles(false) else askNext()
     }
 }
 
@@ -294,7 +373,7 @@ private fun DataRows(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf(false) }
+    var confirming by remember(LocalSettingsVisit.current) { mutableStateOf(false) }
     var exported by remember { mutableStateOf<String?>(null) }
     var importedValue by remember { mutableStateOf<String?>(null) }
 
@@ -439,7 +518,7 @@ private fun CrashSection(dir: String) {
     var count by remember { mutableStateOf<UInt?>(null) }
     var result by remember { mutableStateOf<CrashResult?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf(false) }
+    var confirming by remember(LocalSettingsVisit.current) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // The app's context, not the activity's: the write can outlast this screen.
     val context = LocalContext.current.applicationContext
@@ -567,7 +646,7 @@ private fun AndroidAutoSection(open: () -> Unit) {
     if (!installed) return
     Spacer(Modifier.height(Space.sectionGap))
     SectionTitle(stringResource(R.string.settings_android_auto))
-    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), open)
+    SettingRow(stringResource(R.string.auto_setup), stringResource(R.string.auto_setup_value), opens = true, onClick = open)
 }
 
 /**
@@ -615,6 +694,9 @@ private const val CRASH_NAME = "groovist-crashes.txt"
 private const val DATA_TYPE = "application/octet-stream"
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     BasicText(text, style = Type.item.copy(color = accent))
 }
+
+/** Which visit to settings this is: the two-tap confirmations start over on each. */
+private val LocalSettingsVisit = compositionLocalOf { 0 }

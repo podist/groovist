@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db::{Db, DbError};
 use crate::library::{ALBUM_ORDER, ReleaseGroup, fold, title_or_file_name};
-use crate::queue::{BlockKind, NewBlock, Queue, View, shuffle};
+use crate::queue::{BlockKind, NewBlock, Part, Queue, View, shuffle};
 
 impl Db {
     /// One block per album of `ids`, in that order, each in track order. Albums gone (or
@@ -73,7 +73,7 @@ impl Db {
                     return Ok(Vec::new());
                 };
                 let mut tracks = self
-                    .playlist_block(id, None)?
+                    .playlist_block(id, None, Part::default())?
                     .map_or_else(Vec::new, |b| b.tracks);
                 tracks.sort_unstable();
                 tracks.dedup();
@@ -107,7 +107,10 @@ impl Db {
             }
             View::Artist(id) => self.artist_albums(id)?.map_or_else(Vec::new, |a| a.own),
             View::Playlist(id) => {
-                return Ok(self.playlist_block(id, Some(seed))?.into_iter().collect());
+                return Ok(self
+                    .playlist_block(id, Some(seed), Part::default())?
+                    .into_iter()
+                    .collect());
             }
         };
         shuffle(&mut ids, seed);
@@ -244,8 +247,8 @@ impl Db {
             )?;
             // One deleted since it was queued isn't saved.
             let mut playlist = tx.prepare_cached(
-                "INSERT INTO queue_block (position, kind, playlist_id, seed)
-                 SELECT ?1, 'playlist', id, ?3 FROM playlist WHERE id = ?2
+                "INSERT INTO queue_block (position, kind, playlist_id, seed, part)
+                 SELECT ?1, 'playlist', id, ?3, ?4 FROM playlist WHERE id = ?2
                  RETURNING id",
             )?;
             for (position, block) in queue.blocks().iter().enumerate() {
@@ -270,8 +273,11 @@ impl Db {
                             None => None,
                         }
                     }
-                    BlockKind::Playlist { id, seed, .. } => playlist
-                        .query_row(params![int(position), id, seed.map(signed)], |r| r.get(0))
+                    BlockKind::Playlist { id, seed, part, .. } => playlist
+                        .query_row(
+                            params![int(position), id, seed.map(signed), part_text(part)],
+                            |r| r.get(0),
+                        )
                         .optional()?,
                     BlockKind::Track => match track_ref(&tx, block.tracks[0])? {
                         Some(r) => Some(song.query_row(params![int(position), r], |r| r.get(0))?),
@@ -365,7 +371,7 @@ impl Db {
                 },
                 "playlist" => match saved.playlist {
                     Some(id) => self
-                        .playlist_block(id, saved.seed.map(unsigned))?
+                        .playlist_block(id, saved.seed.map(unsigned), saved.part.clone())?
                         .into_iter()
                         .collect(),
                     None => Vec::new(),
@@ -580,7 +586,7 @@ fn rows_of(queue: &Queue, rows: &[i64]) -> std::collections::HashMap<u64, i64> {
 fn saved_blocks(conn: &Connection, only: Option<i64>) -> Result<Vec<SavedBlock>, DbError> {
     let mut stmt = conn.prepare_cached(
         "SELECT b.id, b.kind, b.title, b.artist, b.mb_release_id,
-                r.folder, r.rel_path, r.content_hash, b.playlist_id, b.seed
+                r.folder, r.rel_path, r.content_hash, b.playlist_id, b.seed, b.part
          FROM queue_block b LEFT JOIN track_ref r ON r.id = b.track_ref_id
          WHERE ?1 IS NULL OR b.id = ?1
          ORDER BY b.position",
@@ -602,9 +608,35 @@ fn saved_blocks(conn: &Connection, only: Option<i64>) -> Result<Vec<SavedBlock>,
                 },
                 playlist: r.get(8)?,
                 seed: r.get(9)?,
+                part: part_of(r.get::<_, Option<String>>(10)?.as_deref()),
             })
         })?
         .collect::<Result<_, _>>()?)
+}
+
+/// `part` as saved in `queue_block.part`: `None` for every entry, else `only:` or `except:`
+/// and the entry ids.
+fn part_text(part: &Part) -> Option<String> {
+    let (word, ids) = match part {
+        Part::All => return None,
+        Part::Only(ids) => ("only", ids),
+        Part::Except(ids) => ("except", ids),
+    };
+    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+    Some(format!("{word}:{}", ids.join(",")))
+}
+
+/// A saved `queue_block.part`, as [`part_text`] wrote it; anything else is every entry.
+fn part_of(text: Option<&str>) -> Part {
+    let Some((word, ids)) = text.and_then(|t| t.split_once(':')) else {
+        return Part::All;
+    };
+    let ids = ids.split(',').filter_map(|id| id.parse().ok()).collect();
+    match word {
+        "only" => Part::Only(ids),
+        "except" => Part::Except(ids),
+        _ => Part::All,
+    }
 }
 
 /// Album `id`'s tracks in play order; empty if it's gone.
@@ -729,9 +761,10 @@ struct SavedBlock {
     id: i64,
     kind: String,
     album: AlbumKey,
-    /// A playlist block's playlist and seed.
+    /// A playlist block's playlist, seed and part.
     playlist: Option<i64>,
     seed: Option<i64>,
+    part: Part,
 }
 
 #[cfg(test)]
@@ -986,7 +1019,13 @@ mod tests {
         assert_eq!(db.shuffle_albums(View::Playlist(-1), 5).unwrap(), []);
         // Played, then a shuffle of its entries queued after it.
         let mut q = Queue::default();
-        q.play(db.playlist_block(p, None).unwrap().into_iter().collect(), 3);
+        q.play(
+            db.playlist_block(p, None, Part::default())
+                .unwrap()
+                .into_iter()
+                .collect(),
+            3,
+        );
         q.add(db.shuffle_albums(View::Playlist(p), 9).unwrap());
         db.save_queue(&q, 77).unwrap();
         let (loaded, ms) = db.load_queue().unwrap();
@@ -1013,6 +1052,55 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_split_by_play_next_comes_back_in_its_parts() {
+        use crate::playlist::Item;
+        let mut db = library();
+        let p = db.create_playlist("road", 1).unwrap();
+        let (one, two) = (album(&db, "One"), album(&db, "Two"));
+        db.add_to_playlist(
+            p,
+            &[
+                Item::Album(two),
+                Item::Track(track(&db, "solo/1.flac")),
+                Item::Album(one),
+            ],
+        )
+        .unwrap();
+        let mut q = Queue::default();
+        q.play(
+            db.playlist_block(p, None, Part::default())
+                .unwrap()
+                .into_iter()
+                .collect(),
+            1,
+        );
+        q.play_next(db.album_blocks(&[one]).unwrap());
+        db.save_queue(&q, 42).unwrap();
+        let (loaded, ms) = db.load_queue().unwrap();
+        let parts = |q: &Queue| -> Vec<(BlockKind, Vec<i64>)> {
+            q.blocks()
+                .iter()
+                .map(|b| (b.kind.clone(), b.tracks.clone()))
+                .collect()
+        };
+        assert_eq!(parts(&loaded), parts(&q));
+        assert_eq!(loaded.blocks().len(), 3);
+        assert_eq!((loaded.current(), ms), (q.current(), 42));
+        // The rest's first entry removed, and its last moved first: each part keeps its own.
+        let entries = db.playlist_page(p).unwrap().unwrap().entries;
+        db.remove_entries(p, &[entries[1].id]).unwrap();
+        db.move_entries(p, &[entries[2].id], true).unwrap();
+        let (loaded, _) = db.load_queue().unwrap();
+        let tracks: Vec<usize> = loaded.blocks().iter().map(|b| b.tracks.len()).collect();
+        assert_eq!(tracks, [2, 3, 3]);
+        assert_eq!(loaded.current(), q.current());
+        // A saved part that can't be read is every entry.
+        assert_eq!(part_of(Some("odd")), Part::All);
+        assert_eq!(part_of(Some("some:1")), Part::All);
+        assert_eq!(part_of(Some("only:1,x")), Part::Only(vec![1]));
+    }
+
+    #[test]
     fn a_playing_playlist_deleted_leaves_the_rest_saved() {
         use crate::playlist::Item;
         let mut db = library();
@@ -1020,7 +1108,13 @@ mod tests {
         db.add_to_playlist(p, &[Item::Track(track(&db, "solo/1.flac"))])
             .unwrap();
         let mut q = Queue::default();
-        q.play(db.playlist_block(p, None).unwrap().into_iter().collect(), 0);
+        q.play(
+            db.playlist_block(p, None, Part::default())
+                .unwrap()
+                .into_iter()
+                .collect(),
+            0,
+        );
         q.add(db.album_blocks(&[album(&db, "One")]).unwrap());
         db.save_queue(&q, 5).unwrap();
         // Deleted while it plays (or replaced by an import): after a restart the queue goes

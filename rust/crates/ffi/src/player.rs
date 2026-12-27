@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use groovist_core::queue::{Block, BlockKind, NewBlock, Pos, Queue, View};
+use groovist_core::queue::{Block, BlockKind, NewBlock, Part, Pos, Queue, View};
 use tonearm::decode::Decoder;
 use tonearm::engine::{Engine, EngineConfig, EngineEvent, State, Status};
 use tonearm::pipeline::Item;
@@ -224,9 +224,14 @@ pub trait Store: Send {
     /// it now; `None` if it's gone.
     fn album_now(&self, block: u64, album: i64, tracks: &[i64])
     -> Result<Option<NewBlock>, String>;
-    /// Playlist `id` as one block, its entries in order or shuffled from `seed`; `None` if
-    /// there's no such playlist.
-    fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String>;
+    /// Playlist `id` as one block, its entries in order or shuffled from `seed`, only those
+    /// in `part`; `None` if there's no such playlist.
+    fn playlist_block(
+        &self,
+        id: i64,
+        seed: Option<u64>,
+        part: Part,
+    ) -> Result<Option<NewBlock>, String>;
     /// Track `id` alone as a block; `None` if it's gone.
     fn track_block(&self, id: i64) -> Result<Option<NewBlock>, String>;
     /// Queued song block `block` (track `track` when queued) as the library has it now;
@@ -293,6 +298,11 @@ enum Command {
     LibraryChanged,
     /// A playlist was edited: queued ones follow it.
     PlaylistsChanged,
+    /// Files are about to be written (MET-3): pause, let go of every file, and keep later
+    /// commands until [`Command::Unhold`]. Answered once done.
+    Hold(std::sync::mpsc::Sender<()>),
+    /// The files are written: play on if playback was playing, then the kept commands.
+    Unhold,
     /// `Player` was dropped.
     Shutdown,
 }
@@ -392,6 +402,20 @@ impl Player {
 
     pub fn pause(&self) -> u64 {
         self.send(Command::Pause)
+    }
+
+    /// Pauses playback and closes every file it has open, before files are written
+    /// (MET-3); later commands wait for [`Player::unhold`]. Returns once done, or false if
+    /// the control thread didn't answer in time.
+    pub fn hold(&self) -> bool {
+        let (done, held) = std::sync::mpsc::channel();
+        self.send(Command::Hold(done));
+        held.recv_timeout(Duration::from_secs(5)).is_ok()
+    }
+
+    /// Ends [`Player::hold`]: playback goes on where it was if it was playing.
+    pub fn unhold(&self) -> u64 {
+        self.send(Command::Unhold)
     }
 
     pub fn seek_to(&self, ms: u64) -> u64 {
@@ -518,6 +542,13 @@ struct Control {
     /// the library changes, unless something was queued meanwhile.
     restore_pending: bool,
     last_save: Instant,
+    /// Playback was started and not paused since (the engine's state can't say: a paused
+    /// stream that ran dry reads as buffering).
+    wants_play: bool,
+    /// Held while files are written: whether it was playing.
+    held: Option<bool>,
+    /// The commands that came while held, with their numbers.
+    deferred: Vec<(u64, Command)>,
 }
 
 impl Control {
@@ -546,6 +577,9 @@ impl Control {
             resume: None,
             restore_pending: true,
             last_save: Instant::now(),
+            wants_play: false,
+            held: None,
+            deferred: Vec::new(),
         }
     }
 
@@ -559,13 +593,29 @@ impl Control {
                 // The engine stops here, off the caller's thread.
                 Ok((_, Command::Shutdown)) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok((number, command)) => {
-                    self.handle(command);
+                    let mut held = None;
+                    match command {
+                        Command::Hold(done) => {
+                            self.hold();
+                            held = Some(done);
+                        }
+                        Command::Unhold => self.unhold(),
+                        command if self.held.is_some() => {
+                            self.deferred.push((number, command));
+                            continue;
+                        }
+                        command => self.handle(command),
+                    }
                     if number != INTERNAL {
                         self.last_command = number;
                     }
                     // Every call gets an answer at once, and the tick rate follows the state.
                     let active = self.publish(true);
                     next_tick = next_tick.min(Instant::now() + tick(active));
+                    // Answered once the state says so.
+                    if let Some(done) = held {
+                        let _ = done.send(());
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     let active = self.publish(false);
@@ -602,9 +652,11 @@ impl Control {
                 }
                 if let Some(e) = self.engine.as_mut() {
                     e.play();
+                    self.wants_play = true;
                 }
             }
             Command::Pause => {
+                self.wants_play = false;
                 if let Some(e) = self.engine.as_mut() {
                     e.pause();
                 }
@@ -654,7 +706,8 @@ impl Control {
                     self.renew();
                 }
             }
-            Command::Shutdown => {}
+            // Taken in `run`.
+            Command::Shutdown | Command::Hold(_) | Command::Unhold => {}
         }
     }
 
@@ -698,14 +751,14 @@ impl Control {
             let now = match b.kind {
                 BlockKind::Album(album) => self.store.album_now(b.id, album, &b.tracks),
                 // A deleted playlist plays on as it was.
-                BlockKind::Playlist { id, seed, .. } => {
-                    self.store.playlist_block(id, seed).map(|p| {
-                        p.or(Some(NewBlock {
-                            kind: b.kind,
-                            tracks: b.tracks,
-                        }))
-                    })
-                }
+                BlockKind::Playlist {
+                    id, seed, ref part, ..
+                } => self.store.playlist_block(id, seed, part.clone()).map(|p| {
+                    p.or(Some(NewBlock {
+                        kind: b.kind,
+                        tracks: b.tracks,
+                    }))
+                }),
                 BlockKind::Track => self.store.track_now(b.id, b.tracks[0]),
                 BlockKind::Shuffle(_) => continue,
             };
@@ -743,8 +796,44 @@ impl Control {
         self.save();
     }
 
+    /// Pauses and drops the engine, closing every file it had open, to load the current
+    /// track again where it was when playback starts.
+    fn hold(&mut self) {
+        if self.held.is_some() {
+            return;
+        }
+        let loaded = self.resume.is_none() && self.current.is_some();
+        let playing = loaded && self.wants_play && !self.ended();
+        self.wants_play = false;
+        if loaded {
+            self.resume = self.position_ms();
+        }
+        self.engine = None;
+        self.current = None;
+        self.queued = None;
+        self.entries.clear();
+        self.held = Some(playing);
+        self.save_position();
+    }
+
+    fn unhold(&mut self) {
+        let Some(playing) = self.held.take() else {
+            return;
+        };
+        if playing {
+            self.handle(Command::Play);
+        }
+        for (number, command) in std::mem::take(&mut self.deferred) {
+            self.handle(command);
+            if number != INTERNAL {
+                self.last_command = number;
+            }
+        }
+    }
+
     /// Silences the engine and forgets what it holds (the queue emptied under it).
     fn stop(&mut self) {
+        self.wants_play = false;
         if let Some(e) = self.engine.as_mut() {
             e.pause();
         }
@@ -770,7 +859,7 @@ impl Control {
 
     /// `play` on playlist `id`, from entry `entry`.
     fn play_playlist(&mut self, id: i64, entry: Option<i64>) {
-        match self.store.playlist_block(id, None) {
+        match self.store.playlist_block(id, None, Part::default()) {
             Ok(Some(block)) if !block.tracks.is_empty() => {
                 let start = match entry.map(|e| self.store.playlist_start(id, e)) {
                     Some(Ok(Some(start))) => start,
@@ -805,7 +894,7 @@ impl Control {
             Source::Albums(albums) => self.store.album_blocks(albums),
             Source::Playlist(id) => self
                 .store
-                .playlist_block(*id, None)
+                .playlist_block(*id, None, Part::default())
                 .map(|b| b.into_iter().collect()),
             Source::Track(id) => self.store.track_block(*id).map(|b| b.into_iter().collect()),
         };
@@ -1446,26 +1535,40 @@ mod tests {
             }
             Ok(self.album_blocks(&[album])?.pop())
         }
-        /// Playlist 1: track 41, then album 3. Playlist 2 has nothing to play; 9 fails.
-        fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
+        /// Playlist 1: track 41 (entry 1), then album 3 (entry 2); edited, only album 3.
+        /// Playlist 2 has nothing to play; 9 fails.
+        fn playlist_block(
+            &self,
+            id: i64,
+            seed: Option<u64>,
+            part: Part,
+        ) -> Result<Option<NewBlock>, String> {
             if self.0.deleted.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            let (tracks, albums, starts) = match id {
-                1 if self.0.edited.load(Ordering::SeqCst) => {
-                    (vec![31, 32], vec![true, true], vec![0])
-                }
-                1 => (vec![41, 31, 32], vec![false, true, true], vec![0, 1]),
-                2 => (Vec::new(), Vec::new(), Vec::new()),
+            let entries: Vec<(i64, Vec<i64>)> = match id {
+                1 if self.0.edited.load(Ordering::SeqCst) => vec![(2, vec![31, 32])],
+                1 => vec![(1, vec![41]), (2, vec![31, 32])],
+                2 => Vec::new(),
                 9 => return Err("gone".into()),
                 _ => return Ok(None),
             };
+            let (mut tracks, mut albums, mut starts, mut ids) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for (e, t) in entries.iter().filter(|(e, _)| part.holds(*e)) {
+                starts.push(tracks.len());
+                ids.push(*e);
+                albums.extend(t.iter().map(|_| t.len() > 1));
+                tracks.extend(t);
+            }
             Ok(Some(NewBlock {
                 kind: BlockKind::Playlist {
                     id,
                     seed,
+                    part,
                     albums,
                     starts,
+                    entries: ids,
                 },
                 tracks,
             }))
@@ -1622,6 +1725,41 @@ mod tests {
     }
 
     #[test]
+    fn held_while_files_are_written_it_lets_go_and_plays_on() {
+        let (p, _events, shared) = player();
+        // Album 5's long tracks: still on the first when held, however slow the run.
+        p.play_albums(vec![5], None);
+        let cmd = p.play();
+        wait(&p, "playing", |s| {
+            s.last_command >= cmd && s.state == PlaybackState::Playing
+        });
+        assert!(p.hold());
+        let held = p.state();
+        // Nothing loaded: its decoders, and their files, are gone.
+        assert_eq!(held.state, PlaybackState::Idle);
+        assert_eq!(now(&held), Some(51));
+        let opens = shared.opened.lock().unwrap().len();
+        // Commands wait for the write.
+        let next = p.next();
+        thread::sleep(Duration::from_millis(50));
+        assert!(p.state().last_command < next);
+        assert_eq!(shared.opened.lock().unwrap().len(), opens);
+        p.unhold();
+        let s = wait(&p, "on, then the next", |s| s.last_command >= next);
+        assert_eq!(now(&s), Some(52), "on past where it was");
+        wait(&p, "playing", |s| s.state == PlaybackState::Playing);
+        // Not playing when held: it stays paused after.
+        let cmd = p.pause();
+        let ps = wait(&p, "paused", |s| s.last_command >= cmd);
+        let paused = now(&ps);
+        assert!(p.hold());
+        let cmd = p.unhold();
+        let s = wait(&p, "unheld", |s| s.last_command >= cmd);
+        assert_eq!(s.state, PlaybackState::Idle);
+        assert_eq!(now(&s), paused);
+    }
+
+    #[test]
     fn a_playlist_plays_its_tracks_each_with_its_gain() {
         let (p, events, shared) = player();
         p.play_albums(vec![1], None);
@@ -1657,6 +1795,22 @@ mod tests {
         let cmd = p.play_playlist(3, None);
         wait(&p, "the commands", |s| s.last_command >= cmd);
         assert_eq!(events.errors.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn play_next_in_a_playlist_plays_before_its_next_entry() {
+        let (p, events, _shared) = player();
+        p.play_playlist(1, None);
+        p.add(Source::Albums(vec![5]));
+        let cmd = p.play_next(Source::Albums(vec![3]));
+        let s = wait(&p, "queued", |s| s.last_command >= cmd);
+        // After the playing entry (track 41), before the playlist's album 3 entry.
+        assert_eq!(ids(&s), [41, 31, 32, 31, 32, 51, 52]);
+        assert_eq!(now(&s), Some(41));
+        let cmd = p.playlists_changed();
+        let s = wait(&p, "renewed", |s| s.last_command >= cmd);
+        assert_eq!(ids(&s), [41, 31, 32, 31, 32, 51, 52]);
+        assert!(events.errors.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1716,7 +1870,10 @@ mod tests {
         assert_eq!(ids(&wait(&p, "added", |s| s.last_command >= cmd)), [41, 13]);
         shared.emptied.store(true, Ordering::SeqCst);
         let cmd = p.library_changed();
-        assert_eq!(ids(&wait(&p, "renewed", |s| s.last_command >= cmd)), []);
+        assert_eq!(
+            ids(&wait(&p, "renewed", |s| s.last_command >= cmd)),
+            Vec::<i64>::new()
+        );
     }
 
     #[test]
@@ -1938,7 +2095,10 @@ mod tests {
         // A library not scanned yet (a backup restore): nothing, and nothing saved.
         let (p, _) = player_with(&shared);
         let cmd = p.seek_to(0);
-        assert_eq!(ids(&wait(&p, "started", |s| s.last_command >= cmd)), []);
+        assert_eq!(
+            ids(&wait(&p, "started", |s| s.last_command >= cmd)),
+            Vec::<i64>::new()
+        );
         assert_eq!(shared.saves.load(Ordering::SeqCst), 0);
         // Scanned: restored at its place, paused (idle until played).
         shared.ready.store(true, Ordering::SeqCst);

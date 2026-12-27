@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -47,6 +48,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.groovist.app.core.AlbumTile
 import kotlin.math.cos
@@ -73,34 +79,73 @@ fun Action(
     ) { BasicText(label, style = Type.action) }
 }
 
-/** A setting: its name, its value under it in grey. A tap changes it; null, it isn't pressable. */
+/**
+ * A setting: its name, its value under it in grey, cut at [maxLines]. A tap changes it;
+ * null, it isn't pressable.
+ */
 @Composable
 fun SettingRow(
     name: String,
     value: String,
+    maxLines: Int = Int.MAX_VALUE,
+    // The setting's current state ("on", "auto", "0 dB"), after the name in the accent color: the
+    // description under it says what the setting does, whatever its state.
+    state: String? = null,
+    // A tap opens another screen (a picker, a page, a dialog): a chevron at the right says so.
+    opens: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = Space.actionRow)
             .then(if (onClick != null) Modifier.tiltPressable(onClick = onClick) else Modifier)
             .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(name, style = Type.listTitle)
-        BasicText(value, style = Type.body.copy(color = Palette.secondary))
+        Column(Modifier.weight(1f)) {
+            val color = accent
+            val title =
+                if (state == null) {
+                    AnnotatedString(name)
+                } else {
+                    buildAnnotatedString {
+                        append(name)
+                        append(": ")
+                        withStyle(SpanStyle(color = color)) { append(state) }
+                    }
+                }
+            BasicText(title, style = Type.listTitle)
+            if (value.isNotEmpty()) {
+                BasicText(value, style = Type.body.copy(color = Palette.secondary), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (opens) {
+            Canvas(Modifier.padding(start = 16.dp, end = 4.dp).size(width = 9.dp, height = 16.dp)) {
+                val path =
+                    Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, size.height / 2)
+                        lineTo(0f, size.height)
+                    }
+                drawPath(path, Palette.secondary, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
     }
 }
 
 /**
  * A text field as a line: no box, a 2 dp line under the text, grey while idle and
- * the accent color while typing.
+ * the accent color while typing. One line, or up to [maxLines], scrolling past them.
+ * [label] is what TalkBack calls it (ACC-1): the heading shown above it.
  */
 @Composable
 fun LineField(
     value: String,
     onValueChange: (String) -> Unit,
+    label: String,
     modifier: Modifier = Modifier,
+    maxLines: Int = 1,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -109,7 +154,8 @@ fun LineField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
+        singleLine = maxLines == 1,
+        maxLines = maxLines,
         textStyle = Type.listTitle,
         cursorBrush = SolidColor(accent),
         keyboardOptions = keyboardOptions,
@@ -118,6 +164,7 @@ fun LineField(
             modifier
                 .fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label }
                 .drawBehind {
                     val w = LINE.toPx()
                     drawRect(line, topLeft = Offset(0f, size.height - w), size = Size(size.width, w))
@@ -271,3 +318,7 @@ internal fun albumCaption(album: AlbumTile): String {
     val artist = album.artist.ifEmpty { stringResource(R.string.header_unknown_artist) }
     return album.year?.let { stringResource(R.string.album_caption, artist, it.toInt()) } ?: artist
 }
+
+/** "on" or "off", a toggle setting's state. */
+@Composable
+internal fun onOff(on: Boolean): String = stringResource(if (on) R.string.setting_on else R.string.setting_off)

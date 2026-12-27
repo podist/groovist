@@ -16,14 +16,21 @@ use groovist_core::folders::Folder;
 use groovist_core::group;
 use groovist_core::library;
 use groovist_core::playlist;
-use groovist_core::queue::{Block, BlockKind, NewBlock, Queue, View};
+use groovist_core::queue::{Block, BlockKind, NewBlock, Part, Queue, View};
 use groovist_core::queue_store::QueuedTrack;
 use groovist_core::restore;
 use groovist_core::scan;
 use groovist_core::waveform::Levels;
 
+mod artist_info;
 mod details;
+mod edit;
+mod fix;
+mod fix_all;
 mod gain;
+mod health;
+mod lyrics;
+mod net;
 mod player;
 
 pub use details::{
@@ -47,6 +54,13 @@ pub trait FileOpener: Send + Sync {
     /// Opens document `doc_id` of picked folder `folder` (its key) for reading, and gives up
     /// the descriptor: Rust closes it. -1 if it can't be opened.
     fn open(&self, folder: String, doc_id: String) -> i32;
+    /// As [`FileOpener::open`], for reading and writing (MET-3). -1 if it can't be: no
+    /// write access to the folder, among others. Rust doesn't close the descriptor: it
+    /// hands it back through [`FileOpener::finish_writing`].
+    fn open_for_writing(&self, folder: String, doc_id: String) -> i32;
+    /// Closes a descriptor from [`FileOpener::open_for_writing`], so the provider knows the
+    /// write is done; false if it failed to save it.
+    fn finish_writing(&self, fd: i32) -> bool;
 }
 
 /// The app's version.
@@ -440,10 +454,18 @@ pub struct App {
     level: Arc<Level>,
     /// Kotlin's file opener, given with the player.
     opener: Mutex<Option<Arc<dyn FileOpener>>>,
+    /// Where a file is copied while it's written (MET-4), held while writing: one at a time.
+    spare: Mutex<PathBuf>,
+    /// Held for writing while files are written; for reading while a waveform decodes one.
+    files: std::sync::RwLock<()>,
     /// The last waveforms made: track, bins, peaks; newest last.
     waves: Mutex<Vec<(i64, u32, Vec<f32>)>>,
     /// Counts [`App::waveform`] calls, so a newer one abandons an older one.
     wave_calls: AtomicU64,
+    /// Online requests' fetcher and rate.
+    net: net::Net,
+    /// The `fix all` run.
+    fix_all: fix_all::FixAll,
 }
 
 #[uniffi::export]
@@ -467,8 +489,12 @@ impl App {
             player: Mutex::new(None),
             level: Arc::new(Level::new(replaygain)),
             opener: Mutex::new(None),
+            spare: Mutex::new(library.join("write.spare")),
+            files: std::sync::RwLock::new(()),
             waves: Mutex::new(Vec::new()),
             wave_calls: AtomicU64::new(0),
+            net: net::Net::default(),
+            fix_all: fix_all::FixAll::default(),
         })
     }
 
@@ -547,6 +573,8 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or_else(|| AppError::Read("the player isn't started".into()))?;
+        // Not while files are written.
+        let _files = self.files.read().unwrap_or_else(PoisonError::into_inner);
         let mut decoder = open_decoder(&self.db, opener.as_ref(), track).map_err(AppError::Read)?;
         let mut levels = Levels::new(decoder.format().sample_rate);
         let mut chunk = Vec::new();
@@ -793,6 +821,11 @@ impl App {
         {
             let mut db = self.db();
             db.regroup()?;
+            // After the regroup: it keeps every edited field's file values, which expiry
+            // compares with.
+            if db.expire_written(now_secs() - groovist_core::edit::WRITTEN_KEPT_SECS)? > 0 {
+                db.regroup()?;
+            }
             self.art.prune(&db)?;
         }
         // The queue follows the library (and is restored, if it was waiting for one).
@@ -1192,7 +1225,7 @@ impl App {
     }
 
     /// Takes the whole listing of the picked folder `folder` (its key): forgets
-    /// tracks no longer in it and returns the paths of the audio files to read, new or
+    /// tracks no longer in it and returns the paths of the audio and `.lrc` files to read, new or
     /// changed (LIB-3). Pass each to [`App::scan_file`].
     ///
     /// # Errors
@@ -1224,6 +1257,9 @@ impl App {
         let entry = scan::Entry::from(entry);
         if art::is_image(&entry.rel_path) {
             return self.scan_image(folder, &entry, borrow_file(fd)?);
+        }
+        if groovist_core::lyrics::is_lyrics_file(&entry.rel_path) {
+            return self.scan_lyrics(folder, &entry, borrow_file(fd)?);
         }
         let mut read = scan::read(borrow_file(fd)?);
         if let Ok(track) = &mut read {
@@ -1278,6 +1314,23 @@ impl App {
             track_count: a.track_count,
             duration_ms: a.duration_ms,
         }
+    }
+
+    /// [`App::scan_file`] for a `.lrc` file: its text stored (UTF-8, or UTF-16 with a byte
+    /// order mark), unless it's too long to be lyrics.
+    fn scan_lyrics(&self, folder: &str, entry: &scan::Entry, file: File) -> Result<bool, AppError> {
+        use groovist_core::lyrics::MAX_FILE;
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| AppError::Read(e.to_string()))?;
+        let mut db = self.db();
+        if bytes.len() as u64 > MAX_FILE {
+            db.store_unreadable(folder, entry)?;
+            return Ok(false);
+        }
+        db.store_lyrics_file(folder, entry, &groovist_core::lyrics::decode(&bytes))?;
+        Ok(true)
     }
 
     /// [`App::scan_file`] for a folder image: its thumbnail is made, then its hash stored.
@@ -1363,6 +1416,11 @@ impl App {
             return Ok(());
         }
         *self.opener.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&opener));
+        // A write the app died during: its file goes back as it was before anything plays it.
+        let _ = edit::recover(
+            &self.spare.lock().unwrap_or_else(PoisonError::into_inner),
+            &*opener,
+        );
         let store = LibraryStore {
             db: Arc::clone(&self.db),
             art: Arc::clone(&self.art),
@@ -1599,9 +1657,14 @@ impl Store for LibraryStore {
         self.db().track_now(block, track).map_err(|e| e.to_string())
     }
 
-    fn playlist_block(&self, id: i64, seed: Option<u64>) -> Result<Option<NewBlock>, String> {
+    fn playlist_block(
+        &self,
+        id: i64,
+        seed: Option<u64>,
+        part: Part,
+    ) -> Result<Option<NewBlock>, String> {
         self.db()
-            .playlist_block(id, seed)
+            .playlist_block(id, seed, part)
             .map_err(|e| e.to_string())
     }
 
@@ -1711,7 +1774,12 @@ mod tests {
     /// No paths.
     const NONE: [&str; 0] = [];
 
-    fn dirs(name: &str) -> AppConfig {
+    /// A fresh app in its own folders (named `name`, one per test).
+    pub(crate) fn app_named(name: &str) -> App {
+        App::new(dirs(name)).unwrap()
+    }
+
+    pub(crate) fn dirs(name: &str) -> AppConfig {
         let root = std::env::temp_dir().join(format!("groovist-ffi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (user, lib) = (root.join("files"), root.join("no_backup"));
@@ -1878,6 +1946,58 @@ mod tests {
         app.regroup().unwrap();
         assert_eq!(app.wanted_art().unwrap(), []);
         assert_eq!(app.plan_scan("f", listing()).unwrap(), NONE);
+    }
+
+    #[test]
+    fn an_album_edit_renames_it_in_place_and_a_revert_restores_it() {
+        use std::os::fd::AsRawFd;
+        let app = App::new(dirs("edits")).unwrap();
+        app.add_folder(MusicFolder {
+            doc_id: "f".into(),
+            tree_uri: "content://f".into(),
+        })
+        .unwrap();
+        app.plan_scan("f", vec![entry("A/1.flac")]).unwrap();
+        assert!(
+            app.scan_file("f", entry("A/1.flac"), data("art.flac").as_raw_fd())
+                .unwrap()
+        );
+        app.regroup().unwrap();
+        let id = app.albums(AlbumSort::Year, true).unwrap()[0].albums[0].id;
+        let track = app.album_page(id).unwrap().unwrap().tracks[0].id;
+
+        app.edit_album(id, "ALBUM", vec!["Record (Live)".into()])
+            .unwrap();
+        // Same id, new title, and the details say where it came from.
+        assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record (Live)");
+        let album = app.album_tags(id).unwrap().unwrap();
+        assert_eq!(
+            (
+                album[0].field.as_str(),
+                album[0].values.clone(),
+                album[0].edited
+            ),
+            ("ALBUM", Some(vec!["Record (Live)".to_owned()]), 1)
+        );
+        let tags = app.track_tags(track).unwrap().unwrap();
+        let tag = tags.iter().find(|t| t.field == "ALBUM").unwrap();
+        assert_eq!(
+            tag.source,
+            edit::TagSource::Library {
+                file: vec!["Record".into()],
+                written: false
+            }
+        );
+        assert_eq!(tags[0].group, edit::TagGroup::Tags);
+
+        app.edit_track(track, "GENRE", vec!["Jazz".into()]).unwrap();
+        app.revert_track(track, Some("GENRE".into())).unwrap();
+        app.revert_album(id, None).unwrap();
+        assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record");
+        let tags = app.track_tags(track).unwrap().unwrap();
+        assert!(tags.iter().all(|t| t.source == edit::TagSource::File));
+        assert_eq!(app.track_tags(-1).unwrap(), None);
+        assert_eq!(app.album_tags(-1).unwrap(), None);
     }
 
     #[test]
@@ -2223,6 +2343,23 @@ mod tests {
                 }
                 File::open(self.0.join(doc_id)).map_or(-1, IntoRawFd::into_raw_fd)
             }
+            fn open_for_writing(&self, _folder: String, doc_id: String) -> i32 {
+                use std::os::fd::IntoRawFd;
+                if doc_id.starts_with("bad") {
+                    return -1;
+                }
+                File::options()
+                    .read(true)
+                    .write(true)
+                    .open(self.0.join(doc_id))
+                    .map_or(-1, IntoRawFd::into_raw_fd)
+            }
+            fn finish_writing(&self, fd: i32) -> bool {
+                use std::os::fd::FromRawFd;
+                // SAFETY: a descriptor `open_for_writing` gave up.
+                drop(unsafe { File::from_raw_fd(fd) });
+                true
+            }
         }
 
         /// An app whose library holds one album of `tracks` (name, rate, ms), and its
@@ -2305,6 +2442,362 @@ mod tests {
                 assert!(Instant::now() < until, "waited for {what}: {s:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        /// Tags fixture file `name` in `root` as a tagger would, and scans it again.
+        fn tag(app: &App, root: &Path, name: &str) {
+            use std::os::fd::AsRawFd;
+            let path = root.join(name);
+            let mut f = File::options().read(true).write(true).open(&path).unwrap();
+            let fields = [
+                ("TITLE", name),
+                ("ARTIST", "Band"),
+                ("ALBUMARTIST", "Band"),
+                ("ALBUM", "Record"),
+            ]
+            .map(|(k, v)| (k.to_owned(), vec![v.to_owned()]));
+            groovist_core::write::write(&mut f, &fields, None, &root.join("tagger.spare"), "t")
+                .unwrap();
+            let rel = format!("Band/2020 - Record/{name}");
+            let entry = ScanEntry {
+                doc_id: rel.clone(),
+                rel_path: rel,
+                size: 2,
+                mtime_ms: 2,
+            };
+            let file = File::open(&path).unwrap();
+            assert!(app.scan_file("f", entry, file.as_raw_fd()).unwrap());
+            app.regroup().unwrap();
+        }
+
+        fn album_root(name: &str) -> PathBuf {
+            std::env::temp_dir()
+                .join(format!("groovist-ffi-{name}-{}", std::process::id()))
+                .join("no_backup/music/Band/2020 - Record")
+        }
+
+        /// Field `field` of `file` as a scan reads it.
+        fn file_tag(file: &Path, field: &str) -> Vec<String> {
+            groovist_core::scan::read(File::open(file).unwrap())
+                .unwrap()
+                .tags
+                .into_iter()
+                .filter(|(f, _)| f == field)
+                .map(|(_, v)| v)
+                .collect()
+        }
+
+        fn album_source(app: &App, track: i64) -> edit::TagSource {
+            app.track_tags(track)
+                .unwrap()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.field == "ALBUM")
+                .unwrap()
+                .source
+        }
+
+        #[test]
+        fn a_fix_tags_files_named_by_their_paths() {
+            use crate::net::tests::{all_on, fake, ok};
+            let (app, _events, id) = album(
+                "fix-writes",
+                &[("01 One", 48_000, 100), ("02 Two", 48_000, 100)],
+            );
+            let root = album_root("fix-writes");
+            assert_eq!(
+                file_tag(&root.join("01 One.wav"), "ALBUM"),
+                Vec::<String>::new(),
+                "untagged"
+            );
+            app.set_fetcher(fake(vec![ok(&crate::fix::tests::release(
+                "r1",
+                [100, 100],
+            ))]));
+            all_on(&app, "");
+            app.set_write_files(true).unwrap();
+            let w = app.fix_album(id, "r1".into(), false).unwrap().unwrap();
+            assert_eq!(w.failed, 0, "{w:?}");
+            for (name, title) in [("01 One.wav", "One"), ("02 Two.wav", "Two")] {
+                let file = root.join(name);
+                assert_eq!(file_tag(&file, "ALBUM"), ["Hits!"], "{name}");
+                assert_eq!(file_tag(&file, "TITLE"), [title], "{name}");
+                assert_eq!(file_tag(&file, "ALBUMARTIST"), ["Band"], "{name}");
+                assert_eq!(file_tag(&file, "MUSICBRAINZ_ALBUMID"), ["r1"], "{name}");
+            }
+            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Hits!");
+        }
+
+        #[test]
+        fn a_cover_edit_is_written_and_reverted() {
+            let (app, _events, id) = album("cover-writes", &[("01 One", 48_000, 100)]);
+            let root = album_root("cover-writes");
+            tag(&app, &root, "01 One.wav");
+            let file = root.join("01 One.wav");
+            let front = |file: &Path| {
+                let mut f = File::open(file).unwrap();
+                groovist_core::write::front_cover(&mut f).unwrap()
+            };
+            // A front cover groovist can't show, nor lofty tell the format of (WebP).
+            let gif = b"RIFF\x04\x00\x00\x00WEBP".to_vec();
+            {
+                use std::os::fd::AsRawFd;
+                let mut f = File::options().read(true).write(true).open(&file).unwrap();
+                groovist_core::write::write(
+                    &mut f,
+                    &[],
+                    Some(Some((&gif, Some("image/webp")))),
+                    &root.join("gif.spare"),
+                    "t",
+                )
+                .unwrap();
+                let rel = "Band/2020 - Record/01 One.wav".to_owned();
+                let entry = ScanEntry {
+                    doc_id: rel.clone(),
+                    rel_path: rel,
+                    size: 3,
+                    mtime_ms: 3,
+                };
+                assert!(
+                    app.scan_file("f", entry, File::open(&file).unwrap().as_raw_fd())
+                        .unwrap()
+                );
+                app.regroup().unwrap();
+            }
+            assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
+            let image = std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/data/cover.png"),
+            )
+            .unwrap();
+            let name = app.db().keep_cover_image(&image, None).unwrap();
+            app.set_write_files(true).unwrap();
+            let w = app.edit_album(id, "~COVER", vec![name.clone()]).unwrap();
+            assert_eq!(w.failed, 0, "{w:?}");
+            assert_eq!(front(&file).as_deref(), Some(&image[..]));
+            let shown = app.album_page(id).unwrap().unwrap().cover_path;
+            assert!(
+                shown.is_some_and(|p| p.contains(&name)),
+                "the album shows it"
+            );
+            // Reverted: the file's own front cover is back, though groovist couldn't show it.
+            assert_eq!(
+                app.revert_album(id, Some("~COVER".into())).unwrap().failed,
+                0
+            );
+            assert_eq!(front(&file), Some(gif));
+            assert_eq!(app.album_page(id).unwrap().unwrap().cover_path, None);
+            assert_eq!(
+                app.db().cover_image(&name).unwrap(),
+                None,
+                "no edit names it"
+            );
+        }
+
+        #[test]
+        fn edits_are_written_to_the_files_and_reverts_put_them_back() {
+            let (app, _events, id) = album(
+                "writes",
+                &[("01 One", 48_000, 100), ("02 broken", 48_000, 100)],
+            );
+            let root = album_root("writes");
+            tag(&app, &root, "01 One.wav");
+            tag(&app, &root, "02 broken.wav");
+            let one = app.album_page(id).unwrap().unwrap().tracks[0].id;
+            let none = edit::FileWrites {
+                failed: 0,
+                reason: None,
+            };
+
+            // Off by default: the library only.
+            assert!(!app.write_files().unwrap());
+            assert_eq!(
+                app.edit_track(one, "GENRE", vec!["Jazz".into()]).unwrap(),
+                none
+            );
+            assert_eq!(
+                file_tag(&root.join("01 One.wav"), "GENRE"),
+                Vec::<String>::new()
+            );
+            app.revert_track(one, None).unwrap();
+
+            app.set_write_files(true).unwrap();
+            let w = app
+                .edit_album(id, "ALBUM", vec!["Record (Live)".into()])
+                .unwrap();
+            // The broken track can't be opened: its edit stays in the library.
+            assert_eq!(
+                w,
+                edit::FileWrites {
+                    failed: 1,
+                    reason: Some(edit::WriteFailure::Access)
+                }
+            );
+            assert_eq!(
+                file_tag(&root.join("01 One.wav"), "ALBUM"),
+                ["Record (Live)"]
+            );
+            // Nothing else in the file changed.
+            assert_eq!(file_tag(&root.join("01 One.wav"), "TITLE"), ["01 One.wav"]);
+            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record (Live)");
+            assert_eq!(
+                album_source(&app, one),
+                edit::TagSource::Library {
+                    file: vec!["Record".into()],
+                    written: true
+                }
+            );
+
+            // A revert puts the file back, even with writing off.
+            app.set_write_files(false).unwrap();
+            assert_eq!(app.revert_album(id, None).unwrap(), none);
+            assert_eq!(file_tag(&root.join("01 One.wav"), "ALBUM"), ["Record"]);
+            assert_eq!(app.album_page(id).unwrap().unwrap().title, "Record");
+            assert_eq!(
+                app.album_tags(id).unwrap().unwrap()[0].edited,
+                0,
+                "every edit gone"
+            );
+            assert!(!root.join("../../../write.spare").exists());
+        }
+
+        #[test]
+        fn edits_that_cant_be_written_say_why_and_stay() {
+            let (app, _events, id) = album(
+                "unwritable",
+                &[
+                    ("01 One", 48_000, 100),
+                    ("02 Two", 48_000, 100),
+                    ("03 Three", 48_000, 100),
+                ],
+            );
+            let root = album_root("unwritable");
+            tag(&app, &root, "01 One.wav");
+            tag(&app, &root, "02 Two.wav");
+            let page = app.album_page(id).unwrap().unwrap();
+            let by_title = |title: &str| page.tracks.iter().find(|t| t.title == title).unwrap().id;
+            let (one, three) = (by_title("01 One.wav"), by_title("Three"));
+            app.set_write_files(true).unwrap();
+            let failed = |why| edit::FileWrites {
+                failed: 1,
+                reason: Some(why),
+            };
+
+            // A field WAV's ID3 tag has no frame for: kept in the library, and said why.
+            let w = app
+                .edit_track(one, "MOOD_OF_THE_DAY", vec!["calm".into()])
+                .unwrap();
+            assert_eq!(w, failed(edit::WriteFailure::Unsupported));
+            // Its values come from its path: written alone, the field would hide the rest.
+            let w = app.edit_track(three, "GENRE", vec!["Jazz".into()]).unwrap();
+            assert_eq!(w, failed(edit::WriteFailure::Untagged));
+
+            let path = root.join("01 One.wav");
+
+            // A written edit whose file has gone stays: there's nothing to put back into.
+            app.edit_track(one, "DATE", vec!["2021".into()]).unwrap();
+            let moved = root.join("01 One.moved");
+            std::fs::rename(&path, &moved).unwrap();
+            let w = app.revert_track(one, Some("DATE".into())).unwrap();
+            assert_eq!(w, failed(edit::WriteFailure::Access));
+            std::fs::rename(&moved, &path).unwrap();
+            app.revert_track(one, None).unwrap();
+
+            // Written while playing: the player pauses and lets go of its files, then
+            // plays on where it was.
+            let cmd = app.play_album(id, Some(one));
+            wait(&app, "loaded", |s| {
+                s.last_command >= cmd && s.index.is_some()
+            });
+            let cmd = app.play();
+            wait(&app, "playing", |s| {
+                s.last_command >= cmd && s.state == player::PlaybackState::Playing
+            });
+            let w = app.edit_album(id, "DATE", vec!["2022".into()]).unwrap();
+            assert_eq!(
+                w,
+                failed(edit::WriteFailure::Untagged),
+                "only the untagged one"
+            );
+            assert_eq!(file_tag(&path, "DATE"), ["2022"]);
+            wait(&app, "playing again", |s| {
+                s.state == player::PlaybackState::Playing
+            });
+        }
+
+        #[test]
+        fn a_file_a_write_left_broken_is_put_back() {
+            let (app, _events, _) = album("recovery", &[("01 One", 48_000, 100)]);
+            let root = album_root("recovery");
+            let path = root.join("01 One.wav");
+            let before = std::fs::read(&path).unwrap();
+            let spare = app.spare.lock().unwrap().clone();
+            std::fs::write(&spare, &before).unwrap();
+            let mut record = spare.as_os_str().to_owned();
+            record.push(".of");
+            std::fs::write(&record, "f\nBand/2020 - Record/01 One.wav").unwrap();
+            std::fs::write(&path, b"broken").unwrap();
+            let opener = app.opener.lock().unwrap().clone().unwrap();
+            edit::recover(&spare, &*opener).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!spare.exists());
+        }
+
+        #[test]
+        fn library_health_merges_split_discs() {
+            let (app, _events, _) = album("health", &[("01 One", 48_000, 100)]);
+            let store = |path: &str, title: &str| {
+                let track = groovist_core::scan::Track {
+                    codec: "flac".into(),
+                    duration_ms: 1000,
+                    sample_rate: Some(44_100),
+                    bit_depth: Some(16),
+                    channels: Some(2),
+                    bitrate: None,
+                    tags: [
+                        ("ALBUM", "Double"),
+                        ("ARTIST", "Duo"),
+                        ("TITLE", title),
+                        ("TRACKNUMBER", "1"),
+                    ]
+                    .map(|(f, v)| (f.to_owned(), v.to_owned()))
+                    .to_vec(),
+                    content_hash: path.bytes().collect(),
+                    picture: None,
+                    cover: None,
+                };
+                let entry = groovist_core::scan::Entry {
+                    rel_path: path.into(),
+                    size: 1,
+                    mtime_ms: 1,
+                };
+                app.db().store_track("f", &entry, &track).unwrap();
+            };
+            store("Double/CD1/1.flac", "x");
+            store("Double/CD2/1.flac", "y");
+            app.regroup().unwrap();
+            let h = app.library_health().unwrap();
+            assert_eq!(h.split_discs.len(), 1);
+            let ids: Vec<i64> = h.split_discs[0].albums.iter().map(|a| a.id).collect();
+            let shown = health::Merge::Discs { count: 2 };
+            assert_eq!(h.split_discs[0].merge, shown);
+            // A plan other than the one now: nothing happens.
+            let other = health::Merge::AlbumArtist { name: "Duo".into() };
+            assert_eq!(app.merge_albums(ids.clone(), other.clone()).unwrap(), None);
+            let w = app.merge_albums(ids, shown).unwrap().unwrap();
+            assert_eq!(w.failed, 0);
+            let h = app.library_health().unwrap();
+            assert_eq!(h.split_discs, []);
+            let doubles: Vec<AlbumTile> = app
+                .albums(AlbumSort::Title, true)
+                .unwrap()
+                .into_iter()
+                .flat_map(|s| s.albums)
+                .filter(|a| a.title == "Double")
+                .collect();
+            assert_eq!(doubles.len(), 1, "one album");
+            assert_eq!(doubles[0].track_count, 2);
+            assert!(h.no_year.iter().any(|a| a.title == "Double"));
+            assert_eq!(app.merge_albums(vec![], other).unwrap(), None);
         }
 
         #[test]
@@ -2448,18 +2941,16 @@ mod tests {
             let ids: Vec<i64> = page.entries.iter().map(|e| e.id).collect();
             app.move_playlist_entries(p, vec![ids[1]], true).unwrap();
             assert_eq!(app.playlist_page(p).unwrap().unwrap().entries[0].id, ids[1]);
-            // Played: one block, labelled with its name; then put next, added, shuffled.
+            // Played, labelled with its name; put next (after the playing entry), added, shuffled.
             app.play_playlist(p, None);
             let cmd = app.play_playlist_next(p);
             let cmd = cmd.max(app.add_playlist_to_queue(p));
             wait(&app, "queued", |s| s.last_command >= cmd);
             let v = app.queue_view().unwrap();
-            let b = &v.blocks[0];
-            assert_eq!(
-                (b.kind, b.album_id, b.title.as_str(), b.track_count),
-                (QueueBlockKind::Playlist, None, "trip", 3)
-            );
-            assert_eq!(v.blocks.len(), 3);
+            let counts: Vec<u32> = v.blocks.iter().map(|b| b.track_count).collect();
+            assert_eq!(counts, [2, 3, 1, 3]);
+            let last = (v.blocks[3].kind, v.blocks[3].title.as_str());
+            assert_eq!(last, (QueueBlockKind::Playlist, "trip"));
             let cmd = app.shuffle_playlist_albums(p);
             wait(&app, "shuffled", |s| s.last_command >= cmd);
             assert_eq!(

@@ -32,6 +32,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -178,6 +179,28 @@ private sealed interface Screen {
     data class Playlist(
         val id: Long,
     ) : Screen
+
+    /** Library health (HLT-1), from settings. */
+    data object Health : Screen
+
+    /** Every request made (PRV-6), from settings. */
+    data object RequestLog : Screen
+
+    /** Every licence (OSS-1), from settings › about. */
+    data object Licences : Screen
+
+    /** One library's licence texts: its place in the licences list. */
+    data class Licence(
+        val index: Int,
+    ) : Screen
+
+    /** `update all album info` (MET-6), from settings. */
+    data object FixAll : Screen
+
+    /** `update album info` (MET-6). */
+    data class Fix(
+        val id: Long,
+    ) : Screen
 }
 
 /** Measures and keeps the content, but places (and so draws, hit-tests and reads out) it only if [shown]. */
@@ -191,6 +214,10 @@ private fun Modifier.onlyIf(shown: Boolean): Modifier =
 private fun parseStack(saved: String): List<Screen> =
     saved.split(' ').filter { it.length > 1 }.mapNotNull { s ->
         if (s == "s0") return@mapNotNull Screen.Search
+        if (s == "h0") return@mapNotNull Screen.Health
+        if (s == "l0") return@mapNotNull Screen.RequestLog
+        if (s == "y0") return@mapNotNull Screen.FixAll
+        if (s == "o0") return@mapNotNull Screen.Licences
         // The queue screen, before it moved into now playing.
         if (s == "q0") return@mapNotNull null
         val id = s.drop(1).toLongOrNull() ?: return@mapNotNull null
@@ -199,6 +226,8 @@ private fun parseStack(saved: String): List<Screen> =
             'f' -> Screen.AlbumDetails(id)
             'd' -> Screen.TrackDetails(id)
             'p' -> Screen.Playlist(id)
+            'x' -> Screen.Fix(id)
+            'n' -> Screen.Licence(id.toInt())
             else -> Screen.Artist(id)
         }
     }
@@ -212,6 +241,12 @@ private fun saveStack(stack: List<Screen>): String =
             is Screen.AlbumDetails -> "f${it.id}"
             is Screen.TrackDetails -> "d${it.id}"
             is Screen.Playlist -> "p${it.id}"
+            Screen.Health -> "h0"
+            Screen.RequestLog -> "l0"
+            Screen.FixAll -> "y0"
+            Screen.Licences -> "o0"
+            is Screen.Licence -> "n${it.index}"
+            is Screen.Fix -> "x${it.id}"
         }
     }
 
@@ -249,12 +284,32 @@ private fun Home(
     val scan by scanner.state.collectAsState()
     val imports by scanner.imports.collectAsState()
     LaunchedEffect((scan as? ScanState.Done)?.generation, imports) { playlists.refresh() }
+    // Kept through a scan, so open pages reload once it's done, not as it starts.
+    var library by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(scan) { (scan as? ScanState.Done)?.let { library = it.generation } }
     var settings by rememberSaveable { mutableStateOf(false) }
     // Albums and artists opened over the library, last on top.
     var saved by rememberSaveable { mutableStateOf("") }
     val stack = parseStack(saved)
     val push = { s: Screen -> saved = saveStack(stack + s) }
-    val pop = { saved = saveStack(stack.dropLast(1)) }
+    // A page opened from settings (health, the request log, update all, licences) goes over the
+    // library with settings closed but kept composed, unplaced, as the stack keeps its layers: back
+    // to this depth shows it again as it was. Closed any other way, it starts afresh next time.
+    var settingsUnder by rememberSaveable { mutableIntStateOf(-1) }
+    var settingsVisit by rememberSaveable { mutableIntStateOf(0) }
+    val pop = {
+        saved = saveStack(stack.dropLast(1))
+        if (settingsUnder >= 0 && stack.size - 1 == settingsUnder) {
+            settingsUnder = -1
+            settings = true
+        }
+    }
+    val fromSettings = { s: Screen ->
+        settingsUnder = stack.size
+        settingsVisit++
+        settings = false
+        push(s)
+    }
     // Held here so the page last open is kept while settings is over it.
     val pivot = rememberPivotState(PAGES, 0)
     BackHandler(enabled = settings) { settings = false }
@@ -282,10 +337,28 @@ private fun Home(
                     LocalSheetOpen provides nowPlaying,
                     LocalPlaylists provides playlists,
                     LocalImports provides imports,
+                    LocalLibrary provides library,
                 ) {
-                    Screens(crashDir, core, scanner, playing, player, controls, queueing, pivot, settings, stack, push, pop) {
-                        settings = true
-                    }
+                    Screens(
+                        crashDir,
+                        core,
+                        scanner,
+                        playing,
+                        player,
+                        controls,
+                        queueing,
+                        pivot,
+                        settings,
+                        stack,
+                        push,
+                        pop,
+                        settingsUnder >= 0,
+                        settingsVisit,
+                        { settings = true },
+                        { fromSettings(Screen.Health) },
+                        { fromSettings(Screen.RequestLog) },
+                        { fromSettings(Screen.FixAll) },
+                    ) { fromSettings(Screen.Licences) }
                 }
             }
             // The mini player's room, under every screen while something is queued.
@@ -372,7 +445,14 @@ private fun Screens(
     stack: List<Screen>,
     push: (Screen) -> Unit,
     pop: () -> Unit,
+    // Settings is closed under a page opened from it: kept composed, unplaced.
+    settingsKept: Boolean,
+    settingsVisit: Int,
     openSettings: () -> Unit,
+    openHealth: () -> Unit,
+    openRequestLog: () -> Unit,
+    openFixAll: () -> Unit,
+    openLicences: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         val openAlbum = { id: Long -> push(Screen.Album(id)) }
@@ -389,20 +469,30 @@ private fun Screens(
                 Box(Modifier.onlyIf(!settings && i == stack.lastIndex)) {
                     when (screen) {
                         is Screen.Album ->
-                            AlbumScreen(core, screen.id, playing, queueing, openArtist) {
+                            AlbumScreen(core, screen.id, playing, queueing, openArtist, { push(Screen.Fix(screen.id)) }) {
                                 push(Screen.AlbumDetails(screen.id))
                             }
                         is Screen.AlbumDetails ->
-                            AlbumDetailsScreen(core, screen.id, player) { push(Screen.TrackDetails(it)) }
-                        is Screen.TrackDetails -> TrackDetailsScreen(core, screen.id, player)
+                            AlbumDetailsScreen(core, scanner, screen.id, player) { push(Screen.TrackDetails(it)) }
+                        is Screen.TrackDetails -> TrackDetailsScreen(core, scanner, screen.id, player)
                         is Screen.Artist -> ArtistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, openAlbum)
                         Screen.Search -> SearchScreen(core, queueing, !settings && i == stack.lastIndex, openAlbum, openArtist)
                         is Screen.Playlist -> PlaylistScreen(core, screen.id, queueing, !settings && i == stack.lastIndex, pop)
+                        Screen.Health -> HealthScreen(core, scanner, openAlbum)
+                        Screen.RequestLog -> RequestLogScreen(core)
+                        Screen.FixAll -> FixAllScreen(core, scanner)
+                        Screen.Licences -> LicencesScreen { push(Screen.Licence(it)) }
+                        is Screen.Licence -> LicenceScreen(screen.index)
+                        is Screen.Fix -> FixScreen(core, scanner, screen.id, pop)
                     }
                 }
             }
         }
-        if (settings) SettingsScreen(crashDir, core, scanner)
+        if (settings || settingsKept) {
+            Box(Modifier.onlyIf(settings)) {
+                SettingsScreen(crashDir, core, scanner, settingsVisit, openHealth, openRequestLog, openFixAll, openLicences)
+            }
+        }
     }
 }
 

@@ -268,8 +268,23 @@ impl Db {
             .optional()?)
     }
 
+    /// Track `id`'s path below its folder; `None` if it's gone.
+    ///
+    /// # Errors
+    /// If SQLite fails.
+    pub fn track_rel_path(&self, id: i64) -> Result<Option<String>, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT rel_path FROM library.track WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Takes the whole listing of `folder` (a picked folder's key): forgets the
-    /// tracks no longer in it, and returns the audio files to read, new or changed, in
+    /// tracks no longer in it, and returns the audio (and `.lrc`) files to read, new or changed, in
     /// listing order.
     ///
     /// # Errors
@@ -286,7 +301,9 @@ impl Db {
                  UNION ALL
                  SELECT rel_path, size, mtime_ms, 0 FROM library.unreadable WHERE folder = ?1
                  UNION ALL
-                 SELECT rel_path, size, mtime_ms, 0 FROM library.image WHERE folder = ?1",
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.image WHERE folder = ?1
+                 UNION ALL
+                 SELECT rel_path, size, mtime_ms, 0 FROM library.lyrics_file WHERE folder = ?1",
             )?;
             let rows = stmt.query_map([folder], |r| {
                 let unhashed: bool = r.get(3)?;
@@ -308,15 +325,19 @@ impl Db {
             )?;
             let mut readable =
                 tx.prepare("DELETE FROM library.unreadable WHERE folder = ?1 AND rel_path = ?2")?;
-            for e in entries
-                .iter()
-                .filter(|e| is_audio(&e.rel_path) || crate::art::is_image(&e.rel_path))
-            {
+            for e in entries.iter().filter(|e| {
+                is_audio(&e.rel_path)
+                    || crate::art::is_image(&e.rel_path)
+                    || crate::lyrics::is_lyrics_file(&e.rel_path)
+            }) {
                 let stamp = (i64::try_from(e.size).unwrap_or(i64::MAX), e.mtime_ms);
                 if known.remove(&e.rel_path) == Some(Some(stamp)) {
                     continue;
                 }
-                if is_audio(&e.rel_path) || crate::art::read_at_once(&e.rel_path) {
+                if is_audio(&e.rel_path)
+                    || crate::art::read_at_once(&e.rel_path)
+                    || crate::lyrics::is_lyrics_file(&e.rel_path)
+                {
                     read.push(e.rel_path.clone());
                 } else {
                     readable.execute([folder, &e.rel_path])?;
@@ -332,10 +353,13 @@ impl Db {
                 tx.prepare("DELETE FROM library.unreadable WHERE folder = ?1 AND rel_path = ?2")?;
             let mut image =
                 tx.prepare("DELETE FROM library.image WHERE folder = ?1 AND rel_path = ?2")?;
+            let mut lyrics =
+                tx.prepare("DELETE FROM library.lyrics_file WHERE folder = ?1 AND rel_path = ?2")?;
             for path in known.keys() {
                 track.execute([folder, path])?;
                 bad.execute([folder, path])?;
                 image.execute([folder, path])?;
+                lyrics.execute([folder, path])?;
             }
         }
         tx.commit()?;
@@ -386,6 +410,8 @@ impl Db {
             |r| r.get(0),
         )?;
         tx.execute("DELETE FROM library.tag WHERE track_id = ?1", [id])?;
+        // Read afresh: the next regroup lays the user's edits over it again.
+        tx.execute("DELETE FROM library.file_tag WHERE track_id = ?1", [id])?;
         {
             let mut insert = tx.prepare(
                 "INSERT INTO library.tag (track_id, field, ord, value, inferred)
@@ -396,6 +422,17 @@ impl Db {
                 let ord = ords.entry(field).or_insert(0);
                 insert.execute(params![id, field, *ord, value, false])?;
                 *ord += 1;
+            }
+            // The embedded cover, by its hash, as a field: an edit can replace it like any
+            // other (MET-6), and art reads it from here.
+            if let Some(hash) = &track.cover {
+                insert.execute(params![
+                    id,
+                    crate::write::COVER,
+                    0,
+                    crate::art::hex(hash),
+                    false
+                ])?;
             }
             // A file with none of the tags that say what it is: what its path says (LIB-16).
             // Only fields the file lacks: its own TRACKNUMBER or DATE stays.
@@ -434,6 +471,10 @@ impl Db {
         )?;
         tx.execute(
             "DELETE FROM library.image WHERE folder = ?1 AND rel_path = ?2",
+            [folder, &entry.rel_path],
+        )?;
+        tx.execute(
+            "DELETE FROM library.lyrics_file WHERE folder = ?1 AND rel_path = ?2",
             [folder, &entry.rel_path],
         )?;
         tx.execute(

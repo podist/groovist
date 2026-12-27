@@ -37,6 +37,7 @@ pub(crate) const USERDATA: &[&str] = &[
     include_str!("db/userdata_v2.sql"),
     include_str!("db/userdata_v3.sql"),
     include_str!("db/userdata_v4.sql"),
+    include_str!("db/userdata_v5.sql"),
 ];
 
 /// `library.db` migrations (table names qualified with `library.`).
@@ -50,6 +51,11 @@ const LIBRARY: &[&str] = &[
     include_str!("db/library_v7.sql"),
     include_str!("db/library_v8.sql"),
     include_str!("db/library_v9.sql"),
+    include_str!("db/library_v10.sql"),
+    include_str!("db/library_v11.sql"),
+    include_str!("db/library_v12.sql"),
+    include_str!("db/library_v13.sql"),
+    include_str!("db/library_v14.sql"),
 ];
 
 /// The app's databases on one connection.
@@ -76,6 +82,7 @@ impl Db {
     /// If `userdata.db` can't be opened or migrated, or `library.db` can't be created.
     pub fn open(userdata_dir: &Path, library_dir: &Path) -> Result<Self, DbError> {
         let conn = Connection::open(userdata_dir.join("userdata.db"))?;
+        natural_collation(&conn)?;
         // Set every time: the mode is stored in the file, and a file restored from another
         // build could be in WAL mode. Switching also folds any log into the file.
         conn.pragma_update(None, "journal_mode", "DELETE")?;
@@ -109,6 +116,7 @@ impl Db {
     /// Only if SQLite itself fails.
     pub fn open_in_memory() -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
+        natural_collation(&conn)?;
         conn.pragma_update(None, "foreign_keys", true)?;
         migrate(&conn, "main", USERDATA)?;
         conn.execute("ATTACH DATABASE ':memory:' AS library", [])?;
@@ -151,6 +159,13 @@ impl Db {
 }
 
 /// Attaches `library.db` at `path` as `library`, in WAL mode, and migrates it.
+/// `COLLATE natural_order`: numbers in names compare as numbers (`2 Song` before `10 Song`), so
+/// unnumbered tracks named by number play in order.
+fn natural_collation(conn: &Connection) -> Result<(), DbError> {
+    conn.create_collation("natural_order", crate::health::natural)?;
+    Ok(())
+}
+
 fn attach_library(conn: &Connection, path: &Path) -> Result<(), DbError> {
     conn.execute("ATTACH DATABASE ?1 AS library", [path.to_string_lossy()])?;
     // WAL: the scanner's writes don't block readers. Also the first read of the file, so a
@@ -251,6 +266,7 @@ mod tests {
                 "queue_block",
                 "queue_state",
                 "setting",
+                "sqlite_sequence",
                 "track_ref"
             ]
         );
@@ -260,15 +276,21 @@ mod tests {
                 "album",
                 "album_artist",
                 "artist",
+                "artist_photo",
+                "cover_image",
                 "document",
+                "file_tag",
                 "image",
+                "lyrics_file",
+                "net_cache",
+                "request_log",
                 "tag",
                 "track",
                 "unreadable"
             ]
         );
-        assert_eq!(version(&db, "main"), 4);
-        assert_eq!(version(&db, "library"), 9);
+        assert_eq!(version(&db, "main"), 5);
+        assert_eq!(version(&db, "library"), 14);
     }
 
     #[test]
@@ -397,7 +419,7 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         let db = Db::open(&user, &lib).unwrap();
-        assert_eq!(version(&db, "library"), 9);
+        assert_eq!(version(&db, "library"), 14);
         assert_eq!(count(&db, "SELECT count(*) FROM library.track"), 0);
         assert_eq!(db.setting("accent").unwrap().as_deref(), Some("blue"));
         drop(db);
@@ -410,8 +432,14 @@ mod tests {
                 "album",
                 "album_artist",
                 "artist",
+                "artist_photo",
+                "cover_image",
                 "document",
+                "file_tag",
                 "image",
+                "lyrics_file",
+                "net_cache",
+                "request_log",
                 "tag",
                 "track",
                 "unreadable"

@@ -1,0 +1,744 @@
+{
+ "id": "92a42e82-b36f-4308-82c1-68bad2e03c89",
+ "name": "Third Eye Blind",
+ "relations": [
+  {
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {},
+   "type": "BBC Music page",
+   "ended": true,
+   "target-type": "url",
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "attribute-values": {},
+   "type-id": "d028a975-000c-4525-9333-d3c8425e4b54",
+   "end": "2020-11-19",
+   "url": {
+    "resource": "https://www.bbc.co.uk/music/artists/92a42e82-b36f-4308-82c1-68bad2e03c89",
+    "id": "4ee87523-b40c-4077-8d81-f202291c394b"
+   }
+  },
+  {
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "url": {
+    "id": "ce01cd3f-da34-4d0b-99ff-74a5336908c8",
+    "resource": "https://www.imdb.com/name/nm1773016/"
+   },
+   "end": null,
+   "type-id": "94c8b0cc-4477-4106-932c-da60e63de61c",
+   "attribute-values": {},
+   "type": "IMDb",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "target-type": "url",
+   "ended": false
+  },
+  {
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "type": "VIAF",
+   "target-type": "url",
+   "ended": false,
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "end": null,
+   "type-id": "e8571dcc-35d4-4e91-a577-a3382fd84460",
+   "attribute-values": {},
+   "url": {
+    "resource": "http://viaf.org/viaf/150295952",
+    "id": "8537adbb-4894-43b7-b1cb-cf350084d0e8"
+   }
+  },
+  {
+   "type": "allmusic",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "target-type": "url",
+   "ended": false,
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "url": {
+    "id": "8e087e38-cb4c-43ab-9821-030df5c10319",
+    "resource": "https://www.allmusic.com/artist/mn0000926237"
+   },
+   "end": null,
+   "type-id": "6b3e3c85-0002-4f34-aca6-80ace0d7e846",
+   "attribute-values": {}
+  },
+  {
+   "ended": false,
+   "target-type": "url",
+   "type": "bandcamp",
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "url": {
+    "id": "3a6cd8c8-937d-466e-9330-52115406490f",
+    "resource": "https://thirdeyeblind.bandcamp.com/"
+   },
+   "type-id": "c550166e-0548-4a18-b1d4-e2ae423a3e88",
+   "attribute-values": {},
+   "end": null,
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": []
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "type": "bandsintown",
+   "end": null,
+   "type-id": "ea45ed3d-2d5e-456e-8c32-94b6f51426e2",
+   "attribute-values": {},
+   "url": {
+    "resource": "https://www.bandsintown.com/a/297",
+    "id": "f5672156-5ba7-4f7d-ac70-60a6378503be"
+   },
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": []
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "type": "discogs",
+   "end": null,
+   "attribute-values": {},
+   "type-id": "04a5b104-a4c2-4bac-99a1-7b837c37d9e4",
+   "url": {
+    "resource": "https://www.discogs.com/artist/252693",
+    "id": "6c74cc62-c321-47a8-b5ae-c3ddd3e0b609"
+   },
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": []
+  },
+  {
+   "ended": false,
+   "target-type": "url",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "type": "free streaming",
+   "end": null,
+   "type-id": "769085a1-c2f7-4c24-a532-2375a77693bd",
+   "attribute-values": {},
+   "url": {
+    "resource": "https://open.spotify.com/artist/6TcnmlCSxihzWOQJ8k0rNS",
+    "id": "04585f2b-bf3a-41bf-8745-f9f57f0ee50c"
+   },
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": ""
+  },
+  {
+   "attribute-values": {},
+   "type-id": "769085a1-c2f7-4c24-a532-2375a77693bd",
+   "end": null,
+   "url": {
+    "id": "589783cb-947d-4fbc-a1fb-610d4afe7503",
+    "resource": "https://www.deezer.com/artist/2473"
+   },
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": [],
+   "target-type": "url",
+   "ended": false,
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "type": "free streaming"
+  },
+  {
+   "type": "last.fm",
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "target-type": "url",
+   "ended": false,
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "url": {
+    "id": "50e138ff-a8d7-4bd5-8eaf-077d66e9504a",
+    "resource": "https://www.last.fm/music/Third+Eye+Blind"
+   },
+   "attribute-values": {},
+   "type-id": "08db8098-c0df-4b78-82c3-c8697b4bba7f",
+   "end": null
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "type": "lyrics",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "url": {
+    "id": "a3bec035-0f3b-4f73-9879-99c164323a7d",
+    "resource": "https://genius.com/artists/Third-eye-blind"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "e4d73442-3762-45a8-905c-401da65544ed",
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": ""
+  },
+  {
+   "end": null,
+   "type-id": "bac47923-ecde-4b59-822e-d08f0cd10156",
+   "attribute-values": {},
+   "url": {
+    "id": "d8961ed0-7583-498d-b8a1-d7f7756af55c",
+    "resource": "https://myspace.com/thirdeyeblind"
+   },
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "target-type": "url",
+   "ended": false,
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "type": "myspace"
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "type": "official homepage",
+   "end": null,
+   "attribute-values": {},
+   "type-id": "fe33d22f-c3b0-4d68-bd53-a856badf2b15",
+   "url": {
+    "id": "d5c37380-1b81-4174-9c0c-232d87d55d1a",
+    "resource": "http://thirdeyeblind.com/"
+   },
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": ""
+  },
+  {
+   "type-id": "d94fb61c-fa20-4e3c-a19a-71a949fb2c55",
+   "attribute-values": {},
+   "end": null,
+   "url": {
+    "id": "5cf4a45f-7a6a-4ad3-96d8-db28ae61300c",
+    "resource": "http://musicmoz.org/Bands_and_Artists/T/Third_Eye_Blind/"
+   },
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "target-type": "url",
+   "ended": false,
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {},
+   "type": "other databases"
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "type": "other databases",
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "url": {
+    "resource": "https://imvdb.com/n/third-eye-blind",
+    "id": "2105965c-69a2-4fcf-8fbe-a7fc74046e2e"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "d94fb61c-fa20-4e3c-a19a-71a949fb2c55",
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": []
+  },
+  {
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "type-id": "d94fb61c-fa20-4e3c-a19a-71a949fb2c55",
+   "attribute-values": {},
+   "end": null,
+   "url": {
+    "id": "560bfc2f-7e2c-4acf-8d00-999cfefa9d37",
+    "resource": "https://rateyourmusic.com/artist/third_eye_blind"
+   },
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "type": "other databases",
+   "target-type": "url",
+   "ended": false
+  },
+  {
+   "end": null,
+   "attribute-values": {},
+   "type-id": "d94fb61c-fa20-4e3c-a19a-71a949fb2c55",
+   "url": {
+    "id": "dac5c4fd-ea5f-4f4e-8e3e-5720a9bc2ccd",
+    "resource": "https://www.musik-sammler.de/artist/third-eye-blind/"
+   },
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "target-type": "url",
+   "ended": false,
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "type": "other databases"
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "type": "other databases",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "url": {
+    "resource": "https://www.spirit-of-rock.com/en/band/Third_Eye_Blind",
+    "id": "3647459a-a090-433b-9022-431e6d149fff"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "d94fb61c-fa20-4e3c-a19a-71a949fb2c55",
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": []
+  },
+  {
+   "ended": false,
+   "target-type": "url",
+   "type": "other databases",
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "url": {
+    "id": "94f854c7-2f85-435e-9a19-21328b743eab",
+    "resource": "https://www.whosampled.com/Third-Eye-Blind/"
+   },
+   "end": null,
+   "type-id": "d94fb61c-fa20-4e3c-a19a-71a949fb2c55",
+   "attribute-values": {},
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": ""
+  },
+  {
+   "url": {
+    "resource": "https://www.onkyomusic.com/artist/third-eye-blind/release/red-star-4061747",
+    "id": "1e33782c-4a4a-42ce-b753-7a0c3038398f"
+   },
+   "attribute-values": {},
+   "type-id": "f8319a2f-f824-4617-81c8-be6560b3b203",
+   "end": "2019-10-06",
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "ended": true,
+   "target-type": "url",
+   "type": "purchase for download",
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {}
+  },
+  {
+   "end": "2020-10-12",
+   "type-id": "f8319a2f-f824-4617-81c8-be6560b3b203",
+   "attribute-values": {},
+   "url": {
+    "id": "bf1c6c33-5359-4c35-972a-b7ef1396535c",
+    "resource": "https://play.google.com/store/music/artist?id=Atmz3svbearsjrhfzijxeanfz7y"
+   },
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "target-type": "url",
+   "ended": true,
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "type": "purchase for download"
+  },
+  {
+   "url": {
+    "id": "848a02b4-1202-416b-babf-477f9d91c979",
+    "resource": "https://7digital.com/artist/third-eye-blind"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "f8319a2f-f824-4617-81c8-be6560b3b203",
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "ended": false,
+   "target-type": "url",
+   "type": "purchase for download",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null
+  },
+  {
+   "target-credit": "",
+   "source-credit": "",
+   "attributes": [],
+   "attribute-values": {},
+   "type-id": "f8319a2f-f824-4617-81c8-be6560b3b203",
+   "end": null,
+   "url": {
+    "resource": "https://itunes.apple.com/artist/id733629",
+    "id": "367b9475-4e58-4879-b894-49b54651de52"
+   },
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "type": "purchase for download",
+   "target-type": "url",
+   "ended": false
+  },
+  {
+   "ended": false,
+   "target-type": "url",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "type": "purchase for download",
+   "end": null,
+   "attribute-values": {},
+   "type-id": "f8319a2f-f824-4617-81c8-be6560b3b203",
+   "url": {
+    "id": "b4a5fe48-5f28-449b-8591-b44ec7e661f4",
+    "resource": "https://open.qobuz.com/artist/171822"
+   },
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": []
+  },
+  {
+   "url": {
+    "resource": "https://www.junodownload.com/artists/Third+Eye+Blind/",
+    "id": "3e4f1afc-0f71-4c93-bbcd-f099c9d59786"
+   },
+   "attribute-values": {},
+   "type-id": "f8319a2f-f824-4617-81c8-be6560b3b203",
+   "end": null,
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "target-type": "url",
+   "ended": false,
+   "type": "purchase for download",
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {}
+  },
+  {
+   "url": {
+    "id": "7d07fc12-a659-49b3-9a7f-e140343fe4bc",
+    "resource": "https://www.amazon.com/-/e/B000APXN9U"
+   },
+   "type-id": "611b1862-67af-4253-a64f-34adba305d1d",
+   "attribute-values": {},
+   "end": null,
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "ended": false,
+   "target-type": "url",
+   "type": "purchase for mail-order",
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {}
+  },
+  {
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "attribute-values": {},
+   "type-id": "b6f02157-a9d3-4f24-9057-0675b2dbc581",
+   "end": "2018-06-30",
+   "url": {
+    "id": "a4d1982a-39f3-484b-99a4-d23b63a36726",
+    "resource": "http://www.purevolume.com/thirdeyeblind"
+   },
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "type": "purevolume",
+   "target-type": "url",
+   "ended": true
+  },
+  {
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": [],
+   "end": null,
+   "type-id": "79c5b84d-a206-4f4c-9832-78c028c312c3",
+   "attribute-values": {},
+   "url": {
+    "resource": "https://secondhandsongs.com/artist/23232",
+    "id": "a0664275-fb22-442e-9b99-a96635d016c4"
+   },
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "type": "secondhandsongs",
+   "ended": false,
+   "target-type": "url"
+  },
+  {
+   "url": {
+    "resource": "https://www.setlist.fm/setlists/third-eye-blind-63d6b6f7.html",
+    "id": "933384dd-942b-4665-9ddb-75216bdcbbe0"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "bf5d0d5e-27a1-4e94-9df7-3cdc67b3b207",
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "target-type": "url",
+   "ended": false,
+   "type": "setlistfm",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null
+  },
+  {
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": "",
+   "attribute-values": {},
+   "type-id": "99429741-f3f6-484b-84f8-23af51991770",
+   "end": null,
+   "url": {
+    "id": "5c92ba46-54ee-4e8d-8546-59751d216615",
+    "resource": "https://twitter.com/ThirdEyeBlind"
+   },
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {},
+   "type": "social network",
+   "target-type": "url",
+   "ended": false
+  },
+  {
+   "target-type": "url",
+   "ended": false,
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "type": "social network",
+   "type-id": "99429741-f3f6-484b-84f8-23af51991770",
+   "attribute-values": {},
+   "end": null,
+   "url": {
+    "id": "a0f878d7-c1ac-4e8b-a25c-a03a014f8d77",
+    "resource": "https://www.facebook.com/ThirdEyeBlind"
+   },
+   "target-credit": "",
+   "attributes": [],
+   "source-credit": ""
+  },
+  {
+   "url": {
+    "resource": "https://www.instagram.com/thirdeyeblind/",
+    "id": "e58b38f9-1a97-4e11-a001-6b536c67500e"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "99429741-f3f6-484b-84f8-23af51991770",
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": [],
+   "ended": false,
+   "target-type": "url",
+   "type": "social network",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null
+  },
+  {
+   "url": {
+    "resource": "https://twitter.com/3eB",
+    "id": "a6bfb3d9-085d-44ac-94db-79af204bf58e"
+   },
+   "type-id": "99429741-f3f6-484b-84f8-23af51991770",
+   "attribute-values": {},
+   "end": null,
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "target-type": "url",
+   "ended": true,
+   "type": "social network",
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {}
+  },
+  {
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "end": null,
+   "attribute-values": {},
+   "type-id": "aac9c4bc-a5b9-30b8-9839-e3ac314c6e58",
+   "url": {
+    "id": "c0e192e9-b04a-487f-b231-f6000c2a09f4",
+    "resource": "https://www.songkick.com/artists/389114"
+   },
+   "attribute-ids": {},
+   "begin": null,
+   "direction": "forward",
+   "type": "songkick",
+   "target-type": "url",
+   "ended": false
+  },
+  {
+   "ended": false,
+   "target-type": "url",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "type": "soundcloud",
+   "end": null,
+   "attribute-values": {},
+   "type-id": "89e4a949-0976-440d-bda1-5f772c1e5710",
+   "url": {
+    "resource": "https://soundcloud.com/thirdeyeblind",
+    "id": "b809db0e-2291-49e1-a679-d99fe98cf5e5"
+   },
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": ""
+  },
+  {
+   "url": {
+    "resource": "https://music.apple.com/gb/artist/733629",
+    "id": "b69ff756-13c3-4b1d-a566-13027dc62461"
+   },
+   "end": null,
+   "type-id": "63cc5d1f-f096-4c94-a43f-ecb32ea94161",
+   "attribute-values": {},
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "target-type": "url",
+   "ended": false,
+   "type": "streaming",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null
+  },
+  {
+   "attribute-values": {},
+   "type-id": "63cc5d1f-f096-4c94-a43f-ecb32ea94161",
+   "end": null,
+   "url": {
+    "id": "e48e870b-e43e-48e0-aedb-f1299aaeb337",
+    "resource": "https://music.apple.com/us/artist/733629"
+   },
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": [],
+   "ended": false,
+   "target-type": "url",
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {},
+   "type": "streaming"
+  },
+  {
+   "type": "streaming",
+   "attribute-ids": {},
+   "direction": "forward",
+   "begin": null,
+   "ended": false,
+   "target-type": "url",
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "url": {
+    "id": "b4a5fe48-5f28-449b-8591-b44ec7e661f4",
+    "resource": "https://open.qobuz.com/artist/171822"
+   },
+   "end": null,
+   "attribute-values": {},
+   "type-id": "63cc5d1f-f096-4c94-a43f-ecb32ea94161"
+  },
+  {
+   "type": "streaming",
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "target-type": "url",
+   "ended": false,
+   "attributes": [],
+   "target-credit": "",
+   "source-credit": "",
+   "url": {
+    "resource": "https://tidal.com/artist/14737",
+    "id": "d98a2b91-1ae0-422e-84b4-abf04414e76e"
+   },
+   "type-id": "63cc5d1f-f096-4c94-a43f-ecb32ea94161",
+   "attribute-values": {},
+   "end": null
+  },
+  {
+   "type": "wikidata",
+   "begin": null,
+   "direction": "forward",
+   "attribute-ids": {},
+   "ended": false,
+   "target-type": "url",
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": [],
+   "url": {
+    "id": "6b27f6ff-67bc-4134-a241-7985b31b709f",
+    "resource": "https://www.wikidata.org/wiki/Q1155385"
+   },
+   "attribute-values": {},
+   "type-id": "689870a4-a1e4-4912-b17f-7b2664215698",
+   "end": null
+  },
+  {
+   "attribute-values": {},
+   "type-id": "6a540e5b-58c6-4192-b6ba-dbc71ec8fcf0",
+   "end": null,
+   "url": {
+    "resource": "https://www.youtube.com/channel/UCHdCnspLnD7bgi_U6E44W6g",
+    "id": "a4d26f23-a19d-4267-a6c4-dfee2f324e5b"
+   },
+   "source-credit": "",
+   "target-credit": "",
+   "attributes": [],
+   "target-type": "url",
+   "ended": false,
+   "direction": "forward",
+   "begin": null,
+   "attribute-ids": {},
+   "type": "youtube"
+  }
+ ]
+}

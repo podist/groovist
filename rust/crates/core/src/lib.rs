@@ -4,14 +4,20 @@
 
 pub mod accent;
 pub mod art;
+pub mod artist_info;
 pub mod crash;
 pub mod db;
 pub mod details;
+pub mod edit;
 pub mod folders;
 pub mod from_path;
 pub mod group;
 pub mod hash;
+pub mod health;
 pub mod library;
+pub mod lyrics;
+pub mod musicbrainz;
+pub mod net;
 pub mod playlist;
 pub mod queue;
 pub mod queue_store;
@@ -19,6 +25,7 @@ pub mod replaygain;
 pub mod restore;
 pub mod scan;
 pub mod waveform;
+pub mod write;
 
 /// The app's version, from the workspace manifest.
 #[must_use]

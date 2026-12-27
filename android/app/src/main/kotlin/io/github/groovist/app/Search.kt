@@ -109,6 +109,7 @@ fun SearchScreen(
         LineField(
             query,
             { query = it },
+            stringResource(R.string.search),
             Modifier.padding(horizontal = Space.margin).focusRequester(focus),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),

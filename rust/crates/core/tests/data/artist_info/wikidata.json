@@ -1,0 +1,107 @@
+{
+ "entities": {
+  "Q1155385": {
+   "id": "Q1155385",
+   "sitelinks": {
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Third Eye Blind",
+     "badges": []
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Third Eye Blind",
+     "badges": []
+    }
+   },
+   "claims": {
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "fa77a194bffb3481ac7709e5d34d35cf70c9ad7d",
+       "datavalue": {
+        "value": "Third Eye Blind at SUNY Geneseo.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "type": "statement",
+      "id": "Q1155385$5A613FC6-77AA-4F06-A0A6-BECB9CCA1BAA",
+      "rank": "normal",
+      "references": [
+       {
+        "hash": "3bf39867b037e8e494a8389ae8a03bad6825a7fc",
+        "snaks": {
+         "P143": [
+          {
+           "snaktype": "value",
+           "property": "P143",
+           "hash": "5946b91c53409c48f5f1fb0319ed41fc67a764da",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 191168,
+             "id": "Q191168"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          }
+         ]
+        },
+        "snaks-order": [
+         "P143"
+        ]
+       }
+      ]
+     }
+    ],
+    "P856": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P856",
+       "hash": "826ee8c1c94fe9855302609cb3db6dbb71583860",
+       "datavalue": {
+        "value": "https://www.thirdeyeblind.com/",
+        "type": "string"
+       },
+       "datatype": "url"
+      },
+      "type": "statement",
+      "id": "Q1155385$360F85DF-4735-4A13-949F-0B249B7BBF51",
+      "rank": "normal",
+      "references": [
+       {
+        "hash": "fa278ebfc458360e5aed63d5058cca83c46134f1",
+        "snaks": {
+         "P143": [
+          {
+           "snaktype": "value",
+           "property": "P143",
+           "hash": "e4f6d9441d0600513c4533c672b5ab472dc73694",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 328,
+             "id": "Q328"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          }
+         ]
+        },
+        "snaks-order": [
+         "P143"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

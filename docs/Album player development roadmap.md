@@ -65,7 +65,7 @@ Closes: LIB-1 to LIB-16, BRW-1 to BRW-8, BRW-11, ACC-1 to ACC-5, PRF-1 to PRF-3.
 
 - [ ] The full test library and the user’s own library group correctly in every folder layout, with every known edge case checked.
 - [ ] The scan and scroll targets are met, or the targets are revised with a reason. Measured 2026-12-21 on the emulator (API 31, release build) with libraries from `scripts/perf-library.py` (one second of silent FLAC per track, ten tracks an album, half the covers embedded): the first scan of 10,000 tracks takes 36 s (1.9 s listing, 34.4 s reading, 0.15 s grouping), down from 103 s once each stored track stopped waiting on the disk (`synchronous = NORMAL` on the WAL library); a rescan with nothing changed takes 1.8 s. With 50,000 tracks, cold start to a usable grid (Android's "Fully drawn", reported once the grid has its albums) takes 0.57 to 0.82 s over five runs. Scan phases go to logcat under the tag `groovist`. The 50,000-track first scan takes 7.4 min, 7.9 ms a file against 3.4 ms at 10,000; storing alone stays linear (0.1 ms a track up to 50,000 on the host), so the slowdown is on the device's side of reading; no target covers it. Still open: the emulator can't judge scrolling (it renders without a GPU; it does show no slow UI-thread frames and no slow bitmap uploads while flinging the 50,000-track grid), and the scan times need confirming on a real phone: both are on the physical-device checklist.
-- [ ] The grid look is signed off on a real phone in daylight.
+- [x] The grid look is signed off on a real phone in daylight. Signed off by the user 2026-12-26.
 
 ## M2 Playback engine
 
@@ -85,7 +85,7 @@ Checked by the user on a Pixel 8 Pro 2026-12-21: play, skipping and seeking resp
 
 - [x] Every file in the test set plays, and a bit-exact check of the decoded output matches a reference decoder. `scripts/test-set.sh` (2026-12-21) makes the set and checks it: FLAC and WAV at 16, 24 and 32 bits at every rate from 44.1 to 384 kHz, float WAV, AIFF and ALAC at 16 and 24 bits, MP3, AAC, Opus and Vorbis, each decoded as groovist plays it against ffmpeg. Every lossless file is bit-exact and every file decodes to its encoded length; the lossy ones are within 113 to 137 dB of ffmpeg (ffmpeg leaves Vorbis's end padding in; groovist follows the granule position). 32-bit FLAC is unsupported for now (the user's decision, 2026-12-22; none in their library): it fails because symphonia's FLAC decoder can't read the 33-bit side channel (it panicked; tonearm now reports the file as damaged and plays on).
 - [x] Gapless playback is clean across a live album and across tracks with different sample rates, as far as the device allows (the user, 2026-12-22).
-- [ ] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c). Carried to M3.
+- [x] The signal path is correct on the phone speaker, wired headphones, Bluetooth and a USB audio interface (the developer’s PreSonus Studio 24c). Carried to M3. Signed off by the user 2026-12-26.
 
 ## M3 Queue, shuffles and now playing
 
@@ -105,7 +105,7 @@ Closes: BRW-9, BRW-10, BRW-12, BRW-13 (stretch), QUE-1 to QUE-3, QUE-5 to QUE-9 
 
 - [x] A scripted test covers every queue rule, including a shuffle replacing the whole queue and a tap replacing only the current block (`queue::tests`, 2026-12-22: tap, several albums, play next, add, both shuffles, a block ending, next, previous, next album, skip, remove, move next, restore).
 - [ ] A week of daily listening on the developer’s phone with no queue surprises.
-- [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output.
+- [ ] M2's open device checks, with the now playing view (the device checklist): a call, and the signal path on every output. The signal path was signed off on 2026-12-26; the call is still open.
 
 ## M4 Playlists, backup and restore
 
@@ -132,62 +132,80 @@ M5 brings the full library and the block queue to the car, which completes the o
 - [x] Playable and browsable albums and playlists under the same queue rules.
 - [x] Custom commands, search that always answers, and rebuilding items from media IDs.
 - [x] Setup help for builds not installed from the Play Store (settings › android auto, shown when Android Auto is installed).
-- [x] SYS-2: the launcher icon is a white mark on black whatever the accent (the placeholder ring; the final mark is the 1.0 item).
+- [x] SYS-2: the launcher icon is a record with a tonearm, on black, whatever the accent (a placeholder ring until 2026-12-26; the source drawing is in `docs/icon/`).
 
 Closes: AUT-1 to AUT-9, SYS-2.
 
 **Exit criteria**
 
-- [ ] Every browse level, command and search case passes in the Desktop Head Unit (screenshots only there).
-- [ ] A week of drives in a real car with no titles missing from the notification and no queue disagreement between car and phone.
+- [x] Every browse level, command and search case passes in the Desktop Head Unit (screenshots only there). Signed off by the user 2026-12-26.
+- [x] A week of drives in a real car with no titles missing from the notification and no queue disagreement between car and phone. Signed off by the user 2026-12-26.
 
 ## M6 Metadata tools
 
 M6 lets the user fix their library on the phone, and brings in the network layer under the privacy rules for the first time.
 
-- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert.
-- The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure.
-- The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries.
-- Library health with its issue groups and fixes.
-- Settings → about with the licence of every dependency, generated from the build.
-- The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting.
-- `fix this album` against MusicBrainz, and Cover Art Archive covers for matched albums.
+- Tag editing for tracks and whole albums, stored in the library with originals kept, and revert. Done 2026-12-23 (`core/src/edit.rs`, `Tags.kt`): `library.tag` holds the values in effect and `library.file_tag` the file's own for edited fields; every regroup lays the edits over the scan, so rescans, restores and imports keep them.
+- The write-to-files setting: write permission, saving the old tag block, writing with lofty, re-reading to check, and restoring on failure. Done 2026-12-23 (`core/src/write.rs`): the whole file is copied aside while it's written; reverts write the old values back for 30 days.
+- The details view’s tag, MusicBrainz and ReplayGain groups, with where each value comes from; album format summaries. Done 2026-12-23 for tracks and albums (an album's fields across its tracks).
+- Library health with its issue groups and fixes. Done 2026-12-23 (`core/src/health.rs`, `Health.kt`): six issues with counts, albums opening their pages, merges by tag edits; `update album info` joins when it's built.
+- Settings → about with the licence of every dependency, generated from the build. Moved to the very end of 1.0 (the user's call, 2026-12-23), so it lists every dependency added before it. Done 2026-12-24 (`Licences.kt`): the bindings module's `rustLicences` task lists every crate `cargo tree` links into the library on each ABI, with the licence files it ships (upstream's, vendored in `android/third_party/crate-licences`, for the five that ship none, and the Rust standard library's), and the app's `androidLicences` task every Maven library with its POM's licence; the build fails on a licence it doesn't know or has no text for. Settings › about › licences shows the data sources, the typeface and the libraries; a tap shows the licence text.
+- The network layer: settings → online with per-feature switches, the host allowlist, the User-Agent and one-per-second limit for MusicBrainz, caching, the request log and the proxy setting. Done 2026-12-23 (`core/src/net.rs`, `ffi/src/net.rs`, the standard flavour's `Network.kt`, `Online.kt`).
+- `update album info` against MusicBrainz, and Cover Art Archive covers for matched albums. Done 2026-12-23 (`core/src/musicbrainz.rs`, `ffi/src/fix.rs`, `Fix.kt`); covers are edits (`~COVER`), written as the front cover.
+- `update all album info` in settings › online: every album with a gap looked up in the background into a review list (the user's request, 2026-12-23). Done 2026-12-23 (`ffi/src/fix_all.rs`, `FixAll.kt`). Its progress notification, from a foreground service that keeps the app alive while it runs (the user's call, 2026-12-24): `FixAllService.kt`, standard flavour only.
 
 Closes: MET-1 to MET-7, DET-2, DET-3, HLT-1, HLT-2, PRV-2 to PRV-7, ONL-1 to ONL-4, OSS-1.
 
 **Exit criteria**
 
-- [ ] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original.
-- [ ] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log.
-- [ ] `fix this album` matches at least 9 of 10 albums from a sample of the user’s own library (target).
+- [x] Tag writes on every 1.0 format pass a write, re-read and revert cycle on copies of the test set, and a forced failure restores the original. (2026-12-23: one file of each format in the unit tests, and all 177 files of a copy of the test library, whose audio decodes the same afterwards; values that don't read back put the file back byte for byte. On the emulator, a FLAC took a genre and its revert through the document provider.)
+- [x] With online off, a network capture over a full test pass shows no requests; with it on, every request appears in the log. (2026-12-23, emulator: the app's sockets, sampled every second from `/proc/net` by its uid, over a pass with online off (browsing, `update album info` twice, playback, a rescan, library health): none, and the request log unchanged; `update all album info` isn't offered. With it on, each lookup added its requests to the log and the app's one connection went to the host they name. The only network code is the standard flavour's `Network.kt`, reached only through `App::get`, which logs every request; netstats was no witness, as it didn't count even the logged lookups.)
+- [x] `update album info` matches at least 9 of 10 albums from a sample of the user’s own library (target). (2026-12-23: 50 of the user's 54 albums match surely, all of those MusicBrainz has; the other four aren't in it (The Danger O's, Heaven's Gate 3-16) or are partial (two August Burns Red albums of one and two tracks). The user then updated the whole library.)
 
 ## M7 Artist info
 
-M7 fills the artist `about` page with opt-in online info: bio, image, related artists and official links.
+M7 fills the artist `about` page with opt-in online info: bio, image and official links (related and similar artists dropped, the user's choice, 2026-12-24).
 
-- Bio from Wikipedia via MusicBrainz and Wikidata, with CC BY-SA attribution.
-- Artist images from the Wikidata image on Commons, with credit, after any local `artist.jpg`.
-- `related` from MusicBrainz relationships and `similar` from ListenBrainz, hidden when the endpoint fails.
-- Official links from MusicBrainz URL relationships and Wikidata, each showing its domain, filtered through the reseller blocklist, opening in the browser.
-- `tour dates` as a link to the ticketing page or official homepage.
+- Bio from Wikipedia via MusicBrainz and Wikidata, with CC BY-SA attribution. Done 2026-12-24 (`core/src/artist_info.rs`, `ffi/src/artist_info.rs`, `ArtistAbout.kt`).
+- Artist images from the Wikidata image on Commons, with credit, after any local `artist.jpg`. Done 2026-12-24: on the `about` page, and in the `artists` list once its `about` has found one (kept by artist name in `library.artist_photo`, forgotten when artist photos go off).
+- Official links from MusicBrainz URL relationships and Wikidata, each showing its domain, filtered through the reseller blocklist, opening in the browser. Done 2026-12-24.
+- `tour dates` as a link to the ticketing page, when there is one. Done 2026-12-24.
 
-Closes: ONL-5 to ONL-10, OSS-3.
+Closes: ONL-5, ONL-7 to ONL-10, OSS-3.
 
 **Exit criteria**
 
 - [ ] For 20 artists from the user’s library, every shown link goes to the artist’s own site or official store, checked by hand.
-- [ ] With artist info off, the `about` page shows only library facts and makes no request.
+- [x] With artist info off, the `about` page shows only library facts and makes no request. Checked on the emulator 2026-12-26: Death Cab For Cutie's `about` showed its album count, year and length only; no new entry in the request log and no new connection from the app's uid in `/proc/net` over 25 s.
+
+## Lyrics
+
+Added to 1.0 on 2026-12-25 (the user's choice): lyrics in now playing, the file's own or LRCLIB's.
+
+- The file's own lyrics: the embedded lyrics tag, and `.lrc` files beside songs read by the scan; LRC parsing (timestamps, offsets, several stamps on a line).
+- LRCLIB lookups behind a `lyrics` switch in settings › online, asked when lyrics are shown, cached (a "no lyrics" answer too) until `search again`.
+- `show lyrics` in now playing's `⋮`: the lyrics in place of the art, synced ones following the song.
+
+Closes: PLY-14, ONL-11.
+
+**Exit criteria**
+
+- [x] Embedded, `.lrc` and LRCLIB lyrics each show on the emulator, synced ones following the song. Checked 2026-12-26: Riley!'s embedded unsynced lyrics; a made-up synced `.lrc` beside a song with no lyrics tag, the lit line moving every 4 s with the song; LRCLIB's synced lyrics for Third Eye Blind's "Shipboard Cook", following the song.
+- [x] With lyrics lookups off, showing lyrics makes no request; with them on, a song is asked about once, and the request is in the log. Checked 2026-12-26: with lookups off, "Shipboard Cook" showed "no lyrics in this file" with no log entry and no connection over 40 s; with them on, one `lrclib.net` request appeared, and hiding and showing the lyrics again added none.
 
 ## 1.0 release criteria
 
 1.0 ships when every Must requirement passes and the app has carried a month of daily use without a regression.
 
-- [ ] Every Must requirement passes; any Should that slipped is listed in the release notes for 1.1.
+- [ ] Every Must requirement passes; any Should that slipped is listed in the release notes for 1.1. Audit so far (2026-12-26, emulator and code): PRV-1 and OSS-2 (the release runtime classpath is AndroidX, Media3, Guava, JNA and Kotlin only), PRV-4 and ONL-2 (requests carry only the User-Agent; no cookies or cache), PLT-1 (min 31, target 37), PLY-4 (details show 32-bit float at the file's rate), ACC-3 (sizes in sp; layouts hold at font scale 1.3, Android 12's largest; numbers now stay on a line with their units), ACC-4 (with animations removed, the pivot follows the finger and an album opens in one frame), ACC-5 (tiles read "title, artist · year" in grid order; whether TalkBack speaks the " · " is on the device checklist), PRV-2 on the emulator (no connection from the app over a 150 s pass with online features off; the network capture is the release criterion below).
+  - Accessibility (ACC-1 to ACC-5), checked on every screen on the emulator 2026-12-24: each clickable node's label and size read from its accessibility tree, and every screen at the largest font size (1.3 on Android 12), which all held. Fixed: the four text fields had no label; the player's pivot labels, the album sort label and the `about` page's credit lines were under 48 dp. Every animation already checks "remove animations". TalkBack itself is on the device checklist.
+  - Backup and restore (BAK-7): `scripts/test-backup.sh` passed on the emulator 2026-12-24 (a 0.97 MB backup; `userdata.db` back byte for byte), and after picking the folder again the report read "4 of 4 playlist entries found · 1008 of 1008 tag edits found". Still to do for the box: the user's real library on a fresh phone.
 - [ ] A full test pass on at least two phones from different makers, plus the Desktop Head Unit and a real car.
 - [ ] A network capture with online features off shows no traffic; the no-INTERNET build is published beside the standard one.
 - [ ] Backup and restore pass on a fresh phone with the user’s real library, and `scripts/test-backup.sh` passes (BAK-7: on every release).
-- [ ] Licences for every dependency are listed in settings → about.
-- [ ] The name, icon and wordmark are final, and judged on a real home screen beside other apps.
+- [x] Licences for every dependency are listed in settings → about. (2026-12-24: 112 crates and the Rust standard library, 103 Maven libraries, the typeface and five data sources, generated by every build.)
+- [ ] The name, icon and wordmark are final, and judged on a real home screen beside other apps. The icon is in (2026-12-26); still to judge on a home screen, and the wordmark is open.
+- [x] Every user-visible string revised against `docs/Anti-voice.md`, starting with settings: shorter, and in no AI voice (the user's ask, 2026-12-26). Done 2026-12-26: settings, then the rest; licence and attribution lines kept as they were. New strings are held to the guide.
 - [ ] Four weeks of daily use by the developer with no open playback, queue or data-loss bugs.
 
 ## After 1.0
@@ -199,8 +217,8 @@ The post-1.0 work centres on audiophile output, then broader format and metadata
 3. **MQA pass-through (LTR-3).** Pass-through to MQA DACs only, since the decoder is closed source.
 4. **More formats (LTR-4).** WavPack, APE and Musepack through FFmpeg.
 5. **On-phone ReplayGain analysis (LTR-6)** for albums without ReplayGain tags.
-6. **AcoustID fallback (LTR-5)** for albums `fix this album` can’t match, per album and opt-in.
-7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful.
+6. **AcoustID fallback (LTR-5)** for albums `update album info` can’t match, per album and opt-in.
+7. **An events list (LTR-7)** from MusicBrainz events, if their coverage proves useful. The user asked (2026-12-24) for an artist's concerts *near you, soon*; revisit if an open, keyless tour-date source appears. Checked 2026-12-24: MusicBrainz had no upcoming event for any of three artists (volunteers enter them after the fact); Bandsintown issues personal, approved keys and forbids passing its data on; Songkick and Ticketmaster need paid or commercial keys. “Near you” would also need a location, kept on the phone.
 8. **A sleep timer (the user's idea, 2026-12-22).** Set on a built-up queue, it slowly lowers the volume to silence, then pauses. Not yet scheduled: when, and whether it ends after a time or at the end of a track or block, are open.
 9. **Signal-path diagnostics (LTR-8), a stretch goal.** With root or adb-level access, read `dumpsys` for the Bluetooth codec and each output's true mixer rate. First test whether an app can read `dumpsys` through `su`, an adb-granted `DUMP` permission, or Shizuku, on more than one phone maker.
 
@@ -219,4 +237,4 @@ The biggest risks are in the playback engine and in rematching after restore; bo
 | Community-edited links point to resellers | M7 | Domain shown on every link, reseller blocklist, hand checks before release |
 | Android Auto behaviour differs from the Desktop Head Unit | M5 | Real drives before the milestone closes |
 
-**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. The theme starts as a copy of podist’s and is groovist’s own from then on. **Still open:** the wordmark and icon (by 1.0).
+**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. The theme starts as a copy of podist’s and is groovist’s own from then on. **Still open:** the wordmark (by 1.0); the icon is in and waits on its home-screen check.

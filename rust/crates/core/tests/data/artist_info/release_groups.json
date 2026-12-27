@@ -1,0 +1,99 @@
+{
+ "created": "2026-12-24T09:20:50.915Z",
+ "count": 1,
+ "offset": 0,
+ "release-groups": [
+  {
+   "id": "437775da-0a70-4127-95fc-5d779b48f114",
+   "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "score": 100,
+   "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+   "artist-credit-id": "badf41d4-2d92-36b2-95dc-b49bd8a6bfca",
+   "count": 3,
+   "title": "Dopamine",
+   "first-release-date": "2015-06-16",
+   "primary-type": "Album",
+   "artist-credit": [
+    {
+     "name": "Third Eye Blind",
+     "artist": {
+      "id": "92a42e82-b36f-4308-82c1-68bad2e03c89",
+      "name": "Third Eye Blind",
+      "sort-name": "Third Eye Blind",
+      "aliases": [
+       {
+        "sort-name": "Third Eye Blind -",
+        "name": "Third Eye Blind -",
+        "locale": null,
+        "type": null,
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "3rd Eye Blind",
+        "name": "3rd Eye Blind",
+        "locale": null,
+        "type": null,
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       },
+       {
+        "sort-name": "3eb",
+        "name": "3eb",
+        "locale": null,
+        "type": null,
+        "primary": null,
+        "begin-date": null,
+        "end-date": null
+       }
+      ]
+     }
+    }
+   ],
+   "releases": [
+    {
+     "id": "0ae73585-34a4-44ad-9e95-22aecd66e4a4",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "title": "Dopamine",
+     "status": "Official"
+    },
+    {
+     "id": "704aa8d6-de04-4d04-9f08-3163a8695753",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "title": "Dopamine",
+     "status": "Official"
+    },
+    {
+     "id": "135bac24-7ff6-4198-a422-51787d1423a4",
+     "status-id": "4e304316-386d-3409-af2e-78857eec5cfe",
+     "title": "Dopamine",
+     "status": "Official"
+    }
+   ],
+   "tags": [
+    {
+     "count": 1,
+     "name": "rock"
+    },
+    {
+     "count": 1,
+     "name": "pop"
+    },
+    {
+     "count": 1,
+     "name": "alternative rock"
+    },
+    {
+     "count": 1,
+     "name": "indie rock"
+    },
+    {
+     "count": 1,
+     "name": "pop rock"
+    }
+   ]
+  }
+ ]
+}

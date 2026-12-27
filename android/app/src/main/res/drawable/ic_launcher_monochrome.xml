@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The same mark in white alone, for themed icons; the tonearm keeps its grey as partial alpha. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M21.45,54A32.55,32.55 0 1,1 86.55,54A32.55,32.55 0 1,1 21.45,54Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="0.88" />
+    <path
+        android:pathData="M44.38,54A9.62,9.62 0 1,1 63.62,54A9.62,9.62 0 1,1 44.38,54Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.81" />
+    <path
+        android:pathData="M67.1,65.02L67.1,45.95L80.16,35.82L69.52,47.04L69.52,65.02Z"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.7" />
+    <path
+        android:pathData="M61.24,71.81A19.81,19.81 0 0,1 46.76,71.81"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.53" />
+</vector>

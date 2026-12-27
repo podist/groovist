@@ -1,0 +1,8 @@
+groovist plays the music on your phone, album by album. Its look comes from the Zune HD and the Metro design of Windows Phone: big lowercase type, true black, and your covers up front.
+
+• Albums come together by their tags, however your folders are laid out
+• Gapless, high-resolution playback, decoded in the app, with ReplayGain
+• Queue whole albums, shuffle albums or songs, and keep playlists
+• Android Auto, with voice search
+• Edit tags
+• No ads, no tracking, no accounts. This build has no network access at all: for the opt-in online features, such as album info from MusicBrainz, install groovist instead

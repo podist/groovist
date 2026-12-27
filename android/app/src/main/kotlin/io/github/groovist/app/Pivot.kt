@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -159,7 +160,9 @@ private fun PivotHeader(
                         modifier =
                             Modifier
                                 .then(if (main) Modifier else Modifier.clearAndSetSemantics {})
-                                .clickable { select(i) },
+                                .clickable { select(i) }
+                                // A target tall at the player's smaller header size (ACC-2).
+                                .heightIn(min = Space.touch),
                     )
                 }
             }

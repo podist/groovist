@@ -66,7 +66,7 @@ fun FoldersScreen(
                     SettingRow(
                         folderName(folder.docId),
                         stringResource(if (ok) R.string.setup_connected else R.string.folder_unreachable),
-                        if (ok) null else ({ pick.launch(null) }),
+                        onClick = if (ok) null else ({ pick.launch(null) }),
                     )
                 }
             }
