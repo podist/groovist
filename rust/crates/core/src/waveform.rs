@@ -52,13 +52,17 @@ impl Levels {
         self.samples = 0;
     }
 
-    /// The loudness of each of `n` equal stretches, from 0 (silence) to 1 (the loudest);
-    /// empty if nothing was decoded.
-    #[must_use]
-    pub fn bins(mut self, n: usize) -> Vec<f32> {
+    /// Counts the last, partial window in: call it once the stream has ended.
+    pub fn finish(&mut self) {
         if self.filled > 0 {
             self.close();
         }
+    }
+
+    /// The loudness of each of `n` equal stretches, from 0 (silence) to 1 (the loudest);
+    /// empty if nothing was decoded. Windows still filling aren't counted: see [`Self::finish`].
+    #[must_use]
+    pub fn bins(&self, n: usize) -> Vec<f32> {
         let len = self.windows.len();
         if len == 0 {
             return Vec::new();
@@ -101,6 +105,7 @@ mod tests {
         let mut l = Levels::new(100);
         l.push(&[0.3, -0.4, 0.0, 0.0], 2);
         l.push(&[0.6, 0.8, 0.0, 0.0], 2);
+        l.finish();
         // RMS 0.354, 0, 0.707, 0: against the loudest.
         assert!(close(&l.bins(4), &[0.5, 0.0, 1.0, 0.0]));
     }
@@ -109,6 +114,7 @@ mod tests {
     fn a_short_stream_spreads_over_the_bins() {
         let mut l = Levels::new(100);
         l.push(&[0.25, 0.5], 1);
+        l.finish();
         assert!(close(&l.bins(4), &[0.5, 0.5, 1.0, 1.0]));
     }
 
@@ -117,8 +123,20 @@ mod tests {
         // 200 Hz: two frames a window; four windows, the last a half.
         let mut l = Levels::new(200);
         l.push(&[0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0], 1);
+        l.finish();
         // Bin 1: windows 0 and 1 (RMS 0.5); bin 2: window 2 and the half (RMS 1).
         assert!(close(&l.bins(2), &[0.5, 1.0]));
+    }
+
+    #[test]
+    fn one_decode_gives_every_zoom() {
+        // 100 Hz: one frame a window; loud, quiet, loud, quiet.
+        let mut l = Levels::new(100);
+        l.push(&[1.0, 0.5, 1.0, 0.5], 1);
+        l.finish();
+        assert!(close(&l.bins(4), &[1.0, 0.5, 1.0, 0.5]));
+        // Pairs: RMS of 1 and 0.5, both alike.
+        assert!(close(&l.bins(2), &[1.0, 1.0]));
     }
 
     #[test]
@@ -127,6 +145,7 @@ mod tests {
         // A rate under 100 Hz still makes windows; silence stays at 0.
         let mut l = Levels::new(50);
         l.push(&[0.0, 0.0], 1);
+        l.finish();
         assert!(close(&l.bins(2), &[0.0, 0.0]));
     }
 }

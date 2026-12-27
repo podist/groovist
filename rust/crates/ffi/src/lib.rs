@@ -458,8 +458,8 @@ pub struct App {
     spare: Mutex<PathBuf>,
     /// Held for writing while files are written; for reading while a waveform decodes one.
     files: std::sync::RwLock<()>,
-    /// The last waveforms made: track, bins, peaks; newest last.
-    waves: Mutex<Vec<(i64, u32, Vec<f32>)>>,
+    /// The last tracks decoded for waveforms, with their loudness; newest last.
+    waves: Mutex<Vec<(i64, Levels)>>,
     /// Counts [`App::waveform`] calls, so a newer one abandons an older one.
     wave_calls: AtomicU64,
     /// Online requests' fetcher and rate.
@@ -549,22 +549,20 @@ impl App {
 
     /// Track `track`'s waveform in `bins` loudness levels, from 0 (silence) to 1 (its loudest
     /// stretch), for now playing (PLY-13); empty if it holds no audio. Decoded once a session (the last few
-    /// are kept), which takes a while: call it off the main thread. A later call abandons
-    /// one still decoding.
+    /// are kept), which takes a while: call it off the main thread; any number of bins
+    /// then comes from that one decode, for fine scrubbing's zoom (PLY-12). A later call that
+    /// decodes abandons one still decoding.
     ///
     /// # Errors
     /// If the player isn't started, the track can't be opened or decoded, or a later call
     /// abandoned this one.
     pub fn waveform(&self, track: i64, bins: u32) -> Result<Vec<f32>, AppError> {
-        let lock = |m: &Mutex<Vec<(i64, u32, Vec<f32>)>>| {
-            let waves = m.lock().unwrap_or_else(PoisonError::into_inner);
-            waves
-                .iter()
-                .find(|(t, b, _)| *t == track && *b == bins)
-                .map(|w| w.2.clone())
-        };
-        if let Some(w) = lock(&self.waves) {
-            return Ok(w);
+        let n = usize::try_from(bins).unwrap_or(usize::MAX);
+        {
+            let waves = self.waves.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, levels)) = waves.iter().find(|(t, _)| *t == track) {
+                return Ok(levels.bins(n));
+            }
         }
         let call = self.wave_calls.fetch_add(1, Ordering::SeqCst) + 1;
         let opener = self
@@ -587,9 +585,10 @@ impl App {
             }
             levels.push(&chunk, usize::from(decoder.format().channels));
         }
-        let w = levels.bins(usize::try_from(bins).unwrap_or(usize::MAX));
+        levels.finish();
+        let w = levels.bins(n);
         let mut waves = self.waves.lock().unwrap_or_else(PoisonError::into_inner);
-        waves.push((track, bins, w.clone()));
+        waves.push((track, levels));
         if waves.len() > KEPT_WAVES {
             waves.remove(0);
         }
@@ -3150,6 +3149,8 @@ mod tests {
                 .join("no_backup/music/Band/2020 - Record/01 - Tone.wav");
             std::fs::remove_file(file).unwrap();
             assert_eq!(app.waveform(tracks[0].id, 50).unwrap(), w);
+            // Any other zoom from the same decode, with the file still gone.
+            assert_eq!(app.waveform(tracks[0].id, 200).unwrap().len(), 200);
             assert!(app.waveform(tracks[1].id, 50).is_err());
             assert!(app.waveform(9999, 50).is_err());
         }

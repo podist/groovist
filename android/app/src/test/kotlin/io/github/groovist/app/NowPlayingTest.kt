@@ -71,6 +71,23 @@ class NowPlayingTest {
     }
 
     @Test
+    fun eachZoomShowsAsManyBars() {
+        assertEquals(listOf(120u, 240u, 480u, 1200u), SCRUB_SPEEDS.map { zoomBins(it) })
+    }
+
+    @Test
+    fun theZoomKeepsThePlayPositionInTheMiddle() {
+        // Full speed: the whole track, wherever it plays.
+        assertEquals(0f, zoomStart(1f, 0.8f), 1e-6f)
+        // Half and finer: the position in the middle, past the ends if need be.
+        assertEquals(0.55f, zoomStart(0.5f, 0.8f), 1e-6f)
+        assertEquals(0.75f, zoomStart(0.1f, 0.8f), 1e-6f)
+        assertEquals(-0.05f, zoomStart(0.1f, 0f), 1e-6f)
+        // Easing in, halfway to half: halfway to centring.
+        assertEquals(0.65f - 0.75f / 2, zoomStart(0.75f, 0.8f), 1e-6f)
+    }
+
+    @Test
     fun scrubbingMovesWithTheFingerAtItsSpeed() {
         assertEquals(0.6f, scrubbed(0.5f, 100f, 1000f, 0), 1e-6f)
         assertEquals(0.51f, scrubbed(0.5f, 100f, 1000f, 3), 1e-6f)

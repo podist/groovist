@@ -4,6 +4,8 @@
 package io.github.groovist.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -88,6 +90,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** What the player views show: the current track and where it is. */
 data class Now(
@@ -202,13 +207,16 @@ fun NowPlayingScreen(
     LaunchedEffect(core, LocalImports.current) {
         waveform = withContext(Dispatchers.IO) { runCatching { core.setting(WAVEFORM_KEY) }.getOrNull() == SHOWN }
     }
-    // Decoded in Rust once a track (a while for a long one): the line until then.
-    val peaks by produceState<List<Float>?>(null, track.id, waveform) {
+    // Decoded in Rust once a track (a while for a long one): the line until then. One set of
+    // bars for each scrub speed, finer as it zooms in (PLY-12), all from that one decode.
+    val peaks by produceState<List<List<Float>>?>(null, track.id, waveform) {
         // Not the last track's while this one decodes.
         value = null
         value =
             if (waveform) {
-                withContext(Dispatchers.IO) { runCatching { core.waveform(track.id, WAVE_BINS) }.getOrNull()?.takeIf { it.isNotEmpty() } }
+                withContext(Dispatchers.IO) {
+                    runCatching { SCRUB_SPEEDS.map { core.waveform(track.id, zoomBins(it)) } }.getOrNull()?.takeIf { it[0].isNotEmpty() }
+                }
             } else {
                 null
             }
@@ -578,8 +586,8 @@ private fun ProgressLine(
 private fun SeekBar(
     now: Now,
     controls: Controls,
-    // The waveform's peaks, from 0 to 1; null for the line.
-    peaks: List<Float>?,
+    // The waveform's peaks, from 0 to 1, at each scrub speed's zoom; null for the line.
+    peaks: List<List<Float>>?,
     scrub: Scrub?,
     onScrub: (Scrub?) -> Unit,
 ) {
@@ -649,15 +657,24 @@ private fun SeekBar(
                 drawRect(color, size = size.copy(width = size.width * shown))
             }
         } else {
+            // Slower scrubbing zooms in to the share of the track it covers, the play position
+            // in the middle and the waveform moving under it (PLY-12; the user's choice).
+            val span by animateFloatAsState(SCRUB_SPEEDS[scrub?.speed ?: 0], tween(ZOOM_MS), label = "zoom")
+            // The finest bars that still fill the view.
+            val bars = peaks[SCRUB_SPEEDS.indexOfLast { it >= span - SPAN_SLACK }.coerceAtLeast(0)]
             // A bar a peak, centred, the played part in the accent.
-            Canvas(Modifier.fillMaxWidth().height(WAVE_HEIGHT)) {
-                val step = size.width / peaks.size
+            Canvas(Modifier.fillMaxWidth().height(WAVE_HEIGHT).clipToBounds()) {
+                val n = bars.size
+                val start = zoomStart(span, shown)
+                val step = size.width / (n * span)
                 val min = 2.dp.toPx()
-                peaks.forEachIndexed { i, p ->
-                    val h = maxOf(min, p * size.height)
+                val first = floor(start * n).toInt().coerceAtLeast(0)
+                val last = ceil((start + span) * n).toInt().coerceAtMost(n)
+                for (i in first until last) {
+                    val h = maxOf(min, bars[i] * size.height)
                     drawRect(
-                        if ((i + 0.5f) / peaks.size <= shown) color else Palette.secondary,
-                        topLeft = Offset(i * step + step * WAVE_GAP / 2, (size.height - h) / 2),
+                        if ((i + 0.5f) / n <= shown) color else Palette.secondary,
+                        topLeft = Offset((i.toFloat() / n - start) / span * size.width + step * WAVE_GAP / 2, (size.height - h) / 2),
                         size = Size(step * (1 - WAVE_GAP), h),
                     )
                 }
@@ -673,8 +690,30 @@ private const val LYRICS_KEY = "lyrics"
 private const val SHOWN = "shown"
 private const val HIDDEN = "hidden"
 
-/** The waveform's bars across the seek bar. */
-private const val WAVE_BINS = 120u
+/** The waveform's bars across the seek bar, at full speed and at every zoom. */
+private const val WAVE_BINS = 120
+
+/** The waveform's bars over the whole track at scrub [speed]: [WAVE_BINS] in view. */
+internal fun zoomBins(speed: Float): UInt = (WAVE_BINS / speed).roundToInt().toUInt()
+
+/**
+ * Where the waveform's view starts, as a share of the track, showing [span] of it around
+ * [at]: the whole track at full span, [at] in the middle from half on, and between them as the
+ * zoom eases in.
+ */
+internal fun zoomStart(
+    span: Float,
+    at: Float,
+): Float {
+    val toward = ((1f - span) / (1f - SCRUB_SPEEDS[1])).coerceIn(0f, 1f)
+    return 0.5f + (at - 0.5f) * toward - span / 2
+}
+
+/** How long the waveform takes to zoom in or out. */
+private const val ZOOM_MS = 150
+
+/** Leeway for an eased span to count as at a speed's zoom. */
+private const val SPAN_SLACK = 1e-3f
 private val WAVE_HEIGHT = 40.dp
 
 /** The share of each bar's slot left as a gap. */
