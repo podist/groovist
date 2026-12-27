@@ -1,17 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Placeholder mark: a record, a ring with a dot, inside the adaptive icon's safe zone. -->
+<!-- The launcher mark: a record seen from above, a grey rim, a white label ring with a curve beneath it, and a half-white tonearm. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3"
-        android:pathData="M54,30a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M54,50a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M21.225,54A32.775,32.775 0 1,1 86.775,54A32.775,32.775 0 1,1 21.225,54Z" android:strokeColor="#484848" android:strokeWidth="0.45"/>
+    <path android:pathData="M47.19,54A6.81,6.81 0 1,1 60.81,54A6.81,6.81 0 1,1 47.19,54Z" android:strokeColor="#FFFFFF" android:strokeWidth="1.98"/>
+    <path android:pathData="M63.24,61.8L63.24,48.333L79.998,34.414L64.98,49.107L64.98,61.8Z" android:fillColor="#FFFFFF" android:fillAlpha="0.5"/>
+    <path android:pathData="M59.1,66.564A13.56,13.56 0 0,1 48.9,66.564" android:strokeColor="#FFFFFF" android:strokeWidth="1.08" android:strokeLineCap="round"/>
 </vector>
