@@ -632,8 +632,9 @@ private fun SeekBar(
                     var at = (start.position.x / size.width).coerceIn(0f, 1f)
                     var x = start.position.x
                     scrubbing(Scrub(at, 0))
-                    // The sound under the finger, playback held meanwhile: the seek where it
-                    // lets go ends it, or a cancelled drag does.
+                    // The sound under the finger (while playing), playback held meanwhile: the
+                    // finger's up ends it with a seek there, as a drag always has (a touch the
+                    // system cancels too); a drag cut off (the screen closing) ends it without.
                     sound(SCRUB_START, (at * duration).toLong())
                     var ended = false
                     try {
