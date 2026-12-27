@@ -446,7 +446,7 @@ internal val REMOVE_BLOCKS = SessionCommand("io.github.groovist.REMOVE_BLOCKS", 
 /**
  * Fine scrubbing's sound (PLY-12), now playing's: [ARG_PHASE] [SCRUB_START], [SCRUB_TO] or
  * [SCRUB_END], the finger at [ARG_MS] ([SCRUB_END]'s: where playback goes on, or [NO_SEEK]).
- * One path for all three, so they arrive in order; the player takes focus for it.
+ * One path for all three, so they arrive in order. It sounds only while playing.
  */
 internal val SCRUB = SessionCommand("io.github.groovist.SCRUB", Bundle.EMPTY)
 internal const val ARG_PHASE = "phase"

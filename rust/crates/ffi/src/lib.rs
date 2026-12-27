@@ -1124,10 +1124,10 @@ impl App {
         self.with_player(0, |p| p.scrub_to(ms))
     }
 
-    /// Ends a scrub: playback goes on from `at` into track `track` (where the finger let go,
-    /// if that track still plays), or where it was held.
-    pub fn scrub_end(&self, at: Option<u64>, track: i64) -> u64 {
-        self.with_player(0, |p| p.scrub_end(at, track))
+    /// Ends a drag: playback goes on from `at` (where the finger let go, if the track dragged
+    /// on is still current), or where it was held.
+    pub fn scrub_end(&self, at: Option<u64>) -> u64 {
+        self.with_player(0, |p| p.scrub_end(at))
     }
 
     /// The next track, into the next block at a block's end; nothing at the last.

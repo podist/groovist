@@ -110,12 +110,7 @@ class RustPlayer(
                 context: Context,
                 intent: Intent,
             ) {
-                if (playWhenReady) {
-                    stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
-                } else if (scrubbing) {
-                    // Paused but scrubbing: its sound mustn't come out loud either.
-                    core.scrubEnd(null, 0)
-                }
+                if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
             }
         }
 
@@ -190,16 +185,8 @@ class RustPlayer(
         rust = state
         rustAt = SystemClock.elapsedRealtime()
         updateEffects(state.audioSessionId)
-        // A scrub over (Rust ends it on any other request): focus taken for it while paused goes back.
-        val started = scrubFocus
-        if (started != null && !state.scrubbing && state.lastCommand >= started) {
-            scrubFocus = null
-            // Not sounding (paused, or stopped): the focus goes back.
-            if (!(prepared && playWhenReady)) focus.release()
-        }
-        // The album ended: nothing sounds until play again (which asks for focus anew). A
-        // scrub there keeps the focus it took.
-        if (state.state == PlaybackState.ENDED && scrubFocus == null) focus.release()
+        // The album ended: nothing sounds until play again (which asks for focus anew).
+        if (state.state == PlaybackState.ENDED) focus.release()
         // Nothing queued any more (a rescan took it): playback isn't wanted, so what's put in
         // next waits, paused, rather than shown as playing in silence.
         if (state.queue.isEmpty() && playWhenReady) {
@@ -263,10 +250,6 @@ class RustPlayer(
     }
 
     private fun onFocusChange(change: FocusChange) {
-        // Focus lost: a scrub's sound stops with the music.
-        // Focus lost while paused and scrubbing: the scrub stops. (Playing, the pause below
-        // ends it, after the pause, so nothing held sounds in between.)
-        if (change != FocusChange.GAIN && !playWhenReady && scrubbing) core.scrubEnd(null, 0)
         when (change) {
             FocusChange.LOSS -> if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
             FocusChange.LOSS_TRANSIENT ->
@@ -467,21 +450,10 @@ class RustPlayer(
     }
 
     /**
-     * The command that started a scrub which took focus (PLY-12), until Rust reports it over:
-     * Rust owns the scrub and ends it on any other request, so its state says when.
-     */
-    private var scrubFocus: ULong? = null
-
-    /** The track the drag started on: its let-go seeks only in that one. */
-    private var scrubTrack: Long? = null
-
-    /** A scrub is on, or started and not yet in Rust's state. */
-    private val scrubbing get() = scrubFocus != null || rust?.scrubbing == true
-
-    /**
-     * Fine scrubbing's sound (PLY-12), from the session: [phase] [SCRUB_START], [SCRUB_TO] or
-     * [SCRUB_END], the finger at [ms] ([SCRUB_END]: where playback goes on, or [NO_SEEK]). It
-     * needs focus, as play does: without, the scrub is silent.
+     * A drag on now playing's bar (PLY-12), from the session: [phase] [SCRUB_START], [SCRUB_TO]
+     * or [SCRUB_END], the finger at [ms] ([SCRUB_END]: where playback goes on, or [NO_SEEK]).
+     * Rust sounds the passage under the finger only while playing, in playback's focus: no
+     * focus of its own, and silent while paused.
      */
     fun scrub(
         phase: Int,
@@ -489,29 +461,16 @@ class RustPlayer(
     ) {
         val at = ms.coerceAtLeast(0).toULong()
         when (phase) {
-            SCRUB_START -> {
-                scrubTrack =
-                    rust?.let { r ->
-                        r.index
-                            ?.let { r.queue.getOrNull(it.toInt()) }
-                            ?.track
-                            ?.id
-                    }
-                if (rust?.queue?.isNotEmpty() == true && focus.acquire()) {
-                    scrubFocus = core.scrubStart(at)
-                }
-            }
+            SCRUB_START -> core.scrubStart(at)
             SCRUB_TO -> core.scrubTo(at)
-            else -> {
-                val track = scrubTrack
-                if (ms == NO_SEEK || track == null) {
-                    core.scrubEnd(null, 0)
+            else ->
+                if (ms == NO_SEEK) {
+                    core.scrubEnd(null)
                 } else {
-                    core.scrubEnd(at, track)
+                    core.scrubEnd(at)
                     // As a seek: after the album's end it plays again, with focus.
                     if (prepared && playWhenReady) sound()
                 }
-            }
         }
     }
 
