@@ -1,17 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- The notification's small icon: the launcher's record mark, at 24 dp. -->
+<!-- The notification's small icon: the launcher's record-and-tonearm mark (ic_launcher_monochrome), cropped to
+     the adaptive icon's visible 72 units and drawn at 24 dp. The rim is thicker than the launcher's so it shows at
+     status-bar size. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2"
-        android:pathData="M12,3a9,9 0,1 1,0 18a9,9 0,1 1,0 -18z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,10.5a1.5,1.5 0,1 1,0 3a1.5,1.5 0,1 1,0 -3z" />
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <group
+        android:translateX="-18"
+        android:translateY="-18">
+        <path
+            android:pathData="M21.225,54A32.775,32.775 0 1,1 86.775,54A32.775,32.775 0 1,1 21.225,54Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.5" />
+        <path
+            android:pathData="M47.19,54A6.81,6.81 0 1,1 60.81,54A6.81,6.81 0 1,1 47.19,54Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3" />
+        <path
+            android:pathData="M63.24,61.8L63.24,48.333L79.998,34.414L64.98,49.107L64.98,61.8Z"
+            android:fillColor="#FFFFFF" />
+        <path
+            android:pathData="M59.1,66.564A13.56,13.56 0 0,1 48.9,66.564"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="2" />
+    </group>
 </vector>

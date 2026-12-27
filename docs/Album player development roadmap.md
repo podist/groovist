@@ -237,4 +237,4 @@ The biggest risks are in the playback engine and in rematching after restore; bo
 | Community-edited links point to resellers | M7 | Domain shown on every link, reseller blocklist, hand checks before release |
 | Android Auto behaviour differs from the Desktop Head Unit | M5 | Real drives before the milestone closes |
 
-**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. The theme starts as a copy of podist’s and is groovist’s own from then on. **Still open:** the wordmark and icon (by 1.0).
+**Settled before M0:** the name (groovist), licence (MIT, GPL-3.0 only where copyleft dependencies require it), minimum Android 12, distribution (F-Droid only) and shared audio crates in their own repository. The theme starts as a copy of podist’s and is groovist’s own from then on. **Still open:** the wordmark (by 1.0); the icon is in and waits on its home-screen check.
