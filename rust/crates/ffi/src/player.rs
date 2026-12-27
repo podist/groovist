@@ -693,6 +693,8 @@ impl Control {
                 }
             }
             Command::Pause => {
+                // A scrub sounds only while it may: a pause (headphones out, focus lost) ends it.
+                self.scrub_end();
                 self.wants_play = false;
                 if let Some(e) = self.engine.as_mut() {
                     e.pause();
@@ -877,6 +879,7 @@ impl Control {
 
     /// Silences the engine and forgets what it holds (the queue emptied under it).
     fn stop(&mut self) {
+        self.scrub_end();
         self.wants_play = false;
         if let Some(e) = self.engine.as_mut() {
             e.pause();
@@ -1216,6 +1219,8 @@ impl Control {
     /// each failure reported), `start_ms` in, keeping the playback state, and queues what
     /// follows it. False if none opens or there's no output.
     fn load(&mut self, mut start_ms: u64) -> bool {
+        // A scrub is of the track that was heard: a new one ends it.
+        self.scrub_end();
         if self.engine().is_none() {
             return false;
         }
@@ -1874,6 +1879,21 @@ mod tests {
             s.last_command >= cmd && s.position_ms.is_some_and(|ms| ms >= 1500)
         });
         assert_eq!(now(&s), Some(51));
+        // A pause or a new track ends a scrub: the scrub's moves do nothing after.
+        p.scrub_start(500);
+        let cmd = p.pause();
+        wait(&p, "paused", |s| {
+            s.last_command >= cmd && s.state == PlaybackState::Paused
+        });
+        p.scrub_start(500);
+        let cmd = p.next();
+        let s = wait(&p, "next", |s| s.last_command >= cmd);
+        assert_eq!(now(&s), Some(52));
+        // Not held by the scrub any more: it plays.
+        let cmd = p.play();
+        wait(&p, "52 playing", |s| {
+            s.last_command >= cmd && now(s) == Some(52) && s.position_ms.is_some_and(|ms| ms > 100)
+        });
     }
 
     #[test]

@@ -250,6 +250,11 @@ class RustPlayer(
     }
 
     private fun onFocusChange(change: FocusChange) {
+        // Focus lost: a scrub's sound stops with the music.
+        if (change != FocusChange.GAIN && scrubbing) {
+            core.scrubEnd()
+            scrubEnded()
+        }
         when (change) {
             FocusChange.LOSS -> if (playWhenReady) stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
             FocusChange.LOSS_TRANSIENT ->
@@ -272,6 +277,7 @@ class RustPlayer(
         playWhenReady = false
         playWhenReadyReason = reason
         suppressed = false
+        scrubbing = false
         sound()
         invalidateState()
     }
@@ -400,6 +406,8 @@ class RustPlayer(
         this.playWhenReady = playWhenReady
         playWhenReadyReason = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
         suppressed = false
+        // A pause ends a scrub in Rust; the pause's own focus handling follows.
+        if (!playWhenReady) scrubbing = false
         // Idle: nothing may sound; prepare starts playback if it's still wanted.
         if (!prepared) {
             if (!playWhenReady) focus.release()
@@ -428,6 +436,8 @@ class RustPlayer(
                     }
                 }
             }
+        // A seek ends a scrub in Rust (where the finger let go).
+        scrubEnded()
         // After the album's end a seek plays again: with focus, or not at all.
         val seek = handled(number)
         return if (prepared && playWhenReady) sound() else seek
@@ -446,6 +456,40 @@ class RustPlayer(
     fun shuffle(songs: Boolean) {
         if (songs) core.shuffleSongs(null) else core.shuffleAlbums(null)
         if (prepared && playWhenReady) sound()
+    }
+
+    /** Fine scrubbing's sound is on (PLY-12), with focus taken for it. */
+    private var scrubbing = false
+
+    /**
+     * Fine scrubbing's sound (PLY-12), from the session: [phase] [SCRUB_START], [SCRUB_TO] or
+     * [SCRUB_END], the finger at [ms]. It needs focus, as play does: without, the scrub is
+     * silent. The seek where the finger lets go ends it too ([handleSeek]).
+     */
+    fun scrub(
+        phase: Int,
+        ms: Long,
+    ) {
+        val at = ms.coerceAtLeast(0).toULong()
+        when (phase) {
+            SCRUB_START ->
+                if (prepared && focus.acquire()) {
+                    scrubbing = true
+                    core.scrubStart(at)
+                }
+            SCRUB_TO -> if (scrubbing) core.scrubTo(at)
+            else -> {
+                core.scrubEnd()
+                scrubEnded()
+            }
+        }
+    }
+
+    /** A scrub is over: focus taken for it while paused goes back. */
+    private fun scrubEnded() {
+        if (!scrubbing) return
+        scrubbing = false
+        if (!playWhenReady) focus.release()
     }
 
     /** The queue's tap on a track (QUE-8): as a seek, it plays again after the end with focus. */

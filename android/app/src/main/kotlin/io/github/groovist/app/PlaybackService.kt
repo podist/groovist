@@ -204,7 +204,13 @@ class PlaybackService : MediaLibraryService() {
                     .add(NEXT_ALBUM)
                     .add(SHUFFLE_ALBUMS)
                     .add(SHUFFLE_SONGS)
-            if (own) commands.add(SKIP_TO).add(REMOVE_BLOCKS).add(PLAY_SEARCH)
+            if (own) {
+                commands
+                    .add(SKIP_TO)
+                    .add(REMOVE_BLOCKS)
+                    .add(PLAY_SEARCH)
+                    .add(SCRUB)
+            }
             val result =
                 MediaSession.ConnectionResult
                     .AcceptedResultBuilder(session)
@@ -228,6 +234,7 @@ class PlaybackService : MediaLibraryService() {
                 SHUFFLE_SONGS.customAction -> player?.shuffle(songs = true)
                 SKIP_TO.customAction -> player?.skipTo(args.getLong(ARG_BLOCK).toULong(), args.getInt(ARG_INDEX).toUInt())
                 PLAY_SEARCH.customAction -> return playSearch(session, args.getString(ARG_QUERY).orEmpty())
+                SCRUB.customAction -> player?.scrub(args.getInt(ARG_PHASE), args.getLong(ARG_MS))
                 REMOVE_BLOCKS.customAction ->
                     player?.removeBlocks(args.getLongArray(ARG_BLOCKS)?.map { it.toULong() }.orEmpty())
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
@@ -424,6 +431,18 @@ internal val SKIP_TO = SessionCommand("io.github.groovist.SKIP_TO", Bundle.EMPTY
 
 /** The queue's `remove`: blocks [ARG_BLOCKS] (QUE-8). */
 internal val REMOVE_BLOCKS = SessionCommand("io.github.groovist.REMOVE_BLOCKS", Bundle.EMPTY)
+
+/**
+ * Fine scrubbing's sound (PLY-12), now playing's: [ARG_PHASE] [SCRUB_START], [SCRUB_TO] or
+ * [SCRUB_END], the finger at [ARG_MS]. Through the session like the seek that ends it, so they
+ * arrive in order, and the player takes focus for it.
+ */
+internal val SCRUB = SessionCommand("io.github.groovist.SCRUB", Bundle.EMPTY)
+internal const val ARG_PHASE = "phase"
+internal const val ARG_MS = "ms"
+internal const val SCRUB_START = 0
+internal const val SCRUB_TO = 1
+internal const val SCRUB_END = 2
 
 internal const val ARG_BLOCK = "block"
 internal const val ARG_INDEX = "index"
