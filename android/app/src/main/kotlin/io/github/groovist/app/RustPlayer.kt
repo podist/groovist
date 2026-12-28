@@ -87,6 +87,14 @@ class RustPlayer(
     private var rustAt = SystemClock.elapsedRealtime()
     private val waiting = ArrayDeque<Pair<ULong, SettableFuture<Unit>>>()
 
+    /**
+     * A drag's let-go with a seek, by its command number until Rust has handled it, then true
+     * until the next state reports the jump: it isn't one of Media3's seeks, so the lock
+     * screen, the car and Bluetooth hear of it only this way.
+     */
+    private var scrubSeek: ULong? = null
+    private var scrubJumped = false
+
     /** Media3's prepared flag: false when idle (new or stopped). */
     private var prepared = false
     private var playWhenReady = false
@@ -191,6 +199,10 @@ class RustPlayer(
         // next waits, paused, rather than shown as playing in silence.
         if (state.queue.isEmpty() && playWhenReady) {
             stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
+        scrubSeek?.takeIf { it <= state.lastCommand }?.let {
+            scrubSeek = null
+            scrubJumped = true
         }
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
@@ -351,6 +363,10 @@ class RustPlayer(
                 r.state == PlaybackState.ENDED -> Player.STATE_ENDED
                 else -> Player.STATE_READY
             }
+        if (scrubJumped) {
+            scrubJumped = false
+            builder.setPositionDiscontinuity(Player.DISCONTINUITY_REASON_SEEK, positionMs)
+        }
         return builder
             .setPlaylist(playlist)
             .setCurrentMediaItemIndex(index)
@@ -467,7 +483,7 @@ class RustPlayer(
                 if (ms == NO_SEEK) {
                     core.scrubEnd(null)
                 } else {
-                    core.scrubEnd(at)
+                    scrubSeek = core.scrubEnd(at)
                     // As a seek: after the album's end it plays again, with focus.
                     if (prepared && playWhenReady) sound()
                 }

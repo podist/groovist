@@ -571,8 +571,9 @@ struct Control {
     /// the library changes, unless something was queued meanwhile.
     restore_pending: bool,
     last_save: Instant,
-    /// The track the finger is dragging on (set at its start, sounding or not).
-    dragged: Option<i64>,
+    /// The queue entry the finger is dragging on, and its track (set at its start, sounding
+    /// or not): the same song queued again is another entry.
+    dragged: Option<(Pos, i64)>,
     /// When the state last went out (see [`TICK_SCRUB`]).
     last_publish: Instant,
     /// Playback was started and not paused since (the engine's state can't say: a paused
@@ -766,7 +767,7 @@ impl Control {
                 let dragged = self.dragged.take();
                 if let Some(ms) = at
                     && dragged.is_some()
-                    && self.queue.current().map(|(_, track)| track) == dragged
+                    && self.queue.current() == dragged
                 {
                     self.handle_request(Command::SeekTo(ms));
                 }
@@ -1199,7 +1200,7 @@ impl Control {
         self.follow();
         // The track dragged on, for the let-go; heard only while playing (paused, the drag is
         // silent: playback's focus is what lets a scrub sound).
-        self.dragged = self.queue.current().map(|(_, track)| track);
+        self.dragged = self.queue.current();
         if self.resume.is_some() || !self.wants_play || self.ended() {
             return;
         }
@@ -1984,6 +1985,17 @@ mod tests {
         wait(&p, "52 playing", |s| {
             s.last_command >= cmd && now(s) == Some(52) && s.position_ms.is_some_and(|ms| ms > 100)
         });
+        // 52 queued again next: the let-go of a drag on this 52 doesn't seek in the other.
+        let cmd = p.play_next(Source::Track(52));
+        wait(&p, "52 again next", |s| s.last_command >= cmd);
+        let cmd = p.scrub_start(500);
+        assert!(wait(&p, "scrubbing", |s| s.last_command >= cmd).scrubbing);
+        let cmd = p.next();
+        let s = wait(&p, "the other 52", |s| s.last_command >= cmd);
+        assert_eq!(now(&s), Some(52));
+        let cmd = p.scrub_end(Some(1500));
+        let s = wait(&p, "let go", |s| s.last_command >= cmd);
+        assert!(s.position_ms.is_some_and(|ms| ms < 1500));
     }
 
     #[test]
