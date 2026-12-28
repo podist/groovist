@@ -605,6 +605,8 @@ private fun SeekBar(
     val seek by rememberUpdatedState(controls.seekTo)
     val zoomed by rememberUpdatedState(peaks != null)
 
+    val sound by rememberUpdatedState(controls.scrub)
+
     fun seekTo(fraction: Float) {
         val d = duration
         if (d > 0) seek((fraction * d).toLong())
@@ -638,6 +640,12 @@ private fun SeekBar(
                     var at = (start.position.x / size.width).coerceIn(0f, 1f)
                     var x = start.position.x
                     scrubbing(Scrub(at, 0, at, above = false))
+                    // The sound under the finger (while playing), playback held meanwhile: the
+                    // finger's up ends it with a seek there, as a drag always has (a touch the
+                    // system cancels too); a drag cut off (the screen closing) ends it without.
+                    sound(SCRUB_START, (at * duration).toLong())
+                    var ended = false
+                    var sent = at
                     var speed = 0
                     var above = false
                     var tick = System.nanoTime()
@@ -651,7 +659,11 @@ private fun SeekBar(
                             if (event != null) {
                                 val change = event.changes.firstOrNull { it.id == start.id } ?: break
                                 if (!change.pressed) {
-                                    seekTo(at)
+                                    // Let go: on from here, the scrub's end carrying the seek so
+                                    // they arrive together.
+                                    val d = duration
+                                    sound(SCRUB_END, if (d > 0) (at * d).toLong() else NO_SEEK)
+                                    ended = true
                                     break
                                 }
                                 val dy = change.position.y - size.height / 2f
@@ -670,9 +682,14 @@ private fun SeekBar(
                             }
                             if (zoomed) at = edgeScrolled(at, edgeDepth(x, size.width.toFloat(), edge), speed, seconds)
                             scrubbing(Scrub(at, speed, (x / size.width).coerceIn(0f, 1f), above))
+                            if (at != sent) {
+                                sound(SCRUB_TO, (at * duration).toLong())
+                                sent = at
+                            }
                         }
                     } finally {
                         scrubbing(null)
+                        if (!ended) sound(SCRUB_END, NO_SEEK)
                     }
                 }
             },

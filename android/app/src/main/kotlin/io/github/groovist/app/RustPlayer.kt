@@ -87,6 +87,14 @@ class RustPlayer(
     private var rustAt = SystemClock.elapsedRealtime()
     private val waiting = ArrayDeque<Pair<ULong, SettableFuture<Unit>>>()
 
+    /**
+     * A drag's let-go with a seek, by its command number until Rust has handled it, then true
+     * until the next state reports the jump: it isn't one of Media3's seeks, so the lock
+     * screen, the car and Bluetooth hear of it only this way.
+     */
+    private var scrubSeek: ULong? = null
+    private var scrubJumped = false
+
     /** Media3's prepared flag: false when idle (new or stopped). */
     private var prepared = false
     private var playWhenReady = false
@@ -191,6 +199,10 @@ class RustPlayer(
         // next waits, paused, rather than shown as playing in silence.
         if (state.queue.isEmpty() && playWhenReady) {
             stopWanting(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
+        scrubSeek?.takeIf { it <= state.lastCommand }?.let {
+            scrubSeek = null
+            scrubJumped = true
         }
         while (waiting.isNotEmpty() && waiting.first().first <= state.lastCommand) {
             waiting.removeFirst().second.set(Unit)
@@ -334,7 +346,8 @@ class RustPlayer(
                     .build()
             }
         val positionMs = r.positionMs?.toLong() ?: 0L
-        val advancing = r.state == PlaybackState.PLAYING && playWhenReady && !suppressed
+        // Held while scrubbing: the position stands still.
+        val advancing = r.state == PlaybackState.PLAYING && playWhenReady && !suppressed && !r.scrubbing
         val position =
             if (advancing) {
                 // From when Rust's state arrived, not from now: getState runs at other times too.
@@ -350,6 +363,10 @@ class RustPlayer(
                 r.state == PlaybackState.ENDED -> Player.STATE_ENDED
                 else -> Player.STATE_READY
             }
+        if (scrubJumped) {
+            scrubJumped = false
+            builder.setPositionDiscontinuity(Player.DISCONTINUITY_REASON_SEEK, positionMs)
+        }
         return builder
             .setPlaylist(playlist)
             .setCurrentMediaItemIndex(index)
@@ -446,6 +463,31 @@ class RustPlayer(
     fun shuffle(songs: Boolean) {
         if (songs) core.shuffleSongs(null) else core.shuffleAlbums(null)
         if (prepared && playWhenReady) sound()
+    }
+
+    /**
+     * A drag on now playing's bar (PLY-12), from the session: [phase] [SCRUB_START], [SCRUB_TO]
+     * or [SCRUB_END], the finger at [ms] ([SCRUB_END]: where playback goes on, or [NO_SEEK]).
+     * Rust sounds the passage under the finger only while playing, in playback's focus: no
+     * focus of its own, and silent while paused.
+     */
+    fun scrub(
+        phase: Int,
+        ms: Long,
+    ) {
+        val at = ms.coerceAtLeast(0).toULong()
+        when (phase) {
+            SCRUB_START -> core.scrubStart(at)
+            SCRUB_TO -> core.scrubTo(at)
+            else ->
+                if (ms == NO_SEEK) {
+                    core.scrubEnd(null)
+                } else {
+                    scrubSeek = core.scrubEnd(at)
+                    // As a seek: after the album's end it plays again, with focus.
+                    if (prepared && playWhenReady) sound()
+                }
+        }
     }
 
     /** The queue's tap on a track (QUE-8): as a seek, it plays again after the end with focus. */

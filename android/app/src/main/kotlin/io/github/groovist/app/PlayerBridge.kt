@@ -232,6 +232,17 @@ class Playback(
                     )
                 }
             },
+            scrub = { phase, ms ->
+                control {
+                    it.sendCustomCommand(
+                        SCRUB,
+                        Bundle().apply {
+                            putInt(ARG_PHASE, phase)
+                            putLong(ARG_MS, ms)
+                        },
+                    )
+                }
+            },
             removeBlocks = { ids ->
                 control {
                     it.sendCustomCommand(
@@ -278,4 +289,6 @@ class Controls(
     /** The queue's (QUE-8). */
     val skipTo: (block: ULong, index: UInt) -> Unit,
     val removeBlocks: (List<ULong>) -> Unit,
+    /** Fine scrubbing's sound (PLY-12): a phase ([SCRUB_START], [SCRUB_TO], [SCRUB_END]) and the finger's ms. */
+    val scrub: (phase: Int, ms: Long) -> Unit = { _, _ -> },
 )

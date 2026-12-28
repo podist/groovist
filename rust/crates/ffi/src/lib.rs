@@ -1113,6 +1113,23 @@ impl App {
         self.with_player(0, |p| p.seek_to(ms))
     }
 
+    /// Fine scrubbing's sound (PLY-12): the track heard follows [`App::scrub_to`] from `ms`,
+    /// and playback holds until a seek (to where the finger let go) or [`App::scrub_end`].
+    pub fn scrub_start(&self, ms: u64) -> u64 {
+        self.with_player(0, |p| p.scrub_start(ms))
+    }
+
+    /// The scrubbing finger is at `ms`.
+    pub fn scrub_to(&self, ms: u64) -> u64 {
+        self.with_player(0, |p| p.scrub_to(ms))
+    }
+
+    /// Ends a drag: playback goes on from `at` (where the finger let go, if the track dragged
+    /// on is still current), or where it was held.
+    pub fn scrub_end(&self, at: Option<u64>) -> u64 {
+        self.with_player(0, |p| p.scrub_end(at))
+    }
+
     /// The next track, into the next block at a block's end; nothing at the last.
     pub fn next_track(&self) -> u64 {
         self.with_player(0, Player::next)
