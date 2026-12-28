@@ -68,7 +68,7 @@ class NowPlayingTest {
     @Test
     fun scrubbingSlowsInStepsDownFromTheBar() {
         // Above the bar or within the first step: full; then half, quarter, fine, and fine on.
-        assertEquals(listOf(0, 0, 1, 2, 3, 3), listOf(-80f, 39f, 40f, 85f, 121f, 900f).map { scrubSpeed(it, 40f) })
+        assertEquals(listOf(0, 0, 1, 2, 3, 3), listOf(0f, 39f, 40f, 85f, 121f, 900f).map { scrubSpeed(it, 40f) })
     }
 
     @Test
@@ -77,15 +77,29 @@ class NowPlayingTest {
     }
 
     @Test
-    fun theZoomKeepsThePlayPositionInTheMiddle() {
-        // Full speed: the whole track, wherever it plays.
-        assertEquals(0f, zoomStart(1f, 0.8f), 1e-6f)
-        // Half and finer: the position in the middle, past the ends if need be.
-        assertEquals(0.55f, zoomStart(0.5f, 0.8f), 1e-6f)
-        assertEquals(0.75f, zoomStart(0.1f, 0.8f), 1e-6f)
-        assertEquals(-0.05f, zoomStart(0.1f, 0f), 1e-6f)
-        // Easing in, halfway to half: halfway to centring.
-        assertEquals(0.65f - 0.75f / 2, zoomStart(0.75f, 0.8f), 1e-6f)
+    fun aZoomedFingerAtAnEndScrollsOnTowardIt() {
+        // The strips: 48 px each end of a 1000 px bar.
+        assertEquals(0f, edgeDepth(500f, 1000f, 48f), 0f)
+        assertEquals(-0.5f, edgeDepth(24f, 1000f, 48f), 1e-6f)
+        assertEquals(-1f, edgeDepth(-30f, 1000f, 48f), 0f)
+        assertEquals(1f, edgeDepth(1000f, 1000f, 48f), 0f)
+        // Fine (a twentieth), all the way in, for a second: a view's width back.
+        assertEquals(0.05f, edgeScrolled(0.1f, -1f, 3, 1f), 1e-6f)
+        // Not past the start; and at full speed, nothing.
+        assertEquals(0f, edgeScrolled(0.01f, -1f, 3, 1f), 0f)
+        assertEquals(0.1f, edgeScrolled(0.1f, -1f, 0, 1f), 0f)
+    }
+
+    @Test
+    fun theZoomKeepsThePlayPositionUnderTheFinger() {
+        // Full span: the whole track, wherever it plays.
+        assertEquals(0f, zoomStart(1f, 0.8f, 0.8f), 1e-6f)
+        // Zoomed: the play position under the finger.
+        assertEquals(0.4f, zoomStart(0.5f, 0.6f, 0.4f), 1e-6f)
+        assertEquals(0.775f, zoomStart(0.05f, 0.8f, 0.5f), 1e-6f)
+        // Near the ends the view stops at them: the start in reach of a finger mid-bar.
+        assertEquals(0f, zoomStart(0.05f, 0.01f, 0.5f), 1e-6f)
+        assertEquals(0.95f, zoomStart(0.05f, 0.99f, 0.5f), 1e-6f)
     }
 
     @Test
