@@ -409,7 +409,8 @@ fun NowPlayingScreen(
                                 val speed = scrub?.takeIf { it.above }?.let { stringResource(SCRUB_LABELS[it.speed]) }
                                 BasicText(
                                     speed ?: listOfNotNull(place, details).joinToString(" · "),
-                                    style = if (speed != null) Type.item.copy(color = Palette.primary) else Type.meta,
+                                    // The line's own size, so the controls below don't move.
+                                    style = if (speed != null) Type.meta.copy(color = Palette.primary) else Type.meta,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -602,6 +603,7 @@ private fun SeekBar(
     // Read fresh in the gestures: they live as long as the bar.
     val duration by rememberUpdatedState(now.durationMs)
     val seek by rememberUpdatedState(controls.seekTo)
+    val zoomed by rememberUpdatedState(peaks != null)
 
     fun seekTo(fraction: Float) {
         val d = duration
@@ -654,12 +656,19 @@ private fun SeekBar(
                                 }
                                 val dy = change.position.y - size.height / 2f
                                 speed = scrubSpeed(abs(dy), step)
-                                above = dy < 0
+                                // Past the touch strip, either way: jitter on the bar doesn't
+                                // move the label.
+                                above =
+                                    when {
+                                        dy < -size.height / 2f -> true
+                                        dy > size.height / 2f -> false
+                                        else -> above
+                                    }
                                 at = scrubbed(at, change.position.x - x, size.width.toFloat(), speed)
                                 x = change.position.x
                                 change.consume()
                             }
-                            at = edgeScrolled(at, edgeDepth(x, size.width.toFloat(), edge), speed, seconds)
+                            if (zoomed) at = edgeScrolled(at, edgeDepth(x, size.width.toFloat(), edge), speed, seconds)
                             scrubbing(Scrub(at, speed, (x / size.width).coerceIn(0f, 1f), above))
                         }
                     } finally {
