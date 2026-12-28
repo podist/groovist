@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -628,25 +629,38 @@ private fun SeekBar(
                 // down, away from the bar, slows it in steps. The bar keeps the whole drag, so
                 // the sheet doesn't close under it.
                 val step = SCRUB_STEP.toPx()
+                val edge = SCRUB_EDGE.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
                     var at = (start.position.x / size.width).coerceIn(0f, 1f)
                     var x = start.position.x
                     scrubbing(Scrub(at, 0, at, above = false))
+                    var speed = 0
+                    var above = false
+                    var tick = System.nanoTime()
                     try {
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id } ?: break
-                            if (!change.pressed) {
-                                seekTo(at)
-                                break
+                            // Woken at least every EDGE_TICK_MS: a finger held at an end scrolls.
+                            val event = withTimeoutOrNull(EDGE_TICK_MS) { awaitPointerEvent() }
+                            val now = System.nanoTime()
+                            val seconds = (now - tick) / 1e9f
+                            tick = now
+                            if (event != null) {
+                                val change = event.changes.firstOrNull { it.id == start.id } ?: break
+                                if (!change.pressed) {
+                                    seekTo(at)
+                                    break
+                                }
+                                val dy = change.position.y - size.height / 2f
+                                speed = scrubSpeed(abs(dy), step)
+                                above = dy < 0
+                                at = scrubbed(at, change.position.x - x, size.width.toFloat(), speed)
+                                x = change.position.x
+                                change.consume()
                             }
-                            val dy = change.position.y - size.height / 2f
-                            val speed = scrubSpeed(abs(dy), step)
-                            at = scrubbed(at, change.position.x - x, size.width.toFloat(), speed)
-                            x = change.position.x
-                            change.consume()
-                            scrubbing(Scrub(at, speed, (x / size.width).coerceIn(0f, 1f), above = dy < 0))
+                            at = edgeScrolled(at, edgeDepth(x, size.width.toFloat(), edge), speed, seconds)
+                            scrubbing(Scrub(at, speed, (x / size.width).coerceIn(0f, 1f), above))
                         }
                     } finally {
                         scrubbing(null)
@@ -752,6 +766,39 @@ internal fun scrubSpeed(
     away: Float,
     step: Float,
 ): Int = (away / step).toInt().coerceIn(0, SCRUB_SPEEDS.lastIndex)
+
+/** How near an end of the bar a zoomed finger scrolls on toward it. */
+private val SCRUB_EDGE = 48.dp
+
+/** How often a finger held at an end moves the scrub on. */
+private const val EDGE_TICK_MS = 16L
+
+/**
+ * How far into an end's scrolling strip a finger at [x] is, on a [width] px bar with [edge] px
+ * strips: from -1 (at or past the left end) to 1 (the right), 0 outside them.
+ */
+internal fun edgeDepth(
+    x: Float,
+    width: Float,
+    edge: Float,
+): Float =
+    when {
+        x < edge -> -((edge - x) / edge).coerceAtMost(1f)
+        x > width - edge -> ((x - (width - edge)) / edge).coerceAtMost(1f)
+        else -> 0f
+    }
+
+/**
+ * [at] after [seconds] with the finger [depth] into an end's strip at [speed]: zoomed, it
+ * scrolls on toward that end, up to a view's width a second at the strip's end (so a song's
+ * start is in reach from anywhere); at full speed the bar is the whole track and nothing moves.
+ */
+internal fun edgeScrolled(
+    at: Float,
+    depth: Float,
+    speed: Int,
+    seconds: Float,
+): Float = if (speed == 0) at else (at + depth * SCRUB_SPEEDS[speed] * seconds).coerceIn(0f, 1f)
 
 /** [at] moved by a finger's [dx] px along a [width] px bar at [speed]. */
 internal fun scrubbed(

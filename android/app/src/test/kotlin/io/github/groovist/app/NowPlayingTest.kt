@@ -76,6 +76,20 @@ class NowPlayingTest {
     }
 
     @Test
+    fun aZoomedFingerAtAnEndScrollsOnTowardIt() {
+        // The strips: 48 px each end of a 1000 px bar.
+        assertEquals(0f, edgeDepth(500f, 1000f, 48f), 0f)
+        assertEquals(-0.5f, edgeDepth(24f, 1000f, 48f), 1e-6f)
+        assertEquals(-1f, edgeDepth(-30f, 1000f, 48f), 0f)
+        assertEquals(1f, edgeDepth(1000f, 1000f, 48f), 0f)
+        // Fine (a twentieth), all the way in, for a second: a view's width back.
+        assertEquals(0.05f, edgeScrolled(0.1f, -1f, 3, 1f), 1e-6f)
+        // Not past the start; and at full speed, nothing.
+        assertEquals(0f, edgeScrolled(0.01f, -1f, 3, 1f), 0f)
+        assertEquals(0.1f, edgeScrolled(0.1f, -1f, 0, 1f), 0f)
+    }
+
+    @Test
     fun theZoomKeepsThePlayPositionUnderTheFinger() {
         // Full span: the whole track, wherever it plays.
         assertEquals(0f, zoomStart(1f, 0.8f, 0.8f), 1e-6f)
