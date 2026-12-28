@@ -106,7 +106,7 @@
     <string name="now_playing_seek">position in the track</string>
     <string name="now_playing_shrink">back to the mini player</string>
     <!-- Fine scrubbing (PLY-12): the speed, shown while the seek bar is dragged. -->
-    <string name="scrub_full">full speed · slide down to scrub more finely</string>
+    <string name="scrub_full">full speed · slide up or down to scrub more finely</string>
     <string name="scrub_half">half speed</string>
     <string name="scrub_fifth">one-fifth speed</string>
     <string name="scrub_fine">fine scrubbing</string>
