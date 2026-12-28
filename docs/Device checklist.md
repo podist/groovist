@@ -114,7 +114,7 @@ Use a copy of an album, or one you don't mind changing: these write to the files
 With the waveform shown (`⋮` › `show waveform`), headphones on, a track playing.
 
 - [ ] Drag along the bar, then slide down: the waveform zooms in at half, quarter and fine, the play position stays in the middle, and it eases back out on letting go.
-- [ ] While dragging, the music stops and you hear the passage under your finger: at your finger's speed, backwards when dragging back, silent when your finger rests. No clicks or crackle at a steady drag.
+- [ ] While dragging, the music stops and you hear the passage under your finger at its normal pitch: recognisable at a slow drag, in pieces at a fast one, stepping back when dragging back, silent when your finger rests. No clicks, crackle or warble at a steady drag.
 - [ ] Let go: it plays on from there.
 - [ ] Paused, drag: silent, and other apps' audio isn't interrupted; let go: it stays paused at the new place.
 - [ ] At fine speed, you can pick out a single note or word by ear.
