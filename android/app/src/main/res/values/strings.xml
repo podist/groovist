@@ -108,7 +108,7 @@
     <!-- Fine scrubbing (PLY-12): the speed, shown while the seek bar is dragged. -->
     <string name="scrub_full">full speed · slide down to scrub more finely</string>
     <string name="scrub_half">half speed</string>
-    <string name="scrub_quarter">quarter speed</string>
+    <string name="scrub_fifth">one-fifth speed</string>
     <string name="scrub_fine">fine scrubbing</string>
     <!-- The waveform toggle in now playing's ⋮ menu (PLY-13). -->
     <string name="action_show_waveform">show waveform</string>
