@@ -30,8 +30,3 @@ expect_used = "deny"
 panic = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
-
-# TEMPORARY (scrub-sound): the local tonearm branch until it is pushed. Not for main.
-[patch."https://github.com/podist/tonearm"]
-tonearm = { path = "../../tonearm/crates/tonearm" }
-tonearm-aaudio = { path = "../../tonearm/crates/tonearm-aaudio" }
