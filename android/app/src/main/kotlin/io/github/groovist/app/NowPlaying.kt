@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -90,6 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -365,13 +367,14 @@ fun NowPlayingScreen(
                                     .tiltPressable { openAlbum(track.albumId) },
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                // Scrubbing: the speed in its place, right over the finger's work (PLY-12).
+                                // Scrubbing: the speed in its place, right over the finger's work (PLY-12);
+                                // below the bar instead while the finger is above it.
                                 val line =
-                                    scrub?.let { stringResource(SCRUB_LABELS[it.speed]) }
+                                    scrub?.takeUnless { it.above }?.let { stringResource(SCRUB_LABELS[it.speed]) }
                                         ?: listOf(albumTitle(track.album), artistOf(track)).filter { it.isNotEmpty() }.joinToString(" · ")
                                 BasicText(
                                     line,
-                                    style = Type.item.copy(color = if (scrub != null) Palette.primary else Palette.secondary),
+                                    style = Type.item.copy(color = if (scrub?.above == false) Palette.primary else Palette.secondary),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -402,9 +405,10 @@ fun NowPlayingScreen(
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 val place = now.of?.let { stringResource(R.string.now_playing_track_of, now.number, it) }
+                                val speed = scrub?.takeIf { it.above }?.let { stringResource(SCRUB_LABELS[it.speed]) }
                                 BasicText(
-                                    listOfNotNull(place, details).joinToString(" · "),
-                                    style = Type.meta,
+                                    speed ?: listOfNotNull(place, details).joinToString(" · "),
+                                    style = if (speed != null) Type.item.copy(color = Palette.primary) else Type.meta,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -620,16 +624,16 @@ private fun SeekBar(
             }.pointerInput(Unit) {
                 detectTapGestures { offset -> seekTo(offset.x / size.width) }
             }.pointerInput(Unit) {
-                // Fine scrubbing (PLY-12): a sideways drag starts at the finger; sliding down,
-                // away from the bar, slows it in steps. The bar keeps the whole drag, so the
-                // sheet doesn't close under it.
+                // Fine scrubbing (PLY-12): a sideways drag starts at the finger; sliding up or
+                // down, away from the bar, slows it in steps. The bar keeps the whole drag, so
+                // the sheet doesn't close under it.
                 val step = SCRUB_STEP.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
                     var at = (start.position.x / size.width).coerceIn(0f, 1f)
                     var x = start.position.x
-                    scrubbing(Scrub(at, 0))
+                    scrubbing(Scrub(at, 0, at, above = false))
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id } ?: break
@@ -637,11 +641,12 @@ private fun SeekBar(
                                 seekTo(at)
                                 break
                             }
-                            val speed = scrubSpeed(change.position.y - size.height / 2f, step)
+                            val dy = change.position.y - size.height / 2f
+                            val speed = scrubSpeed(abs(dy), step)
                             at = scrubbed(at, change.position.x - x, size.width.toFloat(), speed)
                             x = change.position.x
                             change.consume()
-                            scrubbing(Scrub(at, speed))
+                            scrubbing(Scrub(at, speed, (x / size.width).coerceIn(0f, 1f), above = dy < 0))
                         }
                     } finally {
                         scrubbing(null)
@@ -658,14 +663,17 @@ private fun SeekBar(
             }
         } else {
             // Slower scrubbing zooms in to the share of the track it covers, the play position
-            // in the middle and the waveform moving under it (PLY-12; the user's choice).
+            // under the finger, the view stopping at the track's ends (PLY-12; the user's
+            // choices). Kept past the drag, for the zoom easing out.
             val span by animateFloatAsState(SCRUB_SPEEDS[scrub?.speed ?: 0], tween(ZOOM_MS), label = "zoom")
+            var finger by remember { mutableFloatStateOf(0f) }
+            scrub?.let { finger = it.finger }
             // The finest bars that still fill the view.
             val bars = peaks[SCRUB_SPEEDS.indexOfLast { it >= span - SPAN_SLACK }.coerceAtLeast(0)]
             // A bar a peak, centred, the played part in the accent.
             Canvas(Modifier.fillMaxWidth().height(WAVE_HEIGHT).clipToBounds()) {
                 val n = bars.size
-                val start = zoomStart(span, shown)
+                val start = zoomStart(span, shown, finger)
                 val step = size.width / (n * span)
                 val min = 2.dp.toPx()
                 val first = floor(start * n).toInt().coerceAtLeast(0)
@@ -697,17 +705,17 @@ private const val WAVE_BINS = 120
 internal fun zoomBins(speed: Float): UInt = (WAVE_BINS / speed).roundToInt().toUInt()
 
 /**
- * Where the waveform's view starts, as a share of the track, showing [span] of it around
- * [at]: the whole track at full span, [at] in the middle from half on, and between them as the
- * zoom eases in.
+ * Where the waveform's view starts, as a share of the track, showing [span] of it: [at] under
+ * the [finger] (its place across the bar, 0 to 1), but never past the track's ends. While a
+ * drag moves on at one speed the view stands still and the play position moves with the
+ * finger; near the start the view starts at 0, so the start is in reach before the finger
+ * meets the screen's edge.
  */
 internal fun zoomStart(
     span: Float,
     at: Float,
-): Float {
-    val toward = ((1f - span) / (1f - SCRUB_SPEEDS[1])).coerceIn(0f, 1f)
-    return 0.5f + (at - 0.5f) * toward - span / 2
-}
+    finger: Float,
+): Float = (at - finger * span).coerceIn(0f, (1f - span).coerceAtLeast(0f))
 
 /** How long the waveform takes to zoom in or out. */
 private const val ZOOM_MS = 150
@@ -719,10 +727,15 @@ private val WAVE_HEIGHT = 40.dp
 /** The share of each bar's slot left as a gap. */
 private const val WAVE_GAP = 0.3f
 
-/** A scrub in progress: where it is (0 to 1), and its speed's index in [SCRUB_SPEEDS]. */
+/**
+ * A scrub in progress: where it is (0 to 1), its speed's index in [SCRUB_SPEEDS], where the
+ * finger is across the bar (0 to 1), and whether it's above the bar.
+ */
 internal data class Scrub(
     val at: Float,
     val speed: Int,
+    val finger: Float,
+    val above: Boolean,
 )
 
 /** Full, half, a fifth and fine (a twentieth): how far the position moves for a finger's move. */
@@ -731,14 +744,14 @@ internal val SCRUB_SPEEDS = floatArrayOf(1f, 0.5f, 0.2f, 0.05f)
 private val SCRUB_LABELS =
     intArrayOf(R.string.scrub_full, R.string.scrub_half, R.string.scrub_fifth, R.string.scrub_fine)
 
-/** How far down the finger goes for each slower speed. */
+/** How far from the bar, up or down, the finger goes for each slower speed. */
 private val SCRUB_STEP = 40.dp
 
-/** The speed for a finger [below] px under the bar's middle (above it: full), one [step] each. */
+/** The speed for a finger [away] px from the bar's middle, up or down, one [step] each. */
 internal fun scrubSpeed(
-    below: Float,
+    away: Float,
     step: Float,
-): Int = (below / step).toInt().coerceIn(0, SCRUB_SPEEDS.lastIndex)
+): Int = (away / step).toInt().coerceIn(0, SCRUB_SPEEDS.lastIndex)
 
 /** [at] moved by a finger's [dx] px along a [width] px bar at [speed]. */
 internal fun scrubbed(
