@@ -725,14 +725,14 @@ internal data class Scrub(
     val speed: Int,
 )
 
-/** Full, half, quarter and fine: how far the position moves for a finger's move. */
-internal val SCRUB_SPEEDS = floatArrayOf(1f, 0.5f, 0.25f, 0.1f)
+/** Full, half, a fifth and fine (a twentieth): how far the position moves for a finger's move. */
+internal val SCRUB_SPEEDS = floatArrayOf(1f, 0.5f, 0.2f, 0.05f)
 
 private val SCRUB_LABELS =
-    intArrayOf(R.string.scrub_full, R.string.scrub_half, R.string.scrub_quarter, R.string.scrub_fine)
+    intArrayOf(R.string.scrub_full, R.string.scrub_half, R.string.scrub_fifth, R.string.scrub_fine)
 
 /** How far down the finger goes for each slower speed. */
-private val SCRUB_STEP = 56.dp
+private val SCRUB_STEP = 40.dp
 
 /** The speed for a finger [below] px under the bar's middle (above it: full), one [step] each. */
 internal fun scrubSpeed(

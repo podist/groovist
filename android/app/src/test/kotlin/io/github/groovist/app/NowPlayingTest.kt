@@ -67,12 +67,12 @@ class NowPlayingTest {
     @Test
     fun scrubbingSlowsInStepsDownFromTheBar() {
         // Above the bar or within the first step: full; then half, quarter, fine, and fine on.
-        assertEquals(listOf(0, 0, 1, 2, 3, 3), listOf(-80f, 55f, 56f, 120f, 170f, 900f).map { scrubSpeed(it, 56f) })
+        assertEquals(listOf(0, 0, 1, 2, 3, 3), listOf(-80f, 39f, 40f, 85f, 121f, 900f).map { scrubSpeed(it, 40f) })
     }
 
     @Test
     fun eachZoomShowsAsManyBars() {
-        assertEquals(listOf(120u, 240u, 480u, 1200u), SCRUB_SPEEDS.map { zoomBins(it) })
+        assertEquals(listOf(120u, 240u, 600u, 2400u), SCRUB_SPEEDS.map { zoomBins(it) })
     }
 
     @Test
@@ -90,7 +90,7 @@ class NowPlayingTest {
     @Test
     fun scrubbingMovesWithTheFingerAtItsSpeed() {
         assertEquals(0.6f, scrubbed(0.5f, 100f, 1000f, 0), 1e-6f)
-        assertEquals(0.51f, scrubbed(0.5f, 100f, 1000f, 3), 1e-6f)
+        assertEquals(0.505f, scrubbed(0.5f, 100f, 1000f, 3), 1e-6f)
         // Held at the ends.
         assertEquals(1f, scrubbed(0.95f, 200f, 1000f, 0), 0f)
         assertEquals(0f, scrubbed(0.01f, -200f, 1000f, 1), 0f)
